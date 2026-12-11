@@ -17,7 +17,6 @@ export default function Footer() {
       <div className="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-12">
         <div className="col-span-2 md:col-span-5">
           <img src="/assets/koast.studio-logo.png" alt="koast.studio" width={1056} height={332} loading="lazy" className="h-8 w-auto" />
-          <p className="t-small mt-4 text-dim lowercase">los angeles.</p>
         </div>
         <nav aria-label="footer" className="md:col-span-2 md:col-start-8">
           <p className="t-label">pages</p>

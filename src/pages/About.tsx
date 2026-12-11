@@ -2,17 +2,28 @@ import { Link } from 'react-router-dom'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 
-// Credentials (verbatim): RIAA Gold / 120M+ streams / Netflix · HBO Max · NBA 2K, set as type.
-const PROOF = [
-  { big: 'gold', label: 'RIAA Gold' },
-  { big: '120m+', label: '120M+ streams' },
-  { big: 'Netflix · HBO Max · NBA 2K', label: 'featured on', small: true },
+// Proof, biggest number first. Each label reads on its own.
+const STATS = [
+  { big: '120M+', label: 'streams across all platforms' },
+  { big: 'Gold', label: 'RIAA certified' },
+]
+// Real platform marks, cut from the site's own about-photo-4 (white on transparent).
+const SYNC = [
+  { src: '/assets/sync/netflix.png', alt: 'Netflix', w: 517, h: 141 },
+  { src: '/assets/sync/hbo-max.png', alt: 'HBO Max', w: 666, h: 118 },
+  { src: '/assets/sync/nba-2k.png', alt: 'NBA 2K', w: 607, h: 120 },
 ]
 
-// Names exactly as the bio lists them ("Roddy Ricch, E-40, YG, ..."): pulled from the bio itself.
+// Names as the bio lists them, plus artists from the site's own releases (music page).
+const EXTRA_CREDITS = ['Shordie Shordie', 'Yhung T.O.']
+// Koast's Genius credits page. Left empty until the URL is confirmed as his:
+// with no URL, "+ many more" renders as quiet text instead of a guessed link.
+const GENIUS_CREDITS_URL = ''
+
 function workedWith(bio: string[]) {
   const m = bio.join(' ').match(/artists including (.+?), and more/i)
-  return m ? m[1].split(/,\s*/).filter(Boolean) : []
+  const names = m ? m[1].split(/,\s*/).filter(Boolean) : []
+  return [...names, ...EXTRA_CREDITS.filter((n) => !names.includes(n))]
 }
 
 export default function About() {
@@ -51,14 +62,20 @@ export default function About() {
 
       <section aria-label="proof points" className="section">
         <ul data-reveal className="grid border-t border-line md:grid-cols-3">
-          {PROOF.map((p, i) => (
-            <li key={p.label} className={`flex items-baseline justify-between gap-6 border-b border-line py-5 md:flex-col md:items-start md:justify-start md:border-b-0 md:py-8 ${i ? 'md:border-l md:pl-8' : ''}`}>
-              <span aria-hidden={!p.small} className={p.small ? 'stat stat--sm lowercase' : 'stat'}>
-                {p.big}
-              </span>
-              <span className="t-label shrink-0 text-right md:mt-4 md:text-left">{p.label}</span>
+          {STATS.map((p, i) => (
+            <li key={p.label} className={`proof ${i ? 'md:border-l md:pl-8' : ''}`}>
+              <span className="stat">{p.big}</span>
+              <span className="t-label proof-label">{p.label}</span>
             </li>
           ))}
+          <li className="proof md:border-l md:pl-8">
+            <span className="sync-logos">
+              {SYNC.map((l) => (
+                <img key={l.alt} src={l.src} alt={l.alt} width={l.w} height={l.h} loading="lazy" />
+              ))}
+            </span>
+            <span className="t-label proof-label">sync featured on</span>
+          </li>
         </ul>
       </section>
 
@@ -71,6 +88,16 @@ export default function About() {
             {artists.map((a) => (
               <li key={a}>{a}</li>
             ))}
+            <li className="more-credits">
+              {GENIUS_CREDITS_URL ? (
+                <a href={GENIUS_CREDITS_URL} target="_blank" rel="noopener noreferrer" className="more-link">
+                  + many more<span aria-hidden="true" className="more-arrow">↗</span>
+                  <span className="sr-only"> (Koast's credits on Genius, opens in a new tab)</span>
+                </a>
+              ) : (
+                <span>+ many more</span>
+              )}
+            </li>
           </ul>
         </section>
       )}
