@@ -21,6 +21,24 @@ export type SectionKey = keyof SiteContent
 export const SECTION_KEYS: SectionKey[] = ['home', 'beats', 'music', 'about', 'contact', 'settings']
 
 export const DEFAULT_VIDEO = '/assets/koast-background.mp4'
+export const DEFAULT_POSTER = '/assets/koast-poster.jpg'
+
+// The contact form opens the visitor's mail app addressed here.
+export const CONTACT_EMAIL = 'koastmgmt@gmail.com'
+
+// Apple Music playlist for the /music band ("dive into koast: the producers").
+// Paste the music.apple.com playlist URL here to turn on the embed; empty = link-out band.
+export const APPLE_MUSIC_PLAYLIST_URL = ''
+
+export function appleMusicEmbed(url: string): string | null {
+  try {
+    const u = new URL(url)
+    if (u.hostname !== 'music.apple.com') return null
+    return `https://embed.music.apple.com${u.pathname}${u.search}`
+  } catch {
+    return null
+  }
+}
 
 const SOCIALS: Social[] = [
   { label: 'instagram', href: 'https://www.instagram.com/koast' },
@@ -99,8 +117,9 @@ export const DEFAULTS: SiteContent = {
   },
   music: {
     releases: [
-      { artist: 'K CAMP x PnB Rock', title: 'Life Has Changed', cover: '/assets/music-kcamp-pnb.webp', url: 'https://youtu.be/-vRAWtYTOhY' },
-      { artist: 'Shordie Shordie', title: 'A Life For Two', cover: '/assets/music-shordie.jpg', url: 'https://youtu.be/HiFo3DJ1cn4' },
+      // IDs corrected: HiFo3DJ1cn4 is K CAMP "Life Has Changed", -vRAWtYTOhY is Shordie Shordie "Bonita".
+      { artist: 'K CAMP x PnB Rock', title: 'Life Has Changed', cover: '/assets/music-kcamp-pnb.webp', url: 'https://youtu.be/HiFo3DJ1cn4' },
+      { artist: 'Shordie Shordie', title: 'Bonita', cover: '/assets/music-shordie.jpg', url: 'https://youtu.be/-vRAWtYTOhY' },
       { artist: 'Yhung T.O.', title: 'Slidin', cover: '/assets/music-yhung.webp', url: 'https://youtu.be/fZ__YHzrZGk' },
     ],
   },
@@ -117,7 +136,7 @@ export const DEFAULTS: SiteContent = {
       { src: '/assets/about-photo-4.png', alt: 'Work featured on Netflix, HBO Max, and NBA 2K', wide: true },
     ],
   },
-  contact: { email: '', socials: SOCIALS },
+  contact: { email: CONTACT_EMAIL, socials: SOCIALS },
   settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })) },
 }
 

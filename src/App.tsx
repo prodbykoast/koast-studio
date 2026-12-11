@@ -3,10 +3,10 @@ import { Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout.tsx'
 import Home from './pages/Home.tsx'
 import Beats from './pages/Beats.tsx'
+import Sounds from './pages/Sounds.tsx'
 import Music from './pages/Music.tsx'
 import About from './pages/About.tsx'
 import Contact from './pages/Contact.tsx'
-import SoundsRedirect from './pages/SoundsRedirect.tsx'
 import NotFound from './pages/NotFound.tsx'
 
 // Hidden admin (not linked anywhere). Own chunk so the public bundle stays the same size.
@@ -15,18 +15,20 @@ const Admin = lazy(() => import('./admin/Admin.tsx'))
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
-      <Route path="/sounds" element={<SoundsRedirect />} />
       <Route
         path="/admin"
         element={
-          <Suspense fallback={null}>
-            <Admin />
-          </Suspense>
+          <div className="admin-legacy">
+            <Suspense fallback={null}>
+              <Admin />
+            </Suspense>
+          </div>
         }
       />
       <Route element={<Layout />}>
+        <Route path="/" element={<Home />} />
         <Route path="/beats" element={<Beats />} />
+        <Route path="/sounds" element={<Sounds />} />
         <Route path="/music" element={<Music />} />
         <Route path="/about" element={<About />} />
         <Route path="/contact" element={<Contact />} />

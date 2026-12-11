@@ -1,13 +1,15 @@
 import { Link } from 'react-router-dom'
-import PageHeading from '../components/PageHeading.tsx'
+import PageHead from '../components/PageHead.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 
 export default function NotFound() {
   usePageTitle('not found')
   return (
-    <section className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-24 lg:px-12">
-      <PageHeading title="not found.">this page doesn't exist.</PageHeading>
-      <Link to="/" className="link-underline text-sm">back home</Link>
-    </section>
+    <div className="gutter pb-24">
+      <PageHead title="not found.">this page doesn't exist.</PageHead>
+      <Link to="/" className="link-quiet">
+        back home
+      </Link>
+    </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import PageHeading from '../components/PageHeading.tsx'
+import PageHead from '../components/PageHead.tsx'
+import { CONTACT_EMAIL } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 
@@ -16,13 +17,11 @@ function validate(f: Fields) {
   return errors
 }
 
-const inputClass =
-  'mt-2 block w-full border-0 border-b border-line bg-transparent px-0 py-3 text-base text-paper placeholder:text-mute/60 focus:border-paper focus:outline-none focus:ring-0 aria-[invalid=true]:border-red-400'
-
 export default function Contact() {
   usePageTitle('contact')
   const { contact } = useContent()
   const SOCIALS = contact.socials.filter((s) => s.href)
+  const TO = EMAIL_RE.test(contact.email) ? contact.email : CONTACT_EMAIL
   const [fields, setFields] = useState<Fields>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({})
   const [sent, setSent] = useState(false)
@@ -38,32 +37,30 @@ export default function Contact() {
     const errs = validate(fields)
     setErrors(errs)
     if (Object.keys(errs).length) {
-      const first = Object.keys(errs)[0]
-      document.getElementById(`contact-${first}`)?.focus()
+      document.getElementById(`contact-${Object.keys(errs)[0]}`)?.focus()
       return
     }
-    // No backend: the form is front-end only. If an admin set a contact email, hand the
-    // message to the visitor's mail app addressed to it; otherwise behave as before.
-    if (EMAIL_RE.test(contact.email)) {
-      const subject = encodeURIComponent(`koast.studio inquiry from ${fields.name.trim()}`)
-      const body = encodeURIComponent(`${fields.message.trim()}\n\n${fields.name.trim()}\n${fields.email.trim()}`)
-      window.location.href = `mailto:${contact.email}?subject=${subject}&body=${body}`
-    }
+    // No mail backend: hand the message to the visitor's mail app, addressed to management.
+    const subject = encodeURIComponent(`koast.studio inquiry from ${fields.name.trim()}`)
+    const body = encodeURIComponent(`${fields.message.trim()}\n\n${fields.name.trim()}\n${fields.email.trim()}`)
+    window.location.href = `mailto:${TO}?subject=${subject}&body=${body}`
     setSent(true)
     setFields(EMPTY)
   }
 
+  const label = 'block text-[11px] font-semibold tracking-[0.14em] uppercase text-mute'
+
   return (
-    <section className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-24 lg:px-12">
-      <PageHeading title="Let's Work.">
-        for collaborations, custom production, mixing, licensing, placements, or any other inquiries, please fill out the form below.
-      </PageHeading>
+    <div className="gutter pb-24 sm:pb-32">
+      <PageHead title="Let's Work.">
+        for collaborations, custom production, mixing, licensing, placements, or any other inquiries, fill out the form below.
+      </PageHead>
 
       <div className="grid gap-16 md:grid-cols-12">
-        <form noValidate onSubmit={onSubmit} className="space-y-8 md:col-span-7" aria-describedby="form-status">
+        <form data-reveal noValidate onSubmit={onSubmit} className="space-y-7 md:col-span-7" aria-describedby="form-status">
           {(['name', 'email'] as const).map((key) => (
             <div key={key}>
-              <label htmlFor={`contact-${key}`} className="text-xs tracking-[0.15em] text-mute lowercase">
+              <label htmlFor={`contact-${key}`} className={label}>
                 {key}
               </label>
               <input
@@ -76,15 +73,17 @@ export default function Contact() {
                 onChange={update(key)}
                 aria-invalid={!!errors[key]}
                 aria-describedby={errors[key] ? `contact-${key}-error` : undefined}
-                className={inputClass}
+                className="field"
               />
               {errors[key] && (
-                <p id={`contact-${key}-error`} className="mt-2 text-xs text-red-400">{errors[key]}</p>
+                <p id={`contact-${key}-error`} className="mt-2 text-[13px] text-bone">
+                  {errors[key]}
+                </p>
               )}
             </div>
           ))}
           <div>
-            <label htmlFor="contact-message" className="text-xs tracking-[0.15em] text-mute lowercase">
+            <label htmlFor="contact-message" className={label}>
               message
             </label>
             <textarea
@@ -96,31 +95,32 @@ export default function Contact() {
               onChange={update('message')}
               aria-invalid={!!errors.message}
               aria-describedby={errors.message ? 'contact-message-error' : undefined}
-              className={`${inputClass} resize-y`}
+              className="field resize-y"
             />
             {errors.message && (
-              <p id="contact-message-error" className="mt-2 text-xs text-red-400">{errors.message}</p>
+              <p id="contact-message-error" className="mt-2 text-[13px] text-bone">
+                {errors.message}
+              </p>
             )}
           </div>
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-            <button
-              type="submit"
-              className="border border-paper px-10 py-3 text-sm tracking-[0.2em] lowercase transition-colors duration-300 hover:bg-paper hover:text-ink"
-            >
+            <button type="submit" className="btn-solid min-w-36">
               send
             </button>
-            <p id="form-status" role="status" aria-live="polite" className="text-sm lowercase">
-              {sent ? 'message sent. thank you, koast will be in touch.' : ''}
+            <p id="form-status" role="status" aria-live="polite" className="text-bone lowercase">
+              {sent ? 'message sent.' : ''}
             </p>
           </div>
         </form>
 
-        <aside className="md:col-span-4 md:col-start-9" aria-labelledby="socials-heading">
-          <h2 id="socials-heading" className="text-xs tracking-[0.15em] text-mute lowercase">socials</h2>
-          <ul className="mt-4 space-y-3 text-2xl font-light tracking-tight">
+        <aside data-reveal className="md:col-span-4 md:col-start-9" aria-labelledby="socials-heading">
+          <h2 id="socials-heading" className="t-label">
+            socials
+          </h2>
+          <ul className="mt-4 space-y-3 text-2xl font-bold tracking-tight">
             {SOCIALS.map((s) => (
               <li key={s.label}>
-                <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-underline">
+                <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet">
                   {s.label} ↗
                 </a>
               </li>
@@ -128,6 +128,6 @@ export default function Contact() {
           </ul>
         </aside>
       </div>
-    </section>
+    </div>
   )
 }

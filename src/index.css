@@ -1,36 +1,151 @@
 @import "tailwindcss";
 
+/*
+ * koast.studio design system: ink / bone.
+ * ~80% ink, ~15% bone, ~5% white. Brand surfaces use only these neutrals: no hues, no gradients.
+ * The default Tailwind palette is wiped so no stray hue can sneak into a utility class.
+ */
 @theme {
-  --font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --color-ink: #000000;
+  --color-*: initial;
+
+  /* ground + panels */
+  --color-ink: #0a0a0a;
+  --color-ink-3: #121214;
+  --color-line: #2b2b30;
+
+  /* type */
+  --color-bone: #efe7d6;
+  --color-cream: #efe7d6;
+  --color-mute: #b9b4a8;
+  --color-ash: #b9b4a8;
+  --color-dim: #95918a;
+
+  /* wordmark + solid buttons */
+  --color-white: #ffffff;
+  --color-black: #000000;
   --color-paper: #ffffff;
-  --color-mute: #8a8a8a;
-  --color-line: #1f1f1f;
+
+  /* /admin only (kept exactly as it was): error text */
+  --color-red-400: oklch(70.4% 0.191 22.216);
+
+  --font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+
+  --radius-btn: 6px;
+  --radius-panel: 8px;
+
+  /* brand easings */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-hover: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+:root {
+  --gutter: clamp(16px, 4vw, 56px);
+  --header-h: 64px;
+  --dur-hover: 200ms;
+  --dur-reveal: 600ms;
 }
 
 @layer base {
   html {
-    background: #000;
-    color: #fff;
+    background: var(--color-ink);
+    color: var(--color-bone);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
   }
   body {
-    @apply font-sans bg-ink text-paper min-h-dvh;
+    @apply font-sans bg-ink text-bone min-h-dvh;
+    font-weight: 400;
+    font-size: clamp(15px, 0.9rem + 0.25vw, 17px);
     overflow-x: hidden;
   }
   ::selection {
-    background: #fff;
-    color: #000;
+    background: var(--color-bone);
+    color: var(--color-ink);
   }
   :focus-visible {
-    outline: 1px solid #fff;
+    outline: 1px solid var(--color-bone);
     outline-offset: 3px;
+  }
+  img,
+  video {
+    display: block;
   }
 }
 
 @layer components {
+  .gutter {
+    padding-inline: var(--gutter);
+  }
+
+  /* type scale: display 800, headline 700, body 400 */
+  .t-display {
+    font-weight: 800;
+    font-size: clamp(3rem, 1.6rem + 7vw, 9rem);
+    line-height: 0.9;
+    letter-spacing: -0.045em;
+    text-transform: lowercase;
+    color: var(--color-bone);
+  }
+  .t-headline {
+    font-weight: 700;
+    font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.5rem);
+    line-height: 1;
+    letter-spacing: -0.03em;
+    text-transform: lowercase;
+    color: var(--color-bone);
+  }
+  .t-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-dim);
+  }
+
+  /* one solid white primary button */
+  .btn-solid {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0 1.75rem;
+    border: 1px solid var(--color-white);
+    border-radius: var(--radius-btn);
+    background: var(--color-white);
+    color: var(--color-ink);
+    font-weight: 600;
+    font-size: 15px;
+    text-transform: lowercase;
+    transition:
+      background-color var(--dur-hover) var(--ease-hover),
+      border-color var(--dur-hover) var(--ease-hover);
+  }
+  .btn-solid:hover {
+    background: var(--color-bone);
+    border-color: var(--color-bone);
+  }
+
+  /* quiet bone links */
+  .link-quiet {
+    color: var(--color-bone);
+    text-transform: lowercase;
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 0% 1px;
+    background-position: 0 100%;
+    background-repeat: no-repeat;
+    transition:
+      background-size var(--dur-hover) var(--ease-hover),
+      color var(--dur-hover) var(--ease-hover);
+  }
+  .link-quiet:hover,
+  .link-quiet[aria-current="page"] {
+    background-size: 100% 1px;
+  }
+
+  /* kept for /admin, unchanged */
   .link-underline {
     background-image: linear-gradient(currentColor, currentColor);
     background-size: 0% 1px;
@@ -42,11 +157,103 @@
   .link-underline[aria-current="page"] {
     background-size: 100% 1px;
   }
+
+  .panel {
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-panel);
+    background: var(--color-ink-3);
+  }
+
+  /* photos + covers sit clean above the grain */
+  .clean {
+    position: relative;
+    z-index: 36;
+  }
+
+  /* round only for play buttons */
+  .play-btn {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 9999px;
+    background: var(--color-white);
+    color: var(--color-ink);
+    transition: transform var(--dur-hover) var(--ease-hover);
+  }
+  .facade:hover .play-btn,
+  .facade:focus-visible .play-btn {
+    transform: scale(1.06);
+  }
+
+  .field {
+    display: block;
+    width: 100%;
+    margin-top: 0.5rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-btn);
+    background: var(--color-ink-3);
+    color: var(--color-bone);
+    font-size: 16px;
+    transition: border-color var(--dur-hover) var(--ease-hover);
+  }
+  .field::placeholder {
+    color: var(--color-dim);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-cream);
+    box-shadow: inset 0 -1px 0 var(--color-cream);
+  }
+  .field[aria-invalid="true"] {
+    border-color: var(--color-bone);
+  }
+}
+
+/* /admin keeps its original look: re-point the shared tokens back to the old values. */
+.admin-legacy {
+  --color-ink: #000000;
+  --color-paper: #ffffff;
+  --color-mute: #8a8a8a;
+  --color-line: #1f1f1f;
+  min-height: 100dvh;
+  background: #000;
+  color: #fff;
+}
+
+/* film grain over everything (~32%); photos/covers use .clean to sit above it */
+.grain-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+  pointer-events: none;
+}
+.grain {
+  position: absolute;
+  inset: -50%;
+  opacity: 0.32;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0.4'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 220px 220px;
+  mix-blend-mode: screen;
+  animation: grain 0.6s steps(3) infinite;
+}
+
+@keyframes grain {
+  0% { transform: translate(0, 0); }
+  33% { transform: translate(-7%, 4%); }
+  66% { transform: translate(5%, -6%); }
+  100% { transform: translate(0, 0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .grain {
+    animation: none;
   }
 }

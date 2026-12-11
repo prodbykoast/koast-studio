@@ -2,7 +2,9 @@
 
 Official site for Koast (producer, songwriter, engineer). Separate from MAKE WAVS.
 
-**Stack:** Vite 6, React 19, TypeScript, Tailwind CSS 4, react-router-dom. Static build for Cloudflare Pages.
+**Stack:** Vite 6, React 19, TypeScript, Tailwind CSS 4, GSAP (+ @gsap/react, ScrollTrigger, CustomEase), react-router-dom. Static build for Cloudflare Pages.
+
+**Design system:** ink / bone tokens, brand easings and type scale live in `src/index.css` (`@theme`). Motion helpers in `src/motion/`.
 
 ## Develop
 
@@ -17,15 +19,15 @@ npm run preview  # serve the production build
 
 | route | page |
 | --- | --- |
-| `/` | full-screen hero video, wordmark, `enter` button to `/beats` |
-| `/beats` | BeatStars player + license tiers |
-| `/music` | featured releases (cover + YouTube embed) |
+| `/` | hero video (poster frame `/assets/koast-poster.jpg`), logo, `enter` opens a destination choice (beats / music / about / contact) |
+| `/beats` | BeatStars store panel + license explainer (no prices, they live in BeatStars) |
+| `/music` | release grid (click-to-load YouTube facades) + Apple Music band + listen more |
 | `/about` | bio + photo grid |
 | `/contact` | contact form (front-end only, no backend yet) + socials |
-| `/sounds` | not a page: redirects to https://makewavs.studio |
+| `/sounds` | drum kits (data in `src/content/sounds.ts`) |
 | `/admin` | hidden admin (not linked). See [docs/admin-setup.md](docs/admin-setup.md) |
 
-Nav "sounds" links straight to https://makewavs.studio. `/sounds` is also redirected in `public/_redirects` and in the router.
+Apple Music embed: set `APPLE_MUSIC_PLAYLIST_URL` in `src/content/defaults.ts`.
 
 ## Hero video slot
 
@@ -51,13 +53,13 @@ All in `public/assets/`:
 - `/assets/koast-photo-jxgior.jpg` (about hero, photo by @jxgior)
 - `/assets/about-photo-2.png`, `/assets/about-photo-3.png`, `/assets/about-photo-4.png`
 - `/assets/music-kcamp-pnb.webp`, `/assets/music-shordie.jpg`, `/assets/music-yhung.webp`
-- `/favicon.ico` (in `public/`)
+- `/favicon.ico`, `/favicon-32.png`, `/favicon-256.png`, `/apple-touch-icon.png` (the K cut from the logo, white on ink), `/og-image.png` (share image)
 
 ## Deploy (Cloudflare Pages)
 
 - Build command: `npm run build`
 - Output directory: `dist`
-- `public/_redirects` handles the `/sounds` redirect and SPA fallback (`/* /index.html 200`, which also serves `/admin` on a fresh load).
+- `public/_redirects` = SPA fallback (`/* /index.html 200`, which also serves `/admin` on a fresh load).
 - `functions/` = Pages Functions (admin API, `/media/*`). `wrangler.toml` = D1 + R2 bindings. See [docs/admin-setup.md](docs/admin-setup.md).
 
 ## Admin + content
@@ -67,4 +69,4 @@ overrides to Cloudflare D1, uploads go to R2. Setup, bindings, migration and the
 
 ## Contact form
 
-No mail backend. On submit it validates, shows a success message and resets. If a contact email is set in `/admin`, it also opens the visitor's mail app with the message addressed to that email.
+No mail backend. On submit it validates, opens the visitor's mail app addressed to management (`CONTACT_EMAIL` in `src/content/defaults.ts`, or the contact email set in `/admin`), shows "message sent." and resets.

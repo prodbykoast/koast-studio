@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DEFAULTS, type SiteContent } from './defaults.ts'
 import { mergeContent } from './merge.ts'
 
@@ -26,8 +26,20 @@ export async function loadOverrides(timeoutMs = 2500): Promise<unknown> {
   }
 }
 
-export function ContentProvider({ overrides, children }: { overrides: unknown; children: ReactNode }) {
-  const content = mergeContent(overrides)
+export function ContentProvider({ fetchOverrides, children }: { fetchOverrides: boolean; children: ReactNode }) {
+  // Never block the first paint on the network: start from defaults, merge overrides when they land.
+  const [overrides, setOverrides] = useState<unknown>({})
+  useEffect(() => {
+    if (!fetchOverrides) return
+    let alive = true
+    loadOverrides().then((o) => {
+      if (alive) setOverrides(o)
+    })
+    return () => {
+      alive = false
+    }
+  }, [fetchOverrides])
+  const content = useMemo(() => mergeContent(overrides), [overrides])
 
   // Favicon override (index.html ships /favicon.ico).
   useEffect(() => {
