@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import BeatRow from './BeatRow.tsx'
 import { fetchBeats, type Beat } from './feed.ts'
 import { Chip, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
-import { apply, BPM_BUCKETS, EMPTY, facets, filterCount, fromParams, isActive, toParams, type Filters, type Group } from './filters.ts'
+import { apply, BPM_BUCKETS, cleanBeat, EMPTY, facets, filterCount, fromParams, isActive, toParams, type Filters, type Group } from './filters.ts'
 import NowPlaying from './NowPlaying.tsx'
 import { BeatPlayerProvider } from './player.tsx'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
@@ -25,7 +25,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   useEffect(() => {
     const ctrl = new AbortController()
     fetchBeats(ctrl.signal)
-      .then((beats) => setState(beats.length ? { status: 'ready', beats } : { status: 'failed' }))
+      .then((beats) => setState(beats.length ? { status: 'ready', beats: beats.map(cleanBeat) } : { status: 'failed' }))
       .catch(() => {
         if (!ctrl.signal.aborted) setState({ status: 'failed' })
       })
@@ -101,7 +101,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
     ...filters.bpm.map((id) => ({ g: 'bpm' as const, id, label: `${BPM_BUCKETS.find((b) => b.id === id)?.label ?? id} bpm` })),
     ...filters.key.map((id) => ({ g: 'key' as const, id, label: id })),
     ...filters.price.map((id) => ({ g: 'price' as const, id, label: `from $${id}` })),
-    ...filters.tag.map((id) => ({ g: 'tag' as const, id, label: `#${id}` })),
+    ...filters.tag.map((id) => ({ g: 'tag' as const, id, label: id })),
   ]
 
   return (

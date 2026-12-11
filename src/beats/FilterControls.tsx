@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Filters, Group, Option } from './filters.ts'
 import { SORTS, type SortId } from './filters.ts'
@@ -79,6 +79,17 @@ export function FilterGroups({
 
 export function SearchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const ref = useRef<HTMLInputElement>(null)
+  // The box owns its text. The URL commits a beat later than the keystroke, so binding the
+  // input straight to it snapped the box back to a stale value and dropped characters.
+  const [text, setText] = useState(value)
+  // outside changes (clear all, pill removal, back button) land only while the visitor isn't typing here
+  useEffect(() => {
+    if (document.activeElement !== ref.current) setText(value)
+  }, [value])
+  const change = (v: string) => {
+    setText(v)
+    onChange(v)
+  }
 
   // "/" jumps to search (desktop keyboards), unless the visitor is already typing somewhere
   useEffect(() => {
@@ -110,13 +121,13 @@ export function SearchField({ value, onChange }: { value: string; onChange: (v: 
         enterKeyHint="search"
         autoComplete="off"
         spellCheck={false}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        value={text}
+        onChange={(e) => change(e.target.value)}
         placeholder="search title, artist, tag"
         className="field search-field mt-0 pr-11 pl-10"
       />
-      {value && (
-        <button type="button" onClick={() => (onChange(''), ref.current?.focus())} aria-label="clear search" className="absolute top-0 right-0 grid size-12 place-items-center text-mute">
+      {text && (
+        <button type="button" onClick={() => (change(''), ref.current?.focus())} aria-label="clear search" className="absolute top-0 right-0 grid size-12 place-items-center text-mute">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
             <path d="m3 3 8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>

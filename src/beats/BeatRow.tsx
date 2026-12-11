@@ -63,8 +63,8 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
         )}
       </div>
 
-      <span className="t-small hidden text-mute tabular-nums lg:block">{bpm ?? '—'}</span>
-      <span className="t-small hidden text-mute lg:block">{beat.key ?? '—'}</span>
+      <span className="t-small hidden text-mute tabular-nums lg:block">{bpm ?? ''}</span>
+      <span className="t-small hidden text-mute lg:block">{beat.key ?? ''}</span>
       <ul className="hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
         {beat.tags.slice(0, 2).map((t) => (
           <li key={t} className="min-w-0">
@@ -97,7 +97,7 @@ function TagButton({ tag, on, onTag }: { tag: string; on: boolean; onTag: (t: st
       type="button"
       aria-pressed={on}
       onClick={() => onTag(tag)}
-      title={on ? `remove #${tag} filter` : `show only #${tag}`}
+      title={on ? `remove ${tag} filter` : `show only ${tag}`}
       className="chip inline-flex min-h-8 max-w-full items-center rounded-[6px] border px-2 text-xs lowercase"
     >
       <span className="truncate">{tag}</span>

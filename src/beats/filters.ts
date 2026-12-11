@@ -92,6 +92,12 @@ export function facets(beats: Beat[], f: Filters): Record<'bpm' | 'key' | 'price
   }
 }
 
+/** One tag format everywhere: no leading "#", single spaces, lowercase. */
+export const cleanTag = (t: string) => t.replace(/^#+/, '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** Feed tags as shown, matched and counted: cleaned and de-duplicated ("#drake" and "drake" are one tag). */
+export const cleanBeat = (b: Beat): Beat => ({ ...b, tags: [...new Set(b.tags.map(cleanTag).filter(Boolean))] })
+
 export const filterCount = (f: Filters) => f.bpm.length + f.key.length + f.price.length + f.tag.length
 export const isActive = (f: Filters) => filterCount(f) > 0 || f.q.trim() !== ''
 
@@ -108,7 +114,7 @@ export function fromParams(p: URLSearchParams): Filters {
     bpm: list('bpm'),
     key: list('key'),
     price: list('price'),
-    tag: list('tag'),
+    tag: [...new Set(list('tag').map(cleanTag).filter(Boolean))],
     sort: SORTS.some((s) => s.id === sort) ? sort : 'new',
   }
 }
