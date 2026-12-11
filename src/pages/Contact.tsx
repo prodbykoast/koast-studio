@@ -21,7 +21,8 @@ export default function Contact() {
   usePageTitle('contact')
   const { contact } = useContent()
   const SOCIALS = contact.socials.filter((s) => s.href)
-  const TO = EMAIL_RE.test(contact.email) ? contact.email : CONTACT_EMAIL
+  // Public contact address (Cory's call): always management, never overridden.
+  const TO = CONTACT_EMAIL
   const [fields, setFields] = useState<Fields>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({})
   const [sent, setSent] = useState(false)
@@ -114,7 +115,15 @@ export default function Contact() {
         </form>
 
         <aside data-reveal className="md:col-span-4 md:col-start-9" aria-labelledby="socials-heading">
-          <h2 id="socials-heading" className="t-label">
+          <h2 id="email-heading" className="t-label">
+            email
+          </h2>
+          <p className="mt-4 text-2xl font-bold tracking-tight break-all lowercase">
+            <a href={`mailto:${TO}`} className="link-quiet" aria-describedby="email-heading">
+              {TO}
+            </a>
+          </p>
+          <h2 id="socials-heading" className="t-label mt-12">
             socials
           </h2>
           <ul className="mt-4 space-y-3 text-2xl font-bold tracking-tight">
