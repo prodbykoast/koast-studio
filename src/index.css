@@ -313,6 +313,61 @@
   }
 }
 
+/* filter chips: 1px rule at rest, solid bone when on (the only "selected" colour in the system) */
+.chip {
+  border-color: var(--color-line);
+  color: var(--color-mute);
+  transition:
+    background-color var(--dur-hover) var(--ease-hover),
+    border-color var(--dur-hover) var(--ease-hover),
+    color var(--dur-hover) var(--ease-hover),
+    transform var(--dur-press) var(--ease-hover);
+}
+.chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.chip .chip-n {
+  color: var(--color-dim);
+}
+.chip[aria-pressed="true"] {
+  background: var(--color-bone);
+  border-color: var(--color-bone);
+  color: var(--color-ink);
+}
+.chip[aria-pressed="true"] .chip-n {
+  color: color-mix(in srgb, var(--color-ink) 60%, transparent);
+}
+.chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.search-field::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+/* phone filter sheet: drawer recipe (animate skill), slides from the edge it lives on, 240ms */
+.sheet {
+  animation: sheet-in 240ms var(--ease-out-quint);
+}
+.sheet-backdrop {
+  animation: fade-in 200ms var(--ease-out-quint);
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (min-width: 64rem) {
+  .filter-group--bpm,
+  .filter-group--price {
+    grid-column: span 3;
+  }
+  .filter-group--key {
+    grid-column: span 6;
+  }
+}
+
 /* hover motion only where hover is real (animate skill: touch fires false hovers on tap) */
 @media (hover: hover) and (pointer: fine) {
   .btn-solid:hover {
@@ -338,6 +393,10 @@
   }
   .lift:hover {
     transform: translateY(-2px);
+  }
+  .chip:hover:not(:disabled):not([aria-pressed="true"]) {
+    border-color: var(--color-bone);
+    color: var(--color-bone);
   }
 }
 
@@ -388,8 +447,12 @@
   .grain {
     animation: none;
   }
-  .enter-menu {
+  .enter-menu,
+  .sheet {
     animation-name: fade-in;
+  }
+  .chip:active:not(:disabled) {
+    transform: none;
   }
   .btn-solid:active,
   .btn-line:active,

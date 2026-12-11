@@ -10,7 +10,9 @@ import Waveform from './Waveform.tsx'
  * phone:   [cover+play] [name / type / bpm · key] [price button]
  * desktop: [cover+play] [name / type] [bpm] [key] [tags] [waveform] [price button]
  */
-export default function BeatRow({ beat, index, storeUrl }: { beat: Beat; index: number; storeUrl: string }) {
+type Props = { beat: Beat; index: number; storeUrl: string; activeTags: string[]; onTag: (tag: string) => void }
+
+export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Props) {
   const { current, playing, progress, toggle, seek } = usePlayer()
   const active = current === beat.id
   const isPlaying = active && playing
@@ -50,14 +52,23 @@ export default function BeatRow({ beat, index, storeUrl }: { beat: Beat; index: 
         <p className="t-small mt-0.5 text-mute tabular-nums lg:hidden">
           {[bpm, beat.key].filter(Boolean).join(' · ') || ' '}
         </p>
+        {beat.tags.length > 0 && (
+          <ul className="mt-2 flex gap-1.5 overflow-hidden lg:hidden" aria-label={`tags for ${name}`}>
+            {beat.tags.slice(0, 2).map((t) => (
+              <li key={t} className="min-w-0 shrink">
+                <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <span className="t-small hidden text-mute tabular-nums lg:block">{bpm ?? '—'}</span>
       <span className="t-small hidden text-mute lg:block">{beat.key ?? '—'}</span>
-      <ul className="hidden min-w-0 gap-1.5 overflow-hidden lg:flex" aria-label="tags">
+      <ul className="hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
         {beat.tags.slice(0, 2).map((t) => (
-          <li key={t} className="truncate rounded-[6px] border border-line px-2 py-0.5 text-xs text-dim">
-            {t}
+          <li key={t} className="min-w-0">
+            <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
           </li>
         ))}
       </ul>
@@ -76,5 +87,20 @@ export default function BeatRow({ beat, index, storeUrl }: { beat: Beat; index: 
         {price}
       </a>
     </div>
+  )
+}
+
+/** Tag chip: tap to filter the list to that tag (tap again to drop it). */
+function TagButton({ tag, on, onTag }: { tag: string; on: boolean; onTag: (t: string) => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={() => onTag(tag)}
+      title={on ? `remove #${tag} filter` : `show only #${tag}`}
+      className="chip inline-flex min-h-8 max-w-full items-center rounded-[6px] border px-2 text-xs lowercase"
+    >
+      <span className="truncate">{tag}</span>
+    </button>
   )
 }
