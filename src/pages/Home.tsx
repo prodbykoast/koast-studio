@@ -74,6 +74,9 @@ export default function Home() {
       <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
+        {/* optical centering: the ® hangs off the right of the art, so the "koast" wordmark and
+            "koast.studio" line sit ~22px (of 1056) left of the image center. Nudge the image
+            2.1% of its width so the wordmark lands on the page axis the buttons share. */}
         <h1 data-enter className="w-[min(80vw,680px)]">
           <img
             src="/assets/koast.studio-logo.png"
@@ -81,7 +84,7 @@ export default function Home() {
             width={1056}
             height={332}
             fetchPriority="high"
-            className="h-auto w-full"
+            className="h-auto w-full translate-x-[2.1%]"
           />
         </h1>
         <div data-enter className="relative z-20 mt-10 sm:mt-14">
