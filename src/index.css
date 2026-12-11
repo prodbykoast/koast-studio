@@ -303,16 +303,67 @@
   }
 }
 
-/* enter menu: dropdown recipe (animate skill), grows from its trigger edge, 160ms, opacity + scale(0.97) */
-.enter-menu {
-  transform-origin: top center;
-  animation: menu-in 160ms var(--ease-out-quint);
+/* enter split: the button breaks into a row of four, laid absolutely over where it stood
+   (no layout shift). The shell + white fill carry the motion; the label never scales. */
+.enter-split {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: min(calc(100vw - 2 * var(--gutter)), 600px);
 }
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    scale: 0.97;
-  }
+.split-item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  padding: 0 0.25rem;
+  border-radius: var(--radius-btn);
+  color: var(--color-bone);
+  touch-action: manipulation;
+}
+.split-shell {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--color-bone) 22%, transparent);
+  border-radius: var(--radius-btn);
+  background: color-mix(in srgb, var(--color-ink) 72%, transparent);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  transition: border-color var(--dur-hover) var(--ease-hover);
+}
+.split-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--color-white);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-hover);
+}
+.split-label {
+  position: relative;
+  font-weight: 700;
+  font-size: clamp(0.9375rem, 0.85rem + 0.4vw, 1.0625rem);
+  letter-spacing: -0.01em;
+  text-transform: lowercase;
+  white-space: nowrap;
+  transition: color var(--dur-hover) var(--ease-hover);
+}
+.split-item:focus-visible {
+  outline: 2px solid var(--color-bone);
+  outline-offset: 3px;
+}
+.split-item:focus-visible .split-shell {
+  border-color: var(--color-bone);
+}
+.split-item:active .split-fill {
+  opacity: 1;
+}
+.split-item:active .split-label {
+  color: var(--color-ink);
 }
 
 /* full-screen site menu: UI tier (animate skill), opacity + 8px drop, 220ms ease-out-quint */
@@ -592,6 +643,12 @@ textarea.field-line {
   .tile:hover .tile-arrow {
     translate: 3px 3px;
   }
+  .split-item:hover .split-fill {
+    opacity: 1;
+  }
+  .split-item:hover .split-label {
+    color: var(--color-ink);
+  }
   .icon-btn:hover {
     opacity: 1;
   }
@@ -653,7 +710,6 @@ textarea.field-line {
   .grain {
     animation: none;
   }
-  .enter-menu,
   .menu-sheet,
   .sheet {
     animation-name: fade-in;
