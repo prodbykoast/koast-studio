@@ -1,0 +1,25 @@
+import { Route, Routes } from 'react-router-dom'
+import Layout from './components/Layout.tsx'
+import Home from './pages/Home.tsx'
+import Beats from './pages/Beats.tsx'
+import Music from './pages/Music.tsx'
+import About from './pages/About.tsx'
+import Contact from './pages/Contact.tsx'
+import SoundsRedirect from './pages/SoundsRedirect.tsx'
+import NotFound from './pages/NotFound.tsx'
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/sounds" element={<SoundsRedirect />} />
+      <Route element={<Layout />}>
+        <Route path="/beats" element={<Beats />} />
+        <Route path="/music" element={<Music />} />
+        <Route path="/about" element={<About />} />
+        <Route path="/contact" element={<Contact />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  )
+}
