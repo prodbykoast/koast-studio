@@ -17,11 +17,11 @@ const SYNC = [
   { src: '/assets/sync/nba-2k.svg', alt: 'NBA 2K', w: 3668, h: 2400, scale: 1.5 },
 ]
 
-// Names as the bio lists them, plus artists from the site's own releases (music page).
-const EXTRA_CREDITS = ['Shordie Shordie', 'Yhung T.O.']
-// Koast's Genius credits page. Left empty until the URL is confirmed as his:
-// with no URL, "+ many more" renders as quiet text instead of a guessed link.
-const GENIUS_CREDITS_URL = ''
+// Names as the bio lists them, plus Shordie Shordie from the site's own releases (music page).
+// Yhung T.O. is left out on purpose: he's in SOB x RBE, already listed.
+const EXTRA_CREDITS = ['Shordie Shordie']
+// Koast's Genius songs page, supplied by Cory.
+const GENIUS_CREDITS_URL = 'https://genius.com/artists/Koast/songs'
 
 function workedWith(bio: string[]) {
   const m = bio.join(' ').match(/artists including (.+?), and more/i)

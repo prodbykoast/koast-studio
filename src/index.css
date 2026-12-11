@@ -586,20 +586,6 @@ textarea.field-line {
   min-height: 9rem;
 }
 
-/* email disclosure: native <details>, chevron turns, body fades in (200ms) */
-.reveal-email summary::-webkit-details-marker {
-  display: none;
-}
-.reveal-email-chev {
-  transition: rotate var(--dur-hover) var(--ease-hover);
-}
-.reveal-email[open] .reveal-email-chev {
-  rotate: 180deg;
-}
-.reveal-email[open] .reveal-email-body {
-  animation: details-in 200ms var(--ease-out-quint);
-}
-
 /* filter chips: 1px rule at rest, solid bone when on (the only "selected" colour in the system) */
 .chip {
   border-color: var(--color-line);
@@ -777,8 +763,7 @@ textarea.field-line {
   .tile:active {
     transform: none;
   }
-  .kit-details,
-  .reveal-email[open] .reveal-email-body {
+  .kit-details {
     animation-name: fade-in;
   }
   .chip:active:not(:disabled) {

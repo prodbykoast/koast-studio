@@ -22,7 +22,7 @@ export default function Contact() {
   usePageTitle('contact')
   const { contact } = useContent()
   const SOCIALS = contact.socials.filter((s) => s.href)
-  // Public contact address (Cory's call): always management, never overridden.
+  // Management address: the mailto target only, never displayed on the site (Cory's call).
   const TO = CONTACT_EMAIL
   const [fields, setFields] = useState<Fields>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({})
@@ -116,24 +116,7 @@ export default function Contact() {
         </form>
 
         <aside data-reveal className="md:col-span-4 md:col-start-9" aria-label="other ways to reach koast">
-          {/* the address is here only, behind a tap (Cory's call): not shown openly anywhere */}
-          <details className="reveal-email border-y border-line">
-            <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 text-bone">
-              <span className="t-label text-bone">prefer email?</span>
-              <span className="t-small reveal-email-hint text-mute">
-                show address
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="reveal-email-chev ml-2 inline-block">
-                  <path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-                </svg>
-              </span>
-            </summary>
-            <p className="reveal-email-body pb-5 text-lg font-bold break-all lowercase">
-              <a href={`mailto:${TO}`} className="link-quiet">
-                {TO}
-              </a>
-            </p>
-          </details>
-          <h2 className="t-label mt-10">socials</h2>
+          <h2 className="t-label">socials</h2>
           <SocialIcons socials={SOCIALS} className="-ml-3 mt-3" />
         </aside>
       </div>
