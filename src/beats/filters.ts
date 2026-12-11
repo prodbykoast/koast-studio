@@ -11,13 +11,14 @@ export const BPM_BUCKETS = [
   { id: '140up', label: '140+', test: (b: number) => b >= 140 },
 ] as const
 
+// "popular" ranks by BeatStars play count (see popularity.ts); offered only when those counts load.
 export const SORTS = [
   { id: 'new', label: 'newest' },
+  { id: 'popular', label: 'most popular' },
+  { id: 'az', label: 'a to z' },
   { id: 'bpm-asc', label: 'bpm: low to high' },
   { id: 'bpm-desc', label: 'bpm: high to low' },
   { id: 'price-asc', label: 'price: low to high' },
-  { id: 'price-desc', label: 'price: high to low' },
-  { id: 'az', label: 'a to z' },
 ] as const
 export type SortId = (typeof SORTS)[number]['id']
 
@@ -65,17 +66,26 @@ export function matches(b: Beat, f: Filters, skip?: Group) {
   return matchesQuery(b, f.q) && (['bpm', 'key', 'price', 'tag'] as Group[]).every((g) => g === skip || matchesGroup(b, f, g))
 }
 
-const SORTERS: Record<SortId, (a: Beat, b: Beat) => number> = {
+export type PopMap = Map<string, { plays: number; sales: number }>
+
+const SORTERS: Record<Exclude<SortId, 'popular'>, (a: Beat, b: Beat) => number> = {
   new: (a, b) => b.released - a.released,
   'bpm-asc': (a, b) => (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || b.released - a.released,
   'bpm-desc': (a, b) => (b.bpm ?? -Infinity) - (a.bpm ?? -Infinity) || b.released - a.released,
   'price-asc': (a, b) => priceValue(a) - priceValue(b) || b.released - a.released,
-  'price-desc': (a, b) => priceValue(b) - priceValue(a) || b.released - a.released,
   az: (a, b) => splitTitle(a.title).name.localeCompare(splitTitle(b.title).name, 'en', { sensitivity: 'base' }),
 }
 
-export function apply(beats: Beat[], f: Filters) {
-  return beats.filter((b) => matches(b, f)).sort(SORTERS[f.sort] ?? SORTERS.new)
+/** Most played first, then most sold, then newest. Without real counts: newest. */
+const byPopularity = (pop: PopMap) => (a: Beat, b: Beat) => {
+  const pa = pop.get(a.id)
+  const pb = pop.get(b.id)
+  return (pb?.plays ?? -1) - (pa?.plays ?? -1) || (pb?.sales ?? -1) - (pa?.sales ?? -1) || b.released - a.released
+}
+
+export function apply(beats: Beat[], f: Filters, pop?: PopMap | null) {
+  const sorter = f.sort === 'popular' ? (pop?.size ? byPopularity(pop) : SORTERS.new) : (SORTERS[f.sort] ?? SORTERS.new)
+  return beats.filter((b) => matches(b, f)).sort(sorter)
 }
 
 export type Option = { id: string; label: string; n: number }

@@ -3,6 +3,37 @@ import { createPortal } from 'react-dom'
 import type { Filters, Group, Option } from './filters.ts'
 import { SORTS, type SortId } from './filters.ts'
 
+/* ---------- the one filters control: sliders icon, label, active count ---------- */
+
+export function FilterButton({ count, open, disabled, onClick }: { count: number; open: boolean; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-label={count ? `filters, ${count} active` : 'filters'}
+      data-testid="filters-button"
+      className="btn-line filter-btn min-h-12 w-full justify-between gap-3 px-3.5 lg:w-auto lg:justify-center"
+    >
+      <span className="inline-flex items-center gap-2.5">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="text-dim">
+          <path d="M2 4.5h7M13 4.5h1M2 11.5h1M7 11.5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="11" cy="4.5" r="1.75" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="5" cy="11.5" r="1.75" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+        <span>filters</span>
+      </span>
+      {count > 0 && (
+        <span className="filter-count" aria-hidden="true">
+          {count}
+        </span>
+      )}
+    </button>
+  )
+}
+
 /* ---------- chip ---------- */
 
 export function Chip({
@@ -139,9 +170,17 @@ export function SearchField({ value, onChange }: { value: string; onChange: (v: 
 
 /* ---------- sort ---------- */
 
-export function SortSelect({ value, onChange }: { value: SortId; onChange: (v: SortId) => void }) {
+export function SortSelect({
+  value,
+  onChange,
+  options = SORTS,
+}: {
+  value: SortId
+  onChange: (v: SortId) => void
+  options?: readonly { id: SortId; label: string }[]
+}) {
   return (
-    <label className="btn-line relative min-h-12 w-full justify-between gap-2 px-3.5 lg:w-auto">
+    <label className="btn-line relative min-h-12 w-full justify-between gap-2 px-3.5 lg:w-60">
       <span className="text-dim">sort</span>
       <select
         value={value}
@@ -149,7 +188,7 @@ export function SortSelect({ value, onChange }: { value: SortId; onChange: (v: S
         className="min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pr-5 text-right text-bone outline-none"
         aria-label="sort beats"
       >
-        {SORTS.map((s) => (
+        {options.map((s) => (
           <option key={s.id} value={s.id}>
             {s.label}
           </option>
@@ -162,7 +201,7 @@ export function SortSelect({ value, onChange }: { value: SortId; onChange: (v: S
   )
 }
 
-/* ---------- phone filter sheet ---------- */
+/* ---------- filter panel: bottom sheet on phone, right-hand drawer on desktop ---------- */
 
 export function FilterSheet({
   open,
@@ -215,14 +254,14 @@ export function FilterSheet({
 
   // Portalled: the sticky toolbar's backdrop-filter would otherwise trap this fixed sheet.
   return createPortal(
-    <div className="fixed inset-0 z-[90] lg:hidden" role="dialog" aria-modal="true" aria-labelledby="filter-sheet-title">
+    <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-labelledby="filter-sheet-title">
       <div className="sheet-backdrop absolute inset-0 bg-ink/70" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
-        className="sheet absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[8px] border-t border-line bg-ink-3"
+        className="sheet absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[8px] border-t border-line bg-ink-3 lg:inset-y-0 lg:right-0 lg:left-auto lg:max-h-none lg:w-[420px] lg:rounded-none lg:border-t-0 lg:border-l"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className="gutter flex h-14 shrink-0 items-center justify-between border-b border-line">
+        <div className="gutter flex h-14 shrink-0 items-center justify-between border-b border-line lg:h-16 lg:px-7">
           <h2 id="filter-sheet-title" className="t-title lowercase">
             filters
           </h2>
@@ -230,8 +269,8 @@ export function FilterSheet({
             close
           </button>
         </div>
-        <div className="gutter flex-1 overflow-y-auto overscroll-contain py-6">{children}</div>
-        <div className="gutter grid shrink-0 grid-cols-[auto_1fr] gap-3 border-t border-line py-3">
+        <div className="gutter flex-1 overflow-y-auto overscroll-contain py-6 lg:px-7 lg:py-8">{children}</div>
+        <div className="gutter grid shrink-0 grid-cols-[auto_1fr] gap-3 border-t border-line py-3 lg:px-7 lg:py-4">
           <button type="button" onClick={onClear} disabled={!canClear} className="btn-line min-h-12 px-4 disabled:opacity-40">
             clear all
           </button>

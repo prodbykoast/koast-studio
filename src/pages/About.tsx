@@ -7,11 +7,14 @@ const STATS = [
   { big: '120M+', label: 'streams across all platforms' },
   { big: 'Gold', label: 'RIAA certified' },
 ]
-// Real platform marks, cut from the site's own about-photo-4 (white on transparent).
+// Real platform marks as vectors, recoloured to bone (#efe7d6) so they sit with the stats:
+// Netflix wordmark: SVG Logos (Gil Barbara, CC0). HBO Max: Streamline Logos (CC BY 4.0).
+// NBA 2K: the NBA logoman + the 2K letters, both from Simple Icons (CC0), set side by side.
+// `h` scales each mark so the three read at the same optical size.
 const SYNC = [
-  { src: '/assets/sync/netflix.png', alt: 'Netflix', w: 517, h: 141 },
-  { src: '/assets/sync/hbo-max.png', alt: 'HBO Max', w: 666, h: 118 },
-  { src: '/assets/sync/nba-2k.png', alt: 'NBA 2K', w: 607, h: 120 },
+  { src: '/assets/sync/netflix.svg', alt: 'Netflix', w: 512, h: 138, scale: 1 },
+  { src: '/assets/sync/hbo-max.svg', alt: 'HBO Max', w: 2249, h: 1676, scale: 1.45 },
+  { src: '/assets/sync/nba-2k.svg', alt: 'NBA 2K', w: 3668, h: 2400, scale: 1.5 },
 ]
 
 // Names as the bio lists them, plus artists from the site's own releases (music page).
@@ -71,7 +74,7 @@ export default function About() {
           <li className="proof md:border-l md:pl-8">
             <span className="sync-logos">
               {SYNC.map((l) => (
-                <img key={l.alt} src={l.src} alt={l.alt} width={l.w} height={l.h} loading="lazy" />
+                <img key={l.alt} src={l.src} alt={l.alt} width={l.w} height={l.h} loading="lazy" style={{ ['--logo-scale' as string]: l.scale }} />
               ))}
             </span>
             <span className="t-label proof-label">sync featured on</span>

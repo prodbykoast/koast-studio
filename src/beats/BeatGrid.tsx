@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import BeatRow from './BeatRow.tsx'
 import { fetchBeats, type Beat } from './feed.ts'
-import { Chip, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
-import { apply, BPM_BUCKETS, cleanBeat, EMPTY, facets, filterCount, fromParams, isActive, toParams, type Filters, type Group } from './filters.ts'
+import { fetchPopularity } from './popularity.ts'
+import { Chip, FilterButton, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
+import { apply, BPM_BUCKETS, cleanBeat, EMPTY, facets, filterCount, fromParams, isActive, SORTS, toParams, type Filters, type Group, type PopMap } from './filters.ts'
 import NowPlaying from './NowPlaying.tsx'
 import { BeatPlayerProvider } from './player.tsx'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
@@ -18,6 +19,8 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => fromParams(params), [params])
   const [sheetOpen, setSheetOpen] = useState(false)
+  // real BeatStars play/sale counts for "most popular"; null = loading, false = unavailable (sort hidden)
+  const [pop, setPop] = useState<PopMap | null | false>(null)
   // once the visitor filters or sorts, rows stop scroll-revealing: a reordered list must never leave a row hidden
   const [touched, setTouched] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -28,6 +31,11 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
       .then((beats) => setState(beats.length ? { status: 'ready', beats: beats.map(cleanBeat) } : { status: 'failed' }))
       .catch(() => {
         if (!ctrl.signal.aborted) setState({ status: 'failed' })
+      })
+    fetchPopularity(ctrl.signal)
+      .then(setPop)
+      .catch(() => {
+        if (!ctrl.signal.aborted) setPop(false)
       })
     return () => ctrl.abort()
   }, [])
@@ -50,7 +58,9 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const clearAll = useCallback(() => update({ ...EMPTY, sort: filters.sort }), [filters.sort, update])
 
   const all = state.status === 'ready' ? state.beats : []
-  const shown = useMemo(() => apply(all, filters), [all, filters])
+  const shown = useMemo(() => apply(all, filters, pop || null), [all, filters, pop])
+  const sorts = pop === false ? SORTS.filter((x) => x.id !== 'popular') : SORTS
+  const sortValue = pop === false && filters.sort === 'popular' ? 'new' : filters.sort
   const fac = useMemo(() => facets(all, filters), [all, filters])
   const nFilters = filterCount(filters)
   const active = isActive(filters)
@@ -94,7 +104,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   }
 
   const ready = state.status === 'ready'
-  const groups = <FilterGroups facets={fac} filters={filters} onToggle={toggle} className="grid gap-7 lg:grid-cols-12 lg:gap-8" />
+  const groups = <FilterGroups facets={fac} filters={filters} onToggle={toggle} className="grid gap-8" />
 
   // active filter pills (each removable), in group order
   const pills: { g: Group; id: string; label: string }[] = [
@@ -106,7 +116,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
 
   return (
     <div ref={listRef}>
-      {/* toolbar: search + (phone) filters button + sort. Sticky under the header while browsing. */}
+      {/* toolbar: search, one filters control (opens the drawer / sheet), sort. Sticky under the header. */}
       <div
         className="gutter sticky z-30 border-y border-line bg-ink/90 py-3 backdrop-blur-md"
         style={{ top: 'calc(var(--header-h) + env(safe-area-inset-top))', marginInline: 'calc(-1 * max(var(--gutter), env(safe-area-inset-left)))' }}
@@ -114,25 +124,12 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
       >
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
           <SearchField value={filters.q} onChange={(q) => update({ ...filters, q })} />
-          <div className="grid grid-cols-2 gap-2 lg:flex lg:w-72 lg:shrink-0">
-            <button
-              type="button"
-              onClick={() => setSheetOpen(true)}
-              className={`${nFilters ? 'btn-solid' : 'btn-line'} min-h-12 w-full justify-between px-3.5 lg:hidden`}
-              aria-haspopup="dialog"
-              aria-expanded={sheetOpen}
-              disabled={!ready}
-            >
-              <span>filters</span>
-              <span className="tabular-nums">{nFilters || ''}</span>
-            </button>
-            <SortSelect value={filters.sort} onChange={(sort) => update({ ...filters, sort })} />
+          <div className="grid grid-cols-2 gap-2 lg:flex lg:shrink-0">
+            <FilterButton count={nFilters} open={sheetOpen} disabled={!ready} onClick={() => setSheetOpen(true)} />
+            <SortSelect value={sortValue} options={sorts} onChange={(sort) => update({ ...filters, sort })} />
           </div>
         </div>
       </div>
-
-      {/* desktop: filter groups always visible */}
-      {ready && <div className="hidden border-b border-line py-6 lg:block">{groups}</div>}
 
       {/* result count + active filters */}
       <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-3">

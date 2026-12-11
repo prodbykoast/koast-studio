@@ -38,28 +38,36 @@ export default function Sounds() {
     <div className="gutter page">
       <PageHead title="sounds." aside={<p className="t-label md:text-right">drum kits · instant download</p>} />
 
-      {/* featured pack */}
-      <section aria-labelledby="featured-title" data-reveal className="grid gap-5 border-t border-line pt-6 md:grid-cols-12 md:gap-10 md:pt-10">
-        <a href={featured.href} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true" className="block md:col-span-6">
-          <span className="frame clean block aspect-square w-[min(100%,22rem)] md:w-full">
+      {/* featured pack: compact card. phone: small cover beside the name, details below.
+          desktop: cover | name + description | contents + button, all in one band. */}
+      <section
+        aria-labelledby="featured-title"
+        data-reveal
+        className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-x-4 gap-y-5 border-t border-line pt-6 sm:grid-cols-[148px_minmax(0,1fr)] sm:gap-x-6 md:grid-cols-12 md:items-stretch md:gap-x-8 md:pt-8"
+      >
+        <a href={featured.href} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true" className="block md:col-span-3">
+          <span className="frame clean block aspect-square w-full">
             <img src={featured.cover} alt="" width={1200} height={1200} className="h-full w-full object-cover" />
           </span>
         </a>
-        <div className="flex flex-col md:col-span-6">
+        <div className="min-w-0 md:col-span-5 md:flex md:flex-col md:justify-center">
           <p className="t-label">featured · {kindOf(featured).replace(/s$/, '')}</p>
-          <h2 id="featured-title" className="kit-display mt-3">
+          <h2 id="featured-title" className="kit-display kit-display--compact mt-2">
             {nameOf(featured)}
           </h2>
-          <p className="mt-4 text-mute" style={{ maxWidth: 'var(--measure)' }}>
+          <p className="mt-4 hidden text-mute md:block" style={{ maxWidth: 'var(--measure)' }}>
             {featured.description[featured.description.length - 1]}
           </p>
-          <ul className="t-small mt-6 grid gap-1 border-t border-line pt-5 text-bone" aria-label="contents">
+        </div>
+        <p className="col-span-2 -mt-1 text-mute md:hidden">{featured.description[featured.description.length - 1]}</p>
+        <div className="col-span-2 flex flex-col md:col-span-4 md:justify-center">
+          <ul className="t-small grid gap-y-1 border-t border-line pt-4 text-bone" aria-label="contents">
             {featured.contents.map((c) => (
               <li key={c}>{c}</li>
             ))}
             <li className="pt-1 text-mute">{featured.total}</li>
           </ul>
-          <a href={featured.href} target="_blank" rel="noopener noreferrer" className="btn-line mt-7 w-full justify-center normal-case md:mt-auto">
+          <a href={featured.href} target="_blank" rel="noopener noreferrer" className="btn-line mt-5 w-full justify-center normal-case">
             {featured.cta} ↗
           </a>
         </div>

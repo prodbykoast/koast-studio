@@ -39,7 +39,7 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
           className={`clean absolute inset-0 grid place-items-center rounded-[6px] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`}
         >
           <span className="play-btn play-btn--sm">
-            <PlayGlyph playing={isPlaying} size={12} />
+            <PlayGlyph playing={isPlaying} size={11} />
           </span>
         </span>
       </button>
