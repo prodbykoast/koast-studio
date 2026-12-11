@@ -8,9 +8,9 @@ const BIO = [
 ]
 
 const PHOTOS = [
-  { src: '/assets/about-photo-2.png', alt: 'Koast in the studio' },
-  { src: '/assets/about-photo-3.png', alt: 'Koast portrait' },
-  { src: '/assets/about-photo-4.png', alt: 'Koast at work' },
+  { src: '/assets/about-photo-2.png', alt: 'RIAA Gold certified producer', w: 1080, h: 1080, wide: false },
+  { src: '/assets/about-photo-3.png', alt: '120+ million streams, verified by muso.ai', w: 1080, h: 1080, wide: false },
+  { src: '/assets/about-photo-4.png', alt: 'Work featured on Netflix, HBO Max, and NBA 2K', w: 1800, h: 1000, wide: true },
 ]
 
 export default function About() {
@@ -25,8 +25,8 @@ export default function About() {
           <img
             src="/assets/koast-photo-jxgior.jpg"
             alt="Koast, music producer, portrait"
-            width={1200}
-            height={1500}
+            width={1277}
+            height={1920}
             className="aspect-[4/5] w-full bg-line object-cover"
           />
           <figcaption className="mt-3 text-xs text-mute lowercase">photo by @jxgior</figcaption>
@@ -38,10 +38,17 @@ export default function About() {
         </div>
       </div>
 
-      <ul className="mt-16 grid gap-4 sm:mt-24 sm:grid-cols-3 sm:gap-6" aria-label="photos">
+      <ul className="mt-16 grid gap-4 sm:mt-24 sm:grid-cols-2 sm:gap-6" aria-label="credentials">
         {PHOTOS.map((p) => (
-          <li key={p.src}>
-            <img src={p.src} alt={p.alt} width={800} height={1000} loading="lazy" className="aspect-[4/5] w-full bg-line object-cover" />
+          <li key={p.src} className={p.wide ? 'sm:col-span-2' : undefined}>
+            <img
+              src={p.src}
+              alt={p.alt}
+              width={p.w}
+              height={p.h}
+              loading="lazy"
+              className={`${p.wide ? 'aspect-[9/5]' : 'aspect-square'} w-full bg-line object-cover`}
+            />
           </li>
         ))}
       </ul>

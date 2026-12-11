@@ -31,14 +31,17 @@ Nav "sounds" links straight to https://makewavs.studio. `/sounds` is also redire
 The home page `<video>` (in `src/pages/Home.tsx`) points at:
 
 ```
-public/assets/koast-hero-video.mp4
+public/assets/koast-background.mp4
 ```
 
-Drop the file at that exact path and it plays automatically (autoplay, muted, loop, playsInline, black background behind it while it loads, dark overlay on top). Keep it compressed (H.264 MP4, ~1080p, under ~10 MB) so it loads fast on mobile.
+It plays automatically (autoplay, muted, loop, playsInline, black background behind it while it loads, dark overlay on top). To swap the video, replace the file at that path. Keep it compressed (H.264 MP4, ~1080p, under ~10 MB) so it loads fast on mobile.
 
 ## Assets
 
-Uploaded separately into `public/assets/`, referenced at these exact paths:
+All in `public/assets/`:
+
+- `/assets/koast-background.mp4` (home hero video)
+- `/assets/koast.studio-logo.png` (white header wordmark)
 
 - `/assets/koast-photo-jxgior.jpg` (about hero, photo by @jxgior)
 - `/assets/about-photo-2.png`, `/assets/about-photo-3.png`, `/assets/about-photo-4.png`

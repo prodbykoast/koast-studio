@@ -7,10 +7,9 @@ export default function Home() {
 
   return (
     <div className="relative flex min-h-dvh flex-col overflow-hidden bg-ink">
-      {/* <!-- VIDEO HERE: drop the hero video file into public/assets/koast-hero-video.mp4 --> */}
       <video
         className="absolute inset-0 h-full w-full bg-ink object-cover"
-        src="/assets/koast-hero-video.mp4"
+        src="/assets/koast-background.mp4"
         autoPlay
         muted
         loop

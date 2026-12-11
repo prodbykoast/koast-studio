@@ -20,9 +20,9 @@ export default function Header() {
   }, [open])
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-ink/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-line bg-ink/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8 lg:px-12">
-        <Wordmark className="text-lg" />
+        <Wordmark />
         <nav aria-label="primary" className="hidden md:block">
           <NavLinks className="flex gap-7 text-sm" itemClassName="text-mute transition-colors hover:text-paper aria-[current=page]:text-paper" />
         </nav>
