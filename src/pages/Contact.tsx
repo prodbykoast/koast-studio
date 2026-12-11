@@ -52,13 +52,13 @@ export default function Contact() {
   const label = 'block text-[11px] font-semibold tracking-[0.14em] uppercase text-mute'
 
   return (
-    <div className="gutter pb-24 sm:pb-32">
+    <div className="gutter page">
       <PageHead title="Let's Work.">
         for collaborations, custom production, mixing, licensing, placements, or any other inquiries, fill out the form below.
       </PageHead>
 
-      <div className="grid gap-16 md:grid-cols-12">
-        <form data-reveal noValidate onSubmit={onSubmit} className="space-y-7 md:col-span-7" aria-describedby="form-status">
+      <div className="grid gap-16 md:grid-cols-12 md:gap-8">
+        <form data-reveal noValidate onSubmit={onSubmit} className="space-y-6 md:col-span-7" aria-describedby="form-status">
           {(['name', 'email'] as const).map((key) => (
             <div key={key}>
               <label htmlFor={`contact-${key}`} className={label}>
@@ -77,7 +77,7 @@ export default function Contact() {
                 className="field"
               />
               {errors[key] && (
-                <p id={`contact-${key}-error`} className="mt-2 text-[13px] text-bone">
+                <p id={`contact-${key}-error`} className="t-small mt-2 text-bone">
                   {errors[key]}
                 </p>
               )}
@@ -99,13 +99,13 @@ export default function Contact() {
               className="field resize-y"
             />
             {errors.message && (
-              <p id="contact-message-error" className="mt-2 text-[13px] text-bone">
+              <p id="contact-message-error" className="t-small mt-2 text-bone">
                 {errors.message}
               </p>
             )}
           </div>
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-            <button type="submit" className="btn-solid min-w-36">
+          <div className="flex flex-col gap-5 pt-2 sm:flex-row sm:items-center">
+            <button type="submit" className="btn-solid w-full sm:w-auto sm:min-w-40">
               send
             </button>
             <p id="form-status" role="status" aria-live="polite" className="text-bone lowercase">
@@ -114,11 +114,11 @@ export default function Contact() {
           </div>
         </form>
 
-        <aside data-reveal className="md:col-span-4 md:col-start-9" aria-labelledby="socials-heading">
+        <aside data-reveal className="border-t border-line pt-10 md:col-span-4 md:col-start-9 md:border-t-0 md:pt-0" aria-labelledby="socials-heading">
           <h2 id="email-heading" className="t-label">
             email
           </h2>
-          <p className="mt-4 text-2xl font-bold tracking-tight break-all lowercase">
+          <p className="t-title mt-4 break-all lowercase">
             <a href={`mailto:${TO}`} className="link-quiet" aria-describedby="email-heading">
               {TO}
             </a>
@@ -126,7 +126,7 @@ export default function Contact() {
           <h2 id="socials-heading" className="t-label mt-12">
             socials
           </h2>
-          <ul className="mt-4 space-y-3 text-2xl font-bold tracking-tight">
+          <ul className="t-title mt-4 space-y-3">
             {SOCIALS.map((s) => (
               <li key={s.label}>
                 <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet">

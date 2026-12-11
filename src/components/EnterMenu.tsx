@@ -67,7 +67,7 @@ export default function EnterMenu({ label }: { label: string }) {
       <button
         ref={btnRef}
         type="button"
-        className="btn-solid min-w-40"
+        className="btn-solid min-w-44"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -82,7 +82,7 @@ export default function EnterMenu({ label }: { label: string }) {
           role="menu"
           aria-label="choose a destination"
           onKeyDown={onMenuKey}
-          className="panel absolute top-[calc(100%+8px)] left-1/2 z-50 w-[min(80vw,300px)] -translate-x-1/2 overflow-hidden p-1 text-left"
+          className="panel enter-menu absolute top-[calc(100%+8px)] left-1/2 z-50 w-[min(84vw,320px)] -translate-x-1/2 overflow-hidden p-1 text-left"
         >
           {DESTINATIONS.map((d, i) => (
             <li key={d.to} role="none">
@@ -94,10 +94,10 @@ export default function EnterMenu({ label }: { label: string }) {
                 tabIndex={-1}
                 to={d.to}
                 onClick={() => setOpen(false)}
-                className="flex items-baseline justify-between gap-4 rounded-[6px] px-4 py-3 text-bone transition-colors duration-200 ease-hover outline-none hover:bg-line focus:bg-line"
+                className="flex min-h-12 items-center justify-between gap-4 rounded-[6px] px-4 py-3 text-bone transition-colors duration-200 ease-hover outline-none hover:bg-line focus:bg-line"
               >
                 <span className="text-xl font-bold tracking-tight lowercase">{d.label}</span>
-                <span className="text-[13px] text-dim lowercase">{d.note}</span>
+                <span className="t-small text-dim lowercase">{d.note}</span>
               </Link>
             </li>
           ))}

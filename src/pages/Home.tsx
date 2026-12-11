@@ -33,7 +33,8 @@ export default function Home() {
     () => {
       const mm = gsap.matchMedia()
       mm.add(MOTION_OK, () => {
-        gsap.from('[data-hero]', { autoAlpha: 0, y: 20, duration: 0.7, ease: 'outQuint', stagger: 0.09, delay: 0.05 })
+        // choreographed tier (animate skill): 800ms ease-out-quint, 80ms stagger, plays once
+        gsap.from('[data-enter]', { autoAlpha: 0, y: 20, duration: 0.8, ease: 'outQuint', stagger: 0.08, delay: 0.05 })
       })
       return () => mm.revert()
     },
@@ -68,7 +69,7 @@ export default function Home() {
       <div className="absolute inset-0 -z-10 bg-ink/60" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
-        <h1 data-hero className="w-[min(78vw,720px)]">
+        <h1 data-enter className="w-[min(80vw,680px)]">
           <img
             src="/assets/koast.studio-logo.png"
             alt="koast.studio"
@@ -78,17 +79,17 @@ export default function Home() {
             className="h-auto w-full"
           />
         </h1>
-        <p data-hero className="mt-5 text-[15px] text-bone lowercase">
+        <p data-enter className="mt-6 text-base tracking-[0.02em] text-bone lowercase sm:text-lg">
           producer · songwriter · engineer
         </p>
-        <div data-hero className="relative z-20 mt-10">
+        <div data-enter className="relative z-20 mt-10 sm:mt-12">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
         {socials.length > 0 && (
-          <ul data-hero className="mt-8 flex flex-wrap justify-center gap-x-6 gap-y-2 text-[15px]">
+          <ul data-enter className="mt-8 flex flex-wrap justify-center gap-x-7 gap-y-2 text-base">
             {socials.map((s) => (
               <li key={s.label}>
-                <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet">
+                <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet inline-flex min-h-11 items-center">
                   {s.label}
                 </a>
               </li>

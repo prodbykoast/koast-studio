@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Beat } from './feed.ts'
 
 // One shared <audio> for the whole grid: starting a beat stops the previous one.
 type PlayerState = {
   current: string | null
+  beat: Beat | null
   playing: boolean
   progress: number // 0..1
-  toggle: (id: string, src: string) => void
-  seek: (id: string, src: string, ratio: number) => void
+  toggle: (beat: Beat) => void
+  seek: (beat: Beat, ratio: number) => void
 }
 
 const PlayerContext = createContext<PlayerState | null>(null)
@@ -19,7 +21,8 @@ export function usePlayer() {
 
 export function BeatPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const [current, setCurrent] = useState<string | null>(null)
+  const [beat, setBeat] = useState<Beat | null>(null)
+  const current = beat?.id ?? null
   const [playing, setPlaying] = useState(false)
   const [progress, setProgress] = useState(0)
 
@@ -63,12 +66,12 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const load = useCallback(
-    (id: string, src: string) => {
+    (next: Beat) => {
       const a = audioRef.current
       if (!a) return null
-      if (current !== id) {
-        a.src = src
-        setCurrent(id)
+      if (current !== next.id) {
+        a.src = next.preview
+        setBeat(next)
         setProgress(0)
       }
       return a
@@ -77,18 +80,18 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
   )
 
   const toggle = useCallback(
-    (id: string, src: string) => {
-      const a = load(id, src)
+    (next: Beat) => {
+      const a = load(next)
       if (!a) return
-      if (current === id && !a.paused) a.pause()
+      if (current === next.id && !a.paused) a.pause()
       else a.play().catch(() => setPlaying(false))
     },
     [current, load],
   )
 
   const seek = useCallback(
-    (id: string, src: string, ratio: number) => {
-      const a = load(id, src)
+    (next: Beat, ratio: number) => {
+      const a = load(next)
       if (!a) return
       const apply = () => {
         if (a.duration > 0) {
@@ -103,6 +106,6 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
     [load],
   )
 
-  const value = useMemo(() => ({ current, playing, progress, toggle, seek }), [current, playing, progress, toggle, seek])
+  const value = useMemo(() => ({ current, beat, playing, progress, toggle, seek }), [current, beat, playing, progress, toggle, seek])
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
 }

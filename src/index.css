@@ -42,7 +42,18 @@
   --gutter: clamp(16px, 4vw, 56px);
   --header-h: 64px;
   --dur-hover: 200ms;
+  --dur-press: 120ms;
   --dur-reveal: 600ms;
+
+  /* one spacing scale (impeccable layout pass): page head, sections, blocks */
+  --space-head-top: clamp(48px, 4rem + 4vw, 128px);
+  --space-head-bottom: clamp(32px, 1.5rem + 3vw, 72px);
+  --space-section: clamp(72px, 3rem + 6vw, 160px);
+  --space-block: clamp(24px, 1rem + 1.5vw, 40px);
+  --measure: 62ch;
+
+  /* now-playing bar height, reserved at the page bottom while it is up */
+  --player-h: 0px;
 }
 
 @layer base {
@@ -57,7 +68,9 @@
   body {
     @apply font-sans bg-ink text-bone min-h-dvh;
     font-weight: 400;
-    font-size: clamp(15px, 0.9rem + 0.25vw, 17px);
+    /* body never below 16px (web-design-guidelines) */
+    font-size: clamp(1rem, 0.95rem + 0.2vw, 1.0625rem);
+    line-height: 1.55;
     overflow-x: hidden;
   }
   ::selection {
@@ -72,33 +85,69 @@
   video {
     display: block;
   }
+  a,
+  button,
+  [role="slider"] {
+    touch-action: manipulation;
+  }
 }
 
 @layer components {
   .gutter {
-    padding-inline: var(--gutter);
+    padding-inline: max(var(--gutter), env(safe-area-inset-left));
+  }
+  .page {
+    padding-bottom: var(--space-section);
+  }
+  .page-head {
+    padding-top: var(--space-head-top);
+    padding-bottom: var(--space-head-bottom);
+  }
+  .section {
+    margin-top: var(--space-section);
   }
 
-  /* type scale: display 800, headline 700, body 400 */
+  /* type scale: display 800, headline 700, title 700, lead/body 400, small, label */
   .t-display {
     font-weight: 800;
-    font-size: clamp(3rem, 1.6rem + 7vw, 9rem);
-    line-height: 0.9;
-    letter-spacing: -0.045em;
+    font-size: clamp(3.25rem, 1.75rem + 6.4vw, 8.5rem);
+    line-height: 0.88;
+    letter-spacing: -0.05em;
     text-transform: lowercase;
     color: var(--color-bone);
+    text-wrap: balance;
   }
   .t-headline {
     font-weight: 700;
-    font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.5rem);
+    font-size: clamp(1.75rem, 1.3rem + 1.8vw, 3rem);
     line-height: 1;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.035em;
     text-transform: lowercase;
     color: var(--color-bone);
+    text-wrap: balance;
+  }
+  .t-title {
+    font-weight: 700;
+    font-size: clamp(1.125rem, 1rem + 0.4vw, 1.375rem);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--color-bone);
+  }
+  .t-lead {
+    font-size: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+    line-height: 1.45;
+    color: var(--color-mute);
+    max-width: 40ch;
+    text-wrap: pretty;
+  }
+  .t-small {
+    font-size: 0.875rem;
+    line-height: 1.45;
   }
   .t-label {
     font-size: 11px;
     font-weight: 600;
+    line-height: 1.2;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--color-dim);
@@ -110,22 +159,49 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    min-height: 44px;
-    padding: 0 1.75rem;
+    min-height: 48px;
+    padding: 0 1.5rem;
     border: 1px solid var(--color-white);
     border-radius: var(--radius-btn);
     background: var(--color-white);
     color: var(--color-ink);
     font-weight: 600;
-    font-size: 15px;
+    font-size: 0.9375rem;
+    line-height: 1;
+    white-space: nowrap;
     text-transform: lowercase;
     transition:
       background-color var(--dur-hover) var(--ease-hover),
-      border-color var(--dur-hover) var(--ease-hover);
+      border-color var(--dur-hover) var(--ease-hover),
+      transform var(--dur-press) var(--ease-hover);
   }
-  .btn-solid:hover {
-    background: var(--color-bone);
-    border-color: var(--color-bone);
+  .btn-solid:active {
+    transform: scale(0.97);
+  }
+  /* quiet secondary button: 1px rule, bone text */
+  .btn-line {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0 1rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-btn);
+    color: var(--color-bone);
+    font-weight: 600;
+    font-size: 0.875rem;
+    line-height: 1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    transition:
+      background-color var(--dur-hover) var(--ease-hover),
+      border-color var(--dur-hover) var(--ease-hover),
+      color var(--dur-hover) var(--ease-hover),
+      transform var(--dur-press) var(--ease-hover);
+  }
+  .btn-line:active {
+    transform: scale(0.97);
   }
 
   /* quiet bone links */
@@ -140,7 +216,6 @@
       background-size var(--dur-hover) var(--ease-hover),
       color var(--dur-hover) var(--ease-hover);
   }
-  .link-quiet:hover,
   .link-quiet[aria-current="page"] {
     background-size: 100% 1px;
   }
@@ -170,6 +245,17 @@
     z-index: 36;
   }
 
+  /* framed photo: the image zooms inside a still frame on hover (taste skill) */
+  .frame {
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-panel);
+    background: var(--color-ink-3);
+  }
+  .frame img {
+    transition: transform 400ms var(--ease-out-quint);
+  }
+
   /* round only for play buttons */
   .play-btn {
     display: grid;
@@ -181,21 +267,25 @@
     color: var(--color-ink);
     transition: transform var(--dur-hover) var(--ease-hover);
   }
-  .facade:hover .play-btn,
-  .facade:focus-visible .play-btn {
-    transform: scale(1.06);
+  .play-btn--sm {
+    width: 36px;
+    height: 36px;
+  }
+  .facade:active .play-btn {
+    transform: scale(0.94);
   }
 
   .field {
     display: block;
     width: 100%;
+    min-height: 48px;
     margin-top: 0.5rem;
     padding: 0.75rem 0.875rem;
     border: 1px solid var(--color-line);
     border-radius: var(--radius-btn);
     background: var(--color-ink-3);
     color: var(--color-bone);
-    font-size: 16px;
+    font-size: 1rem;
     transition: border-color var(--dur-hover) var(--ease-hover);
   }
   .field::placeholder {
@@ -208,6 +298,46 @@
   }
   .field[aria-invalid="true"] {
     border-color: var(--color-bone);
+  }
+}
+
+/* enter menu: dropdown recipe (animate skill), grows from its trigger edge, 160ms, opacity + scale(0.97) */
+.enter-menu {
+  transform-origin: top center;
+  animation: menu-in 160ms var(--ease-out-quint);
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+/* hover motion only where hover is real (animate skill: touch fires false hovers on tap) */
+@media (hover: hover) and (pointer: fine) {
+  .btn-solid:hover {
+    background: var(--color-bone);
+    border-color: var(--color-bone);
+  }
+  .btn-line:hover {
+    border-color: var(--color-bone);
+  }
+  .link-quiet:hover {
+    background-size: 100% 1px;
+  }
+  .facade:hover .play-btn,
+  .facade:focus-visible .play-btn {
+    transform: scale(1.06);
+  }
+  .frame:hover img,
+  a:hover > .frame img {
+    transform: scale(1.025);
+  }
+  .lift {
+    transition: transform var(--dur-hover) var(--ease-hover);
+  }
+  .lift:hover {
+    transform: translateY(-2px);
   }
 }
 
@@ -240,6 +370,12 @@
   animation: grain 0.6s steps(3) infinite;
 }
 
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes grain {
   0% { transform: translate(0, 0); }
   33% { transform: translate(-7%, 4%); }
@@ -247,13 +383,21 @@
   100% { transform: translate(0, 0); }
 }
 
+/* reduced motion: fewer and gentler, not zero. Colour/opacity changes stay; movement goes. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    transition-duration: 0ms !important;
-    animation-duration: 0ms !important;
-    animation-iteration-count: 1 !important;
-  }
   .grain {
     animation: none;
+  }
+  .enter-menu {
+    animation-name: fade-in;
+  }
+  .btn-solid:active,
+  .btn-line:active,
+  .facade:active .play-btn,
+  .facade:hover .play-btn,
+  .lift:hover,
+  .frame:hover img,
+  a:hover > .frame img {
+    transform: none !important;
   }
 }

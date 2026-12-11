@@ -6,7 +6,7 @@ export default function VideoFacade({ id, cover, title }: { id: string; cover: s
 
   if (active) {
     return (
-      <div className="clean aspect-square w-full overflow-hidden rounded-[8px] border border-line bg-black">
+      <div className="frame clean aspect-square w-full bg-black">
         <iframe
           src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`}
           title={`${title} (YouTube)`}
@@ -24,7 +24,7 @@ export default function VideoFacade({ id, cover, title }: { id: string; cover: s
       type="button"
       onClick={() => setActive(true)}
       aria-label={`play ${title}`}
-      className="facade clean group block aspect-square w-full overflow-hidden rounded-[8px] border border-line bg-ink-3"
+      className="facade frame clean group block aspect-square w-full"
     >
       {cover ? (
         <img src={cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />

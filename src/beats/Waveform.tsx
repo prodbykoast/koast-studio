@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
-const BARS = 56
+const BARS = 48
 const cache = new Map<string, number[]>()
 
 /** Peaks decoded from the preview MP3 (once, after first play). Null if the browser can't read it. */
@@ -42,13 +42,14 @@ type Props = {
   active: boolean
   progress: number
   onSeek: (ratio: number) => void
+  className?: string
 }
 
 /**
  * Waveform scrubber. Real peaks come from the feed when it has them, otherwise from decoding the
  * preview once it has been played. Until then the bars sit flat: no made-up waveform.
  */
-export default function Waveform({ src, title, peaks, active, progress, onSeek }: Props) {
+export default function Waveform({ src, title, peaks, active, progress, onSeek, className = 'h-10' }: Props) {
   const [decoded, setDecoded] = useState<number[] | null>(peaks ? resample(peaks) : (cache.get(src) ?? null))
 
   useEffect(() => {
@@ -62,7 +63,8 @@ export default function Waveform({ src, title, peaks, active, progress, onSeek }
     }
   }, [active, decoded, src])
 
-  const bars = decoded ?? Array.from({ length: BARS }, () => 0.18)
+  // flat until real peaks exist: never a made-up waveform
+  const bars = decoded ?? Array.from({ length: BARS }, () => 0.14)
   const played = active ? progress : 0
 
   const onPointer = (e: PointerEvent<HTMLDivElement>) => {
@@ -86,13 +88,13 @@ export default function Waveform({ src, title, peaks, active, progress, onSeek }
       aria-valuenow={Math.round(played * 100)}
       onPointerDown={onPointer}
       onKeyDown={onKey}
-      className="flex h-10 cursor-pointer touch-none items-center gap-[2px]"
+      className={`flex cursor-pointer touch-none items-center gap-[2px] ${className}`}
     >
       {bars.map((v, i) => (
         <span
           key={i}
           aria-hidden="true"
-          className={`block flex-1 rounded-[1px] ${i / BARS < played ? 'bg-bone' : 'bg-line'}`}
+          className={`block min-w-px flex-1 rounded-full ${i / BARS < played ? 'bg-bone' : 'bg-dim/35'}`}
           style={{ height: `${Math.max(8, v * 100)}%` }}
         />
       ))}
