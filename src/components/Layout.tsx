@@ -16,6 +16,8 @@ export default function Layout() {
   }, [pathname])
 
   useReveal(mainRef, pathname)
+  // home is only the video: no top bar, no footer (the hamburger floats over it)
+  const bare = pathname === '/'
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -25,11 +27,11 @@ export default function Layout() {
       >
         skip to content
       </a>
-      <Header />
+      {!bare && <Header />}
       <main id="main" ref={mainRef} className="flex-1">
         <Outlet />
       </main>
-      <Footer />
+      {!bare && <Footer />}
       <Grain />
     </div>
   )

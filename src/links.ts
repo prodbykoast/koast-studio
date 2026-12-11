@@ -7,12 +7,12 @@ export const NAV = [
   { label: 'contact', to: '/contact' },
 ] as const
 
-// Where "enter" on the home page can take a visitor.
-export const DESTINATIONS = [
-  { label: 'beats', to: '/beats', note: 'licenses + store' },
+// Where "enter" on the home page can take a visitor. A note only where it earns its place.
+export const DESTINATIONS: readonly { label: string; to: string; note?: string }[] = [
+  { label: 'beats', to: '/beats' },
   { label: 'music', to: '/music', note: 'releases + playlists' },
-  { label: 'about', to: '/about', note: 'from coast to koast' },
+  { label: 'about', to: '/about' },
   { label: 'contact', to: '/contact', note: "let's work" },
-] as const
+]
 
 // Socials, BeatStars store and other editable content live in src/content/defaults.ts.

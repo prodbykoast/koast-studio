@@ -82,7 +82,7 @@ export default function EnterMenu({ label }: { label: string }) {
           role="menu"
           aria-label="choose a destination"
           onKeyDown={onMenuKey}
-          className="panel enter-menu absolute top-[calc(100%+8px)] left-1/2 z-50 w-[min(84vw,320px)] -translate-x-1/2 overflow-hidden p-1 text-left"
+          className="enter-menu absolute top-[calc(100%+10px)] left-1/2 z-50 w-[min(84vw,300px)] -translate-x-1/2 overflow-hidden rounded-[8px] border border-line bg-ink p-1.5 text-center shadow-[0_24px_60px_rgb(0_0_0/0.6)]"
         >
           {DESTINATIONS.map((d, i) => (
             <li key={d.to} role="none">
@@ -94,10 +94,10 @@ export default function EnterMenu({ label }: { label: string }) {
                 tabIndex={-1}
                 to={d.to}
                 onClick={() => setOpen(false)}
-                className="flex min-h-12 items-center justify-between gap-4 rounded-[6px] px-4 py-3 text-bone transition-colors duration-200 ease-hover outline-none hover:bg-line focus:bg-line"
+                className="flex min-h-14 flex-col items-center justify-center rounded-[6px] px-4 py-2.5 text-bone transition-colors duration-200 ease-hover outline-none hover:bg-ink-3 focus:bg-ink-3"
               >
-                <span className="text-xl font-bold tracking-tight lowercase">{d.label}</span>
-                <span className="t-small text-dim lowercase">{d.note}</span>
+                <span className="text-2xl leading-tight font-extrabold tracking-[-0.03em] lowercase">{d.label}</span>
+                {d.note && <span className="t-small mt-0.5 text-dim lowercase">{d.note}</span>}
               </Link>
             </li>
           ))}

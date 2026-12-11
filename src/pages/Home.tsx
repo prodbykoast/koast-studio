@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 import EnterMenu from '../components/EnterMenu.tsx'
+import SiteMenu from '../components/SiteMenu.tsx'
+import SocialIcons from '../components/SocialIcons.tsx'
 import { DEFAULT_POSTER, DEFAULT_VIDEO } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { gsap, MOTION_OK, useGSAP } from '../motion/gsap.ts'
@@ -47,9 +49,12 @@ export default function Home() {
     <section
       ref={heroRef}
       aria-label="koast.studio"
-      className="relative isolate flex min-h-[560px] flex-col overflow-hidden bg-ink"
-      style={{ height: 'calc(100svh - var(--header-h))' }}
+      className="relative isolate flex h-[100svh] min-h-[480px] flex-col overflow-hidden bg-ink"
     >
+      <SiteMenu
+        className="absolute top-0 right-0 z-30"
+        toggleClassName="mt-[calc(env(safe-area-inset-top)+8px)] mr-[calc(var(--gutter)-12px)]"
+      />
       <video
         key={home.video}
         ref={videoRef}
@@ -66,7 +71,7 @@ export default function Home() {
         {/* Default video also ships as VP9 WebM: picked only by browsers that can't play H.264 mp4. */}
         {isDefault && <source src="/assets/koast-background.webm" type="video/webm" />}
       </video>
-      <div className="absolute inset-0 -z-10 bg-ink/60" aria-hidden="true" />
+      <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
         <h1 data-enter className="w-[min(80vw,680px)]">
@@ -79,23 +84,12 @@ export default function Home() {
             className="h-auto w-full"
           />
         </h1>
-        <p data-enter className="mt-6 text-base tracking-[0.02em] text-bone lowercase sm:text-lg">
-          producer · songwriter · engineer
-        </p>
-        <div data-enter className="relative z-20 mt-10 sm:mt-12">
+        <div data-enter className="relative z-20 mt-10 sm:mt-14">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
-        {socials.length > 0 && (
-          <ul data-enter className="mt-8 flex flex-wrap justify-center gap-x-7 gap-y-2 text-base">
-            {socials.map((s) => (
-              <li key={s.label}>
-                <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet inline-flex min-h-11 items-center">
-                  {s.label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div data-enter className="mt-8">
+          <SocialIcons socials={socials} />
+        </div>
       </div>
     </section>
   )

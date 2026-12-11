@@ -9,16 +9,18 @@
   --color-*: initial;
 
   /* ground + panels */
-  --color-ink: #0a0a0a;
-  --color-ink-3: #121214;
-  --color-line: #2b2b30;
+  /* darker round (Cory): deeper ink, quieter panels, hairlines that sit back */
+  --color-ink: #060606;
+  --color-ink-3: #0d0d0e;
+  --color-line: #1f1f22;
 
   /* type */
   --color-bone: #efe7d6;
   --color-cream: #efe7d6;
-  --color-mute: #b9b4a8;
-  --color-ash: #b9b4a8;
-  --color-dim: #95918a;
+  /* less gray: warmer, lower greys. both clear 4.5:1 on ink */
+  --color-mute: #a9a397;
+  --color-ash: #a9a397;
+  --color-dim: #858075;
 
   /* wordmark + solid buttons */
   --color-white: #ffffff;
@@ -313,6 +315,196 @@
   }
 }
 
+/* full-screen site menu: UI tier (animate skill), opacity + 8px drop, 220ms ease-out-quint */
+.menu-sheet {
+  animation: menu-sheet-in 220ms var(--ease-out-quint);
+}
+@keyframes menu-sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+.menu-link {
+  color: color-mix(in srgb, var(--color-bone) 38%, transparent);
+  transition: color var(--dur-hover) var(--ease-hover);
+}
+.menu-link[aria-current="page"],
+.menu-link:focus-visible {
+  color: var(--color-bone);
+}
+
+/* icon-only buttons (hamburger, socials): micro tier, 120ms press */
+.icon-btn {
+  border-radius: 999px;
+  opacity: 0.85;
+  touch-action: manipulation;
+  transition:
+    opacity var(--dur-hover) var(--ease-hover),
+    transform var(--dur-press) var(--ease-hover);
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+.icon-btn:focus-visible {
+  opacity: 1;
+}
+
+/* sounds: pack-shop display type + browse tiles (ink / bone only, no hue) */
+.kit-display {
+  font-weight: 800;
+  font-size: clamp(3rem, 1.6rem + 6vw, 7rem);
+  line-height: 0.86;
+  letter-spacing: -0.055em;
+  text-transform: lowercase;
+  color: var(--color-bone);
+  overflow-wrap: anywhere;
+}
+.tile {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  aspect-ratio: 5 / 4;
+  padding: clamp(12px, 3vw, 28px);
+  border-radius: var(--radius-panel);
+  text-align: left;
+  overflow: hidden;
+  touch-action: manipulation;
+  transition: transform var(--dur-press) var(--ease-hover);
+}
+@media (min-width: 40rem) {
+  .tile {
+    aspect-ratio: 21 / 9;
+  }
+}
+.tile--bone {
+  background: var(--color-bone);
+  color: var(--color-ink);
+}
+.tile--ink {
+  background: var(--color-ink-3);
+  color: var(--color-bone);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+.tile-meta {
+  position: absolute;
+  top: clamp(12px, 3vw, 24px);
+  left: clamp(12px, 3vw, 28px);
+  color: inherit;
+  opacity: 0.7;
+}
+.tile-arrow {
+  position: absolute;
+  top: clamp(8px, 2.4vw, 20px);
+  right: clamp(12px, 3vw, 28px);
+  font-size: clamp(1.25rem, 1rem + 1.5vw, 2.25rem);
+  line-height: 1;
+  transition: translate var(--dur-hover) var(--ease-hover);
+}
+.tile-name {
+  font-weight: 800;
+  font-size: clamp(1.75rem, 0.6rem + 5.2vw, 5.5rem);
+  line-height: 0.88;
+  letter-spacing: -0.05em;
+  text-transform: lowercase;
+}
+.tile:active {
+  transform: scale(0.98);
+}
+/* details disclosure: UI tier, 200ms opacity + 6px rise */
+.kit-details {
+  animation: details-in 200ms var(--ease-out-quint);
+}
+@keyframes details-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+/* about: lead paragraph, typeset proof, worked-with list, big contact row */
+.about-lead {
+  font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.75rem);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+}
+.stat {
+  font-weight: 800;
+  font-size: clamp(2.75rem, 1.5rem + 5vw, 6rem);
+  line-height: 0.9;
+  letter-spacing: -0.05em;
+  color: var(--color-bone);
+}
+.stat--sm {
+  font-size: clamp(1.25rem, 0.9rem + 1.6vw, 2.25rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.worked-with {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5em;
+  font-weight: 800;
+  font-size: clamp(2rem, 1rem + 4.4vw, 5.25rem);
+  line-height: 1;
+  letter-spacing: -0.045em;
+  text-transform: lowercase;
+  color: var(--color-bone);
+}
+.worked-with li:not(:last-child)::after {
+  content: " /";
+  color: var(--color-dim);
+}
+.cta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: clamp(20px, 3vw, 40px);
+  border-block: 1px solid var(--color-line);
+  font-weight: 800;
+  font-size: clamp(2.5rem, 1.2rem + 6vw, 7.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+  color: var(--color-bone);
+}
+.cta-arrow {
+  transition: translate var(--dur-hover) var(--ease-hover);
+}
+
+/* contact: hairline fields, larger type (one rule under each, no boxes) */
+.field-line {
+  min-height: 52px;
+  padding: 0.5rem 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: transparent;
+  font-size: 1.125rem;
+}
+.field-line:focus {
+  border-color: var(--color-bone);
+  box-shadow: inset 0 -1px 0 var(--color-bone);
+}
+textarea.field-line {
+  min-height: 9rem;
+}
+
+/* email disclosure: native <details>, chevron turns, body fades in (200ms) */
+.reveal-email summary::-webkit-details-marker {
+  display: none;
+}
+.reveal-email-chev {
+  transition: rotate var(--dur-hover) var(--ease-hover);
+}
+.reveal-email[open] .reveal-email-chev {
+  rotate: 180deg;
+}
+.reveal-email[open] .reveal-email-body {
+  animation: details-in 200ms var(--ease-out-quint);
+}
+
 /* filter chips: 1px rule at rest, solid bone when on (the only "selected" colour in the system) */
 .chip {
   border-color: var(--color-line);
@@ -394,6 +586,18 @@
   .lift:hover {
     transform: translateY(-2px);
   }
+  .cta-row:hover .cta-arrow {
+    translate: 8px 0;
+  }
+  .tile:hover .tile-arrow {
+    translate: 3px 3px;
+  }
+  .icon-btn:hover {
+    opacity: 1;
+  }
+  .menu-link:hover {
+    color: var(--color-bone);
+  }
   .chip:hover:not(:disabled):not([aria-pressed="true"]) {
     border-color: var(--color-bone);
     color: var(--color-bone);
@@ -411,7 +615,9 @@
   color: #fff;
 }
 
-/* film grain over everything (~32%); photos/covers use .clean to sit above it */
+/* film grain over everything: sparse, brighter specks (opacity .55). Measured on /beats: ground
+   mean 21 -> 11.5 (darker), grain contrast sd 1.9 -> 6 (3x more visible). */
+/* (was ~32%); photos/covers use .clean to sit above it */
 .grain-wrap {
   position: fixed;
   inset: 0;
@@ -422,8 +628,8 @@
 .grain {
   position: absolute;
   inset: -50%;
-  opacity: 0.32;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0.4'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: 0.55;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0 0.1 0.8'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   background-size: 220px 220px;
   mix-blend-mode: screen;
   animation: grain 0.6s steps(3) infinite;
@@ -448,7 +654,16 @@
     animation: none;
   }
   .enter-menu,
+  .menu-sheet,
   .sheet {
+    animation-name: fade-in;
+  }
+  .icon-btn:active,
+  .tile:active {
+    transform: none;
+  }
+  .kit-details,
+  .reveal-email[open] .reveal-email-body {
     animation-name: fade-in;
   }
   .chip:active:not(:disabled) {

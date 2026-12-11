@@ -11,7 +11,7 @@ export default function Beats() {
 
   return (
     <div className="gutter page">
-      <PageHead title="beats.">preview every beat right here. buy opens that beat on beatstars.</PageHead>
+      <PageHead title="beats." />
 
       <section aria-label="beat catalog">
         <BeatGrid storeUrl={STORE_URL} />
@@ -23,7 +23,7 @@ export default function Beats() {
             licenses.
           </h2>
           <p className="text-mute md:col-span-5 md:col-start-8">
-            what each license covers. prices live on beatstars. bulk deals on leases: buy 2 get 1 free, buy 4 get 2 free.
+            bulk deals on leases: buy 2 get 1 free, buy 4 get 2 free.
           </p>
         </div>
         <ul data-reveal className="mt-10 grid gap-px overflow-hidden rounded-[8px] border border-line bg-line sm:grid-cols-2 xl:grid-cols-4">
