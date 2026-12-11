@@ -20,11 +20,11 @@ npm run preview  # serve the production build
 | route | page |
 | --- | --- |
 | `/` | hero video (poster frame `/assets/koast-poster.jpg`), logo, `enter` opens a destination choice (beats / music / about / contact) |
-| `/beats` | BeatStars store panel + license explainer (no prices, they live in BeatStars) |
+| `/beats` | live beat grid from the BeatStars Algolia index (`src/beats/`): cover, title, BPM, key if present, from-price, waveform preview, per-beat buy link; falls back to "view full store" if the query fails. Plus the 4 license explainer cards (no prices) |
 | `/music` | release grid (click-to-load YouTube facades) + Apple Music band + listen more |
 | `/about` | bio + photo grid |
 | `/contact` | contact form (front-end only, no backend yet) + socials |
-| `/sounds` | drum kits (data in `src/content/sounds.ts`) |
+| `/sounds` | SHIPWRECK + WAVEWORLD kits, verbatim copy, covers in `public/assets/kits/` (data in `src/content/sounds.ts`) |
 | `/admin` | hidden admin (not linked). See [docs/admin-setup.md](docs/admin-setup.md) |
 
 Apple Music embed: set `APPLE_MUSIC_PLAYLIST_URL` in `src/content/defaults.ts`.

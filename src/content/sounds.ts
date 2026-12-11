@@ -1,9 +1,48 @@
-// Drum kits shown on /sounds (from the original koast.studio sounds page).
-// cover: local path under /public/assets/kits/. href: the kit's product/download page.
-// Leave a field empty and the page renders without it (no broken image, no dead button).
-export type Kit = { title: string; tag: string; cover: string; href: string; description: string[] }
+// Drum kits on /sounds. Copy is verbatim from the original koast.studio sounds page.
+// Covers are the original Squarespace artwork, bundled in /public/assets/kits/.
+export type Kit = {
+  title: string
+  tag: string
+  cover: string
+  href: string
+  cta: string
+  description: string[]
+  contents: string[]
+  total: string
+  placements: string[]
+}
 
 export const KITS: Kit[] = [
-  { title: 'SHIPWRECK (Drum Kit)', tag: 'FREE', cover: '', href: '', description: [] },
-  { title: 'WAVEWORLD [Multi-kit]', tag: '', cover: '', href: '', description: [] },
+  {
+    title: 'SHIPWRECK (Drum Kit)',
+    tag: 'FREE',
+    cover: '/assets/kits/shipwreck.jpg',
+    href: 'https://www.beatstars.com/koast/sound-kits/275671',
+    cta: 'download SHIPWRECK (Drum Kit) - FREE',
+    description: [
+      "SHIPWRECK is one of the first releases from MAKE WAVS® - a drum kit built around the sounds we've kept closest over the years. Every one-shot has been carefully shaped by hand, reflecting our West Coast roots and the modern sounds of hip-hop, trap, and R&B. Inside you'll find clean, hard-hitting drums designed to become part of your everyday workflow.",
+      'Our first release, free for the producer community.',
+    ],
+    contents: ['• 12 Kicks • 8 808s • 8 Claps', '• 8 Snares/Rims • 11 Hi-Hats • 5 Open Hats', '• 12 Percussion • 6 Drum Loops • 2 Percussion Loops'],
+    total: '70+ Total Sounds - Compatible with any DAW.',
+    placements: ['Lil Pump x Smokepurpp - All Figured Out', 'Drelue - Roulette'],
+  },
+  {
+    title: 'WAVEWORLD [Multi-kit]',
+    tag: '',
+    cover: '/assets/kits/waveworld.jpg',
+    href: 'https://www.beatstars.com/koast/sound-kits/275485',
+    cta: 'buy waveworld [multi-kit] - $49.99',
+    description: [
+      'WAVEWORLD is a collection of sounds built from real sessions, placements, and collaborations. This multi-kit captures the drums, one-shots, loops, and textures that have shaped my production over the years. Inspired by artists like Drake, Don Toliver, YG, BLXST, and Kanye West, along with producers such as Metro Boomin, Boi-1da, Mustard, Tay Keith, Cardo, and BNYX®, this multi-kit is my own interpretation of the influences that have shaped my sound.',
+      "Inside you'll find 170+ royalty-free sounds, including original drums, melody loops, percussion loops, FX, and instrument one-shots.",
+    ],
+    contents: [
+      '• 17 Kicks • 19 808s • 12 Claps • 22 Snares',
+      '• 10 Rims • 9 Percussion • 14 FX • 8 Drum Loops',
+      '• 14 Melody Loops • 8 Percussion Loops • 40 One-Shots',
+    ],
+    total: '170+ Total Sounds - Compatible with any DAW.',
+    placements: ['Drelue - Risky', 'E-40 - Conmackulations (Remix)'],
+  },
 ]
