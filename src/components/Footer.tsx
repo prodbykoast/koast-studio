@@ -1,7 +1,8 @@
 import NavLinks from './NavLinks.tsx'
-import { SOCIALS } from '../links.ts'
+import { useContent } from '../content/ContentContext.tsx'
 
 export default function Footer() {
+  const SOCIALS = useContent().settings.footerSocials.filter((s) => s.show && s.href)
   return (
     <footer className="border-t border-line py-10 text-sm text-mute">
       <div className="mx-auto flex max-w-7xl flex-col gap-8 px-5 sm:px-8 md:flex-row md:items-end md:justify-between lg:px-12">

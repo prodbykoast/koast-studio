@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import PageHeading from '../components/PageHeading.tsx'
-import { SOCIALS } from '../links.ts'
+import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 
 type Fields = { name: string; email: string; message: string }
@@ -21,6 +21,8 @@ const inputClass =
 
 export default function Contact() {
   usePageTitle('contact')
+  const { contact } = useContent()
+  const SOCIALS = contact.socials.filter((s) => s.href)
   const [fields, setFields] = useState<Fields>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({})
   const [sent, setSent] = useState(false)
@@ -40,7 +42,13 @@ export default function Contact() {
       document.getElementById(`contact-${first}`)?.focus()
       return
     }
-    // No backend yet: wire this up to a form service / Cloudflare Function later.
+    // No backend: the form is front-end only. If an admin set a contact email, hand the
+    // message to the visitor's mail app addressed to it; otherwise behave as before.
+    if (EMAIL_RE.test(contact.email)) {
+      const subject = encodeURIComponent(`koast.studio inquiry from ${fields.name.trim()}`)
+      const body = encodeURIComponent(`${fields.message.trim()}\n\n${fields.name.trim()}\n${fields.email.trim()}`)
+      window.location.href = `mailto:${contact.email}?subject=${subject}&body=${body}`
+    }
     setSent(true)
     setFields(EMPTY)
   }

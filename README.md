@@ -23,6 +23,7 @@ npm run preview  # serve the production build
 | `/about` | bio + photo grid |
 | `/contact` | contact form (front-end only, no backend yet) + socials |
 | `/sounds` | not a page: redirects to https://makewavs.studio |
+| `/admin` | hidden admin (not linked). See [docs/admin-setup.md](docs/admin-setup.md) |
 
 Nav "sounds" links straight to https://makewavs.studio. `/sounds` is also redirected in `public/_redirects` and in the router.
 
@@ -34,13 +35,17 @@ The home page `<video>` (in `src/pages/Home.tsx`) points at:
 public/assets/koast-background.mp4
 ```
 
-It plays automatically (autoplay, muted, loop, playsInline, black background behind it while it loads, dark overlay on top). To swap the video, replace the file at that path. Keep it compressed (H.264 MP4, ~1080p, under ~10 MB) so it loads fast on mobile.
+It plays automatically (autoplay, muted, loop, playsInline, black background behind it while it loads, dark overlay on top). Easiest way to swap it: upload a new mp4 in `/admin`. To change the built-in default, replace the file at that path. Keep it compressed (H.264 MP4, yuv420p, faststart, ~1080p, under ~10 MB) so it loads fast on mobile. `public/assets/koast-background.webm` is a VP9 copy of the default video, used only by browsers that can't play H.264; regenerate it if you replace the default mp4:
+
+```bash
+ffmpeg -i public/assets/koast-background.mp4 -c:v libvpx-vp9 -b:v 0 -crf 40 -row-mt 1 -an public/assets/koast-background.webm
+```
 
 ## Assets
 
 All in `public/assets/`:
 
-- `/assets/koast-background.mp4` (home hero video)
+- `/assets/koast-background.mp4` (home hero video), `/assets/koast-background.webm` (VP9 fallback)
 - `/assets/koast.studio-logo.png` (white header wordmark)
 
 - `/assets/koast-photo-jxgior.jpg` (about hero, photo by @jxgior)
@@ -52,8 +57,14 @@ All in `public/assets/`:
 
 - Build command: `npm run build`
 - Output directory: `dist`
-- `public/_redirects` handles the `/sounds` redirect and SPA fallback (`/* /index.html 200`).
+- `public/_redirects` handles the `/sounds` redirect and SPA fallback (`/* /index.html 200`, which also serves `/admin` on a fresh load).
+- `functions/` = Pages Functions (admin API, `/media/*`). `wrangler.toml` = D1 + R2 bindings. See [docs/admin-setup.md](docs/admin-setup.md).
+
+## Admin + content
+
+Editable content (tiers, releases, bio, socials, etc.) has its defaults in `src/content/defaults.ts`. The hidden `/admin` page saves
+overrides to Cloudflare D1, uploads go to R2. Setup, bindings, migration and the `ADMIN_PASSWORD` secret: [docs/admin-setup.md](docs/admin-setup.md).
 
 ## Contact form
 
-No backend yet. On submit it validates, shows a success message and resets. To make it real, post the fields to a form service or a Cloudflare Pages Function in `onSubmit` in `src/pages/Contact.tsx`.
+No mail backend. On submit it validates, shows a success message and resets. If a contact email is set in `/admin`, it also opens the visitor's mail app with the message addressed to that email.

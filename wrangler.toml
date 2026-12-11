@@ -1,0 +1,23 @@
+# Cloudflare Pages config for koast.studio (static site + Pages Functions).
+# Docs: docs/admin-setup.md
+#
+# ADMIN_PASSWORD must be set as a Cloudflare Pages secret / env var
+# (dashboard: Settings > Variables and Secrets, or `npx wrangler pages secret put ADMIN_PASSWORD`).
+# NEVER commit it to this file. For local dev put it in .dev.vars (gitignored).
+
+name = "koast-studio"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-12-01"
+
+# Site content overrides (admin edits). Apply migrations/0001_site_content.sql to it.
+[[d1_databases]]
+binding = "DB"
+database_name = "koast-studio-content"
+# Replace with the id printed by `npx wrangler d1 create koast-studio-content`.
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Admin uploads (video, images, favicon), served at /media/*.
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "koast-studio-media"
