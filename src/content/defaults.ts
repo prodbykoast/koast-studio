@@ -28,7 +28,7 @@ export const CONTACT_EMAIL = 'koastmgmt@gmail.com'
 
 // Apple Music playlist for the /music band ("dive into koast: the producers").
 // Paste the music.apple.com playlist URL here to turn on the embed; empty = link-out band.
-export const APPLE_MUSIC_PLAYLIST_URL = ''
+export const APPLE_MUSIC_PLAYLIST_URL = 'https://music.apple.com/us/playlist/koast-the-producers/pl.04035ef73b2b4570acfdbd8afe664457'
 
 export function appleMusicEmbed(url: string): string | null {
   try {

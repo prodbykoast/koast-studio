@@ -1,9 +1,10 @@
 // Live BeatStars catalog for /beats, read client-side from the Algolia index that powers the
-// BeatStars player. Public, search-only credentials (the same ones the BeatStars player ships).
+// BeatStars player. Public, search-only credentials (appSettings.algolia.algoliaSearchKey on the player).
+// Verified: this key + this index + the profile.memberId filter returns Koast's tracks (nbHits 27).
 // Queried at runtime on every visit, so new uploads show up without a redeploy.
 
 export const ALGOLIA_APP_ID = 'NMMGZJQ6QI'
-export const ALGOLIA_SEARCH_KEY = 'b3513eb709fe8f44b4d5c191b63ea47'
+export const ALGOLIA_SEARCH_KEY = '003eca55ef24b1f3e00be97cc8d1db72'
 export const ALGOLIA_INDEX = 'public_prod_inventory_track_index_bycustom'
 export const BEATSTARS_MEMBER_ID = 'MR161272' // "MR" + BeatStars user id 161272
 
@@ -45,6 +46,13 @@ function trackUrl(hit: Hit): string | null {
     const v = str(hit[k]) ?? str(obj(hit.metadata)[k]) ?? str(obj(hit.seo)[k])
     if (v && isBeatUrl(v)) return v
   }
+  // The index carries no page URL, so build BeatStars' beat URL: /beat/{title-slug}-{v2Id}.
+  const v2 = num(hit.v2Id) ?? num(String(hit.objectID ?? '').replace(/^TK/, ''))
+  const title = str(hit.title)
+  if (v2 && title) {
+    const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    return `https://www.beatstars.com/beat/${slug}-${v2}`
+  }
   // any other string field that is a beatstars.com beat URL
   const stack: unknown[] = [hit]
   while (stack.length) {
@@ -58,7 +66,13 @@ function trackUrl(hit: Hit): string | null {
 /** Musical key: only when the hit really carries one. Never inferred. */
 function musicalKey(hit: Hit): string | null {
   const m = obj(hit.metadata)
-  return str(m.key) ?? str(m.musicalKey) ?? str(m.musical_key) ?? str(hit.key) ?? str(hit.musicalKey) ?? null
+  const raw = str(m.keyNote) ?? str(m.key) ?? str(hit.key)
+  if (!raw || /^none$/i.test(raw)) return null
+  // "C_MINOR" -> "C minor", "E_FLAT_MINOR" -> "Eb minor", "D_SHARP_MINOR" -> "D# minor"
+  const parts = raw.toUpperCase().split('_')
+  const note = parts[0] + (parts[1] === 'FLAT' ? 'b' : parts[1] === 'SHARP' ? '#' : '')
+  const mode = parts[parts.length - 1]
+  return /^[A-G][b#]?$/.test(note) && /^(MAJOR|MINOR)$/.test(mode) ? `${note} ${mode.toLowerCase()}` : null
 }
 
 function peaks(hit: Hit): number[] | null {
@@ -82,12 +96,12 @@ function safeJson(s: string): unknown {
 }
 
 function parse(hit: Hit): Beat | null {
-  const id = str(hit.V2ID) ?? str(hit.v2Id) ?? str(hit.objectID)
+  const id = str(hit.objectID) ?? str(hit.V2ID) ?? (num(hit.v2Id) ? String(hit.v2Id) : null)
   const title = str(hit.title) ?? str(obj(hit.metadata).title)
   if (!id || !title) return null
   const sizes = obj(obj(hit.artwork).sizes)
   const m = obj(hit.metadata)
-  const tags = [...list(m.tags), ...list(m.genres)]
+  const tags = [...list(m.tags), ...list(m.genres)].map((t) => t.replace(/_/g, ' '))
   return {
     id,
     title,
@@ -95,11 +109,11 @@ function parse(hit: Hit): Beat | null {
     bpm: num(m.bpm) ?? num(hit.bpm),
     key: musicalKey(hit),
     tags: [...new Set(tags.map((t) => t.toLowerCase()))],
-    released: num(hit.releaseDate) ?? num(hit.release_date) ?? num(hit.releasedAt) ?? num(m.releaseDate) ?? 0,
+    released: num(hit.releaseTimestamp) ?? (Date.parse(String(hit.releaseDate ?? '')) || 0),
     url: trackUrl(hit),
-    price: num(hit.price) ?? num(obj(hit.pricing).startingPrice) ?? num(m.price),
+    price: num(hit.price) ?? num(m.price),
     peaks: peaks(hit),
-    preview: PREVIEW_URL(id),
+    preview: str(obj(obj(hit.bundle).stream).url) ?? PREVIEW_URL(id),
   }
 }
 

@@ -9,6 +9,10 @@ export default function BeatCard({ beat, storeUrl }: { beat: Beat; storeUrl: str
   const { current, playing, progress, toggle, seek } = usePlayer()
   const active = current === beat.id
   const isPlaying = active && playing
+  // BeatStars titles read "NAME | Buy 2 Get 1 Free | Artist Type": lead with the name.
+  const parts = beat.title.split(/\s+\|\s+/)
+  const name = parts[0]
+  const sub = parts.length > 1 ? parts[parts.length - 1] : null
   const meta = [beat.bpm ? `${Math.round(beat.bpm)} bpm` : null, beat.key].filter(Boolean)
 
   return (
@@ -39,8 +43,9 @@ export default function BeatCard({ beat, storeUrl }: { beat: Beat; storeUrl: str
 
       <div className="flex flex-1 flex-col px-1 pt-4">
         <h3 className="truncate font-bold tracking-tight text-bone" title={beat.title}>
-          {beat.title}
+          {name}
         </h3>
+        {sub && <p className="truncate text-[13px] text-dim">{sub}</p>}
         <p className="mt-1 text-[13px] text-mute tabular-nums">{meta.length ? meta.join(' · ') : ' '}</p>
         {beat.tags.length > 0 && (
           <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="tags">
