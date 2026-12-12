@@ -329,46 +329,68 @@
   margin-bottom: max(0px, calc(min(80vw, 680px) * 37 / 1056 - 10px));
 }
 
-/* enter split: the button breaks into a row of four, laid absolutely over where it stood
-   (no layout shift). The shell + white fill carry the motion; the label never scales. */
-.enter-split {
+/* enter -> destinations: one white pill, laid absolutely over the button on the same centre axis
+   (no layout shift), stretches from the button's width to the row's (width set inline).
+   Gentle spring: .75s cubic-bezier(.34,1.15,.64,1), a slight overshoot that settles. */
+.enter-pill {
   position: absolute;
   top: 0;
   left: 50%;
   translate: -50% 0;
   z-index: 50;
+  height: 48px;
+  border: 1px solid var(--color-white);
+  border-radius: var(--radius-btn);
+  background: var(--color-white);
+  overflow: hidden;
+  transition:
+    width 0.75s cubic-bezier(0.34, 1.15, 0.64, 1),
+    background-color 0.3s var(--ease-out-quint),
+    opacity 180ms var(--ease-out-quint),
+    scale 180ms var(--ease-out-quint);
+}
+.enter-pill[data-closing] {
+  opacity: 0;
+  scale: 0.96;
+}
+/* the button's own label, carried into the pill, fades and blurs out as it stretches */
+.enter-pill-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--color-ink);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  line-height: 1;
+  white-space: nowrap;
+  text-transform: lowercase;
+  pointer-events: none;
+  transition:
+    opacity 0.25s var(--ease-out-quint),
+    filter 0.25s var(--ease-out-quint);
+}
+.enter-pill[data-stretched] .enter-pill-label {
+  opacity: 0;
+  filter: blur(4px);
+}
+.enter-split {
+  position: absolute;
+  inset: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  width: min(calc(100vw - 2 * var(--gutter)), 600px);
 }
 .split-item {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 48px;
+  height: 100%;
   padding: 0 0.25rem;
-  border-radius: var(--radius-btn);
   color: var(--color-ink);
   touch-action: manipulation;
+  transition: background-color var(--dur-hover) var(--ease-hover);
 }
-.split-shell {
-  position: absolute;
-  inset: 0;
-  /* solid white like the enter button: reads clearly over the video */
-  border: 1px solid var(--color-white);
-  border-radius: var(--radius-btn);
-  background: var(--color-white);
-  overflow: hidden;
-  transition: border-color var(--dur-hover) var(--ease-hover);
-}
-.split-fill {
-  position: absolute;
-  inset: 0;
-  background: var(--color-bone); /* hover/press tone, same as .btn-solid:hover */
-  opacity: 0;
-  transition: opacity var(--dur-hover) var(--ease-hover);
-}
+/* the destination words arrive after the stretch is under way (~.3s in) */
 .split-label {
   position: relative;
   font-weight: 700;
@@ -376,20 +398,30 @@
   letter-spacing: -0.01em;
   text-transform: lowercase;
   white-space: nowrap;
-  transition: color var(--dur-hover) var(--ease-hover);
+  opacity: 0;
+  transition: opacity 0.35s var(--ease-out-quint);
+}
+.enter-pill[data-stretched] .split-label {
+  opacity: 1;
+  transition-delay: 0.3s;
 }
 .split-item:focus-visible {
-  outline: 2px solid var(--color-bone);
-  outline-offset: 3px;
+  outline: 2px solid var(--color-ink);
+  outline-offset: -4px;
+  border-radius: var(--radius-btn);
 }
-.split-item:focus-visible .split-shell {
-  border-color: var(--color-bone);
+.split-item:active {
+  background-color: var(--color-bone);
 }
-.split-item:active .split-fill {
-  opacity: 1;
+/* back from the row: the button returns slightly small, then settles (250ms) */
+.enter-return {
+  animation: enter-return 250ms var(--ease-out-quint);
 }
-.split-item:active .split-label {
-  color: var(--color-ink);
+@keyframes enter-return {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
 }
 
 /* full-screen site menu: grows out of the hamburger as a circle (clip-path radius set inline),
@@ -684,11 +716,8 @@ textarea.field-line {
   .cta-row:hover .cta-arrow {
     translate: 8px 0;
   }
-  .split-item:hover .split-fill {
-    opacity: 1;
-  }
-  .split-item:hover .split-label {
-    color: var(--color-ink);
+  .split-item:hover {
+    background-color: var(--color-bone);
   }
   .icon-btn:hover {
     opacity: 1;
@@ -772,6 +801,16 @@ textarea.field-line {
   }
   .sheet {
     animation-name: fade-in;
+  }
+  /* enter: instant swap, no stretch, no fades */
+  .enter-pill,
+  .enter-pill-label,
+  .split-label,
+  .enter-pill[data-stretched] .split-label {
+    transition: none;
+  }
+  .enter-return {
+    animation: none;
   }
   /* menu: a plain 200ms fade instead of the circle; the X swaps without moving */
   .menu-sheet {

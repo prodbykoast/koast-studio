@@ -1,138 +1,106 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { DESTINATIONS } from '../links.ts'
-import { gsap, REDUCED, useGSAP } from '../motion/gsap.ts'
+
+const REDUCED = '(prefers-reduced-motion: reduce)'
+const MAX_ROW = 600
+
+type Phase = 'closed' | 'open' | 'closing'
 
 /**
- * "enter" splits into the four destinations (beats / music / about / contact). Names only.
+ * "enter" stretches into the destinations row (beats / music / about / contact). Cory's pick, Dec 11.
  *
- * Motion (animate skill: choreographed tier, gsap-timeline for the sequence, gsap-react for cleanup):
- *   press  120ms  the button dips to .97 and its label fades
- *   crack  140ms  four quarter-slices of the button part by a few px and tilt
- *   split  550ms  each slice flies to its own slot and grows into a full button
- *                 (scaleX/scaleY/x/y from the slice rect, stagger 40ms, outer pieces lead)
- *   names  350ms  labels rise 8px as the white fill fades back to ink
- * All on ease-out-quint. Exit is a different, quicker motion (180ms fade + slight shrink).
- * Reduced motion: no movement, the four options cross-fade in over 200ms.
- * Only transform + opacity move. The split row sits absolutely over the button: no layout shift.
+ * Motion: a gentle spring pill stretch. The pill grows horizontally from the button's width to the
+ * row's width (.75s cubic-bezier(.34,1.15,.64,1): a slight overshoot, then it settles), the "enter"
+ * label fades and blurs out, and the four words fade in after .3s. Closing is the quick fade it
+ * always was (180ms), then the button settles back in. Reduced motion: an instant swap.
+ * The pill sits absolutely over the button, centred on the same axis: no layout shift.
  *
  * Keyboard: WAI-ARIA menu button. Enter/Space/ArrowDown open on the first item, ArrowUp on the
  * last; arrows + Home/End move; Esc closes and returns focus; Tab closes.
  */
 export default function EnterMenu({ label }: { label: string }) {
-  const [open, setOpen] = useState(false)
+  const [phase, setPhase] = useState<Phase>('closed')
+  const [stretched, setStretched] = useState(false)
+  const [size, setSize] = useState({ from: 0, to: 0, bg: '' })
   const wrapRef = useRef<HTMLDivElement>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const itemRefs = useRef<(HTMLAnchorElement | null)[]>([])
   const startAt = useRef(0)
-  const wasOpen = useRef(false)
-  const tlRef = useRef<gsap.core.Timeline | null>(null)
-  const busy = useRef(false)
-  const pressedBg = useRef('')
   const refocus = useRef(false)
+  const [returning, setReturning] = useState(false)
 
   const reduced = () => window.matchMedia(REDUCED).matches
+  const open = phase !== 'closed'
 
-  // Runs in a layout effect (useGSAP), after the row renders and before paint: measure, then split.
-  const { contextSafe } = useGSAP(
-    () => {
-      const btn = btnRef.current
-      if (!btn) return
-      if (!open) {
-        // coming back from the split: the button returns, slightly small, then settles
-        if (wasOpen.current) {
-          // opacity, not autoAlpha: visibility:hidden would make the button unable to take focus
-          gsap.fromTo(btn, { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.25, ease: 'outQuint', clearProps: 'transform,opacity' })
-          gsap.set(btn.querySelector('.enter-label'), { clearProps: 'opacity' })
-          // focus only now: while split, the button was invisible + tabIndex -1 and could not take it
-          if (refocus.current) btn.focus({ preventScroll: true })
-          refocus.current = false
-        }
-        return
-      }
-      wasOpen.current = true
-      const items = itemRefs.current.filter(Boolean) as HTMLAnchorElement[]
-      const shells = items.map((i) => i.querySelector<HTMLElement>('.split-shell')!)
-      const fills = items.map((i) => i.querySelector<HTMLElement>('.split-fill')!)
-      const labels = items.map((i) => i.querySelector<HTMLElement>('.split-label')!)
-      items[startAt.current]?.focus({ preventScroll: true })
+  const rowWidth = () => {
+    const gutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gutter')) || 20
+    return Math.min(document.documentElement.clientWidth - 2 * gutter, MAX_ROW)
+  }
 
-      if (reduced()) {
-        gsap.set(fills, { opacity: 0 })
-        tlRef.current = gsap.timeline().from(items, { autoAlpha: 0, duration: 0.2, ease: 'none' })
-        return
-      }
-
-      const B = btn.getBoundingClientRect()
-      const sliceW = B.width / items.length
-      const from = items.map((item, i) => {
-        const O = item.getBoundingClientRect()
-        return { x: B.left + i * sliceW - O.left, y: B.top - O.top, scaleX: sliceW / O.width, scaleY: B.height / O.height }
-      })
-      const crack = [-5, -1.5, 1.5, 5]
-      const tilt = [-2.5, -1, 1, 2.5]
-
-      const tl = gsap.timeline({ defaults: { ease: 'outQuint' } })
-      tl.set(shells, { transformOrigin: '0 0', x: (i) => from[i].x, y: (i) => from[i].y, scaleX: (i) => from[i].scaleX, scaleY: (i) => from[i].scaleY })
-        .set(fills, { opacity: 1, backgroundColor: pressedBg.current || undefined })
-        .set(labels, { autoAlpha: 0, y: 8 })
-        .addLabel('crack')
-        .to(shells, { x: (i) => from[i].x + crack[i], rotation: (i) => tilt[i], duration: 0.14 }, 'crack')
-        .addLabel('split')
-        .to(shells, { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, duration: 0.55, stagger: { each: 0.04, from: 'edges' } }, 'split')
-        .to(fills, { opacity: 0, duration: 0.45, stagger: { each: 0.04, from: 'edges' } }, 'split+=0.12')
-        .to(labels, { autoAlpha: 1, y: 0, duration: 0.35, stagger: 0.05 }, 'split+=0.25')
-        .set([...shells, ...fills, ...labels], { clearProps: 'transform,opacity,visibility,backgroundColor' })
-      tlRef.current = tl
-    },
-    { dependencies: [open], scope: wrapRef },
-  )
-
-  const openAt = contextSafe((i: number) => {
-    if (open || busy.current) return
-    startAt.current = i
+  const openAt = (i: number) => {
+    if (open) return
     const btn = btnRef.current
-    if (!btn || reduced()) {
-      setOpen(true)
-      return
-    }
-    busy.current = true
-    // slices start in the exact colour the button had when pressed (white at rest, bone on hover)
-    pressedBg.current = getComputedStyle(btn).backgroundColor
-    // press: the button gives a little, the word goes, then it cracks
-    gsap
-      .timeline({ defaults: { ease: 'outQuint' }, onComplete: () => ((busy.current = false), setOpen(true)) })
-      .to(btn, { scale: 0.97, duration: 0.12 }, 0)
-      .to(btn.querySelector('.enter-label'), { opacity: 0, duration: 0.12 }, 0)
-  })
+    if (!btn) return
+    startAt.current = i
+    setSize({ from: btn.offsetWidth, to: rowWidth(), bg: getComputedStyle(btn).backgroundColor })
+    setStretched(reduced())
+    setReturning(false)
+    setPhase('open')
+  }
 
-  const close = contextSafe((returnFocus = true) => {
+  // mounted at the button's width; stretch on the next frame so the transition runs
+  useLayoutEffect(() => {
+    if (phase !== 'open') return
+    itemRefs.current[startAt.current]?.focus({ preventScroll: true })
+    if (stretched) return
+    wrapRef.current?.getBoundingClientRect()
+    const id = requestAnimationFrame(() => setStretched(true))
+    return () => cancelAnimationFrame(id)
+  }, [phase, stretched])
+
+  // keep the row fitted if the screen turns or resizes while open
+  useEffect(() => {
     if (!open) return
-    tlRef.current?.kill()
-    const items = itemRefs.current.filter(Boolean) as HTMLAnchorElement[]
-    const done = () => {
-      refocus.current = !!returnFocus
-      setOpen(false)
+    const onResize = () => setSize((s) => ({ ...s, to: rowWidth() }))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [open])
+
+  const close = (returnFocus = true) => {
+    if (phase !== 'open') return
+    refocus.current = returnFocus
+    if (reduced()) return finish()
+    setPhase('closing')
+  }
+  const finish = () => {
+    setPhase('closed')
+    setStretched(false)
+    setReturning(!reduced())
+  }
+  useEffect(() => {
+    if (phase !== 'closing') return
+    const t = window.setTimeout(finish, 220) // covers a skipped transitionend
+    return () => window.clearTimeout(t)
+  }, [phase])
+
+  // back from the row: focus returns to the button (it was tabIndex -1 while open)
+  useEffect(() => {
+    if (phase === 'closed' && refocus.current) {
+      btnRef.current?.focus({ preventScroll: true })
+      refocus.current = false
     }
-    if (reduced()) {
-      gsap.to(items, { autoAlpha: 0, duration: 0.15, ease: 'none', onComplete: done })
-      return
-    }
-    gsap.to(items, { autoAlpha: 0, scale: 0.96, duration: 0.18, ease: 'outQuint', stagger: { each: 0.03, from: 'edges' }, onComplete: done })
-  })
+  }, [phase])
 
   // outside tap closes (a menu, not a page)
-  useGSAP(
-    () => {
-      if (!open) return
-      const onDown = (e: PointerEvent) => {
-        if (!wrapRef.current?.contains(e.target as Node)) close(false)
-      }
-      document.addEventListener('pointerdown', onDown)
-      return () => document.removeEventListener('pointerdown', onDown)
-    },
-    { dependencies: [open] },
-  )
+  useEffect(() => {
+    if (phase !== 'open') return
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) close(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  })
 
   const onButtonKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === 'ArrowDown') {
@@ -166,38 +134,47 @@ export default function EnterMenu({ label }: { label: string }) {
       <button
         ref={btnRef}
         type="button"
-        className={`btn-solid min-w-44 ${open ? 'invisible' : ''}`}
+        className={`btn-solid min-w-44 ${open ? 'invisible' : ''} ${returning ? 'enter-return' : ''}`}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={phase === 'open'}
         aria-controls="enter-split"
         aria-hidden={open || undefined}
         tabIndex={open ? -1 : 0}
         onClick={() => openAt(0)}
         onKeyDown={onButtonKey}
+        onAnimationEnd={() => setReturning(false)}
       >
         <span className="enter-label">{label}</span>
       </button>
       {open && (
-        <ul id="enter-split" role="menu" aria-label="enter" onKeyDown={onMenuKey} className="enter-split">
-          {DESTINATIONS.map((d, i) => (
-            <li key={d.to} role="none" className="min-w-0">
-              <Link
-                ref={(el) => {
-                  itemRefs.current[i] = el
-                }}
-                role="menuitem"
-                tabIndex={-1}
-                to={d.to}
-                className="split-item"
-              >
-                <span aria-hidden="true" className="split-shell">
-                  <span className="split-fill" />
-                </span>
-                <span className="split-label">{d.label}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div
+          className="enter-pill"
+          data-stretched={stretched || undefined}
+          data-closing={phase === 'closing' || undefined}
+          style={{ width: stretched ? size.to : size.from, backgroundColor: stretched ? undefined : size.bg || undefined }}
+          onTransitionEnd={(e) => e.target === e.currentTarget && e.propertyName === 'opacity' && phase === 'closing' && finish()}
+        >
+          <span aria-hidden="true" className="enter-pill-label">
+            {label}
+          </span>
+          <ul id="enter-split" role="menu" aria-label="enter" onKeyDown={onMenuKey} className="enter-split">
+            {DESTINATIONS.map((d, i) => (
+              <li key={d.to} role="none" className="min-w-0">
+                <Link
+                  ref={(el) => {
+                    itemRefs.current[i] = el
+                  }}
+                  role="menuitem"
+                  tabIndex={-1}
+                  to={d.to}
+                  className="split-item"
+                >
+                  <span className="split-label">{d.label}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   )
