@@ -101,9 +101,11 @@ export default function Home() {
       <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
-        {/* optical centering: the ® hangs off the right of the art, so the "koast" wordmark and
-            "koast.studio" line sit ~22px (of 1056) left of the image center. Nudge the image
-            2.1% of its width so the wordmark lands on the page axis the buttons share. */}
+        {/* optical centering, measured from the PNG (1056 wide, centre 528): the "koast" letters ink
+            spans x 38-972 (centre 505), the ® 973-1011, so letters + ® span 38-1011 (centre 524.5).
+            Centring the letters alone (2.1%) left the ® hanging past the right edge of the buttons and
+            the group read a hair left. Count the ® at half weight: axis 514.75, so nudge the image
+            (528 - 514.75) / 1056 = 1.25% of its width onto the page axis the buttons share. */}
         <h1 data-enter className="w-[min(80vw,680px)]">
           <img
             src="/assets/koast.studio-logo.png"
@@ -111,7 +113,7 @@ export default function Home() {
             width={1056}
             height={332}
             fetchPriority="high"
-            className="h-auto w-full translate-x-[2.1%]"
+            className="h-auto w-full translate-x-[1.25%]"
           />
         </h1>
         <div data-enter className="relative z-20 mt-10 sm:mt-14">
