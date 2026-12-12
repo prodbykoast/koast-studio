@@ -1,9 +1,11 @@
 // Drum kits on /sounds. Copy is verbatim from the original koast.studio sounds page.
-// Covers are the original Squarespace artwork, bundled in /public/assets/kits/.
+// Covers are the original Squarespace artwork, bundled in /public/assets/kits/: re-encoded as plain
+// sRGB baseline JPEGs with no EXIF / ICC / XMP, under new names so no phone reuses a stale cached copy.
 export type Kit = {
   title: string
   tag: string
   cover: string
+  coverPx: number // the cover file's real pixel size (square)
   href: string
   cta: string
   description: string[]
@@ -16,7 +18,8 @@ export const KITS: Kit[] = [
   {
     title: 'SHIPWRECK (Drum Kit)',
     tag: 'FREE',
-    cover: '/assets/kits/shipwreck.jpg',
+    cover: '/assets/kits/shipwreck-cover.jpg',
+    coverPx: 1200,
     href: 'https://www.beatstars.com/koast/sound-kits/275671',
     cta: 'download SHIPWRECK (Drum Kit) - FREE',
     description: [
@@ -30,7 +33,8 @@ export const KITS: Kit[] = [
   {
     title: 'WAVEWORLD [Multi-kit]',
     tag: '',
-    cover: '/assets/kits/waveworld.jpg',
+    cover: '/assets/kits/waveworld-cover.jpg',
+    coverPx: 1080,
     href: 'https://www.beatstars.com/koast/sound-kits/275485',
     cta: 'buy waveworld [multi-kit] - $49.99',
     description: [

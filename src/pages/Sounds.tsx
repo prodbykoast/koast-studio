@@ -47,7 +47,7 @@ export default function Sounds() {
       >
         <a href={featured.href} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true" className="block md:col-span-3">
           <span className="frame clean block aspect-square w-full">
-            <img src={featured.cover} alt="" width={1200} height={1200} className="h-full w-full object-cover" />
+            <KitCover kit={featured} />
           </span>
         </a>
         <div className="min-w-0 md:col-span-5 md:flex md:flex-col md:justify-center">
@@ -55,11 +55,18 @@ export default function Sounds() {
           <h2 id="featured-title" className="kit-display kit-display--compact mt-2">
             {nameOf(featured)}
           </h2>
-          <p className="mt-4 hidden text-mute md:block" style={{ maxWidth: 'var(--measure)' }}>
-            {featured.description[featured.description.length - 1]}
-          </p>
+          {/* the full description, verbatim (both paragraphs: his own words first, then the contents line) */}
+          <div className="kit-copy mt-4 hidden text-mute md:block" style={{ maxWidth: 'var(--measure)' }}>
+            {featured.description.map((p) => (
+              <p key={p.slice(0, 24)}>{p}</p>
+            ))}
+          </div>
         </div>
-        <p className="col-span-2 -mt-1 text-mute md:hidden">{featured.description[featured.description.length - 1]}</p>
+        <div className="kit-copy col-span-2 -mt-1 text-mute md:hidden">
+          {featured.description.map((p) => (
+            <p key={p.slice(0, 24)}>{p}</p>
+          ))}
+        </div>
         <div className="col-span-2 flex flex-col md:col-span-4 md:justify-center">
           <ul className="t-small grid gap-y-1 border-t border-line pt-4 text-bone" aria-label="contents">
             {featured.contents.map((c) => (
@@ -140,6 +147,25 @@ export default function Sounds() {
   )
 }
 
+/* Kit artwork. A dropped request (flaky mobile data) retries once with a cache-busting URL; if that
+   fails too, the frame stays a clean ink tile instead of the browser's broken-image icon. */
+function KitCover({ kit, lazy }: { kit: Kit; lazy?: boolean }) {
+  const [tries, setTries] = useState(0)
+  if (tries > 1) return <span aria-hidden="true" className="block h-full w-full bg-ink-3" data-cover-failed />
+  return (
+    <img
+      src={tries ? `${kit.cover}?r=1` : kit.cover}
+      alt=""
+      width={kit.coverPx}
+      height={kit.coverPx}
+      loading={lazy ? 'lazy' : undefined}
+      decoding="async"
+      onError={() => setTries((t) => t + 1)}
+      className="h-full w-full object-cover"
+    />
+  )
+}
+
 /* One compact row: thumb, name + type, price, get. Full verbatim copy sits behind "details". */
 function KitRow({ kit }: { kit: Kit }) {
   const [open, setOpen] = useState(false)
@@ -149,7 +175,7 @@ function KitRow({ kit }: { kit: Kit }) {
     <li className="border-b border-line">
       <div className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-4 py-4 sm:grid-cols-[72px_minmax(0,1fr)_auto_auto] sm:gap-x-6">
         <span className="frame clean block size-14 sm:size-[72px]">
-          <img src={kit.cover} alt="" width={144} height={144} loading="lazy" className="h-full w-full object-cover" />
+          <KitCover kit={kit} lazy />
         </span>
         <div className="min-w-0">
           <p className="truncate text-lg leading-tight font-extrabold tracking-[-0.02em] lowercase">{nameOf(kit)}</p>

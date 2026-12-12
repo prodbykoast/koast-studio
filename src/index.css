@@ -305,6 +305,20 @@
   }
 }
 
+/* home hero fills the screen the visitor actually sees. 100svh alone is the height with Safari's
+   toolbars expanded: once iOS collapses them the screen is taller, the hero stopped short and the
+   centred group sat high over an empty strip. dvh follows the live viewport; svh is the fallback. */
+.home-hero {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+}
+/* the logo PNG carries 37/1056 of its width as transparent space above the ink; the icon row only
+   ~10px of tap padding below the icons. Add the difference under the icons so the group centres optically. */
+.home-socials {
+  margin-bottom: max(0px, calc(min(80vw, 680px) * 37 / 1056 - 10px));
+}
+
 /* enter split: the button breaks into a row of four, laid absolutely over where it stood
    (no layout shift). The shell + white fill carry the motion; the label never scales. */
 .enter-split {
@@ -413,6 +427,7 @@
   color: var(--color-bone);
   overflow-wrap: anywhere;
 }
+.kit-copy p + p { margin-top: 0.75em; }
 /* featured card on /sounds: still the loudest name on the page, at about half the old size */
 .kit-display--compact {
   font-size: clamp(2rem, 1.2rem + 2.8vw, 4rem);

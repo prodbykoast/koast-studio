@@ -49,7 +49,7 @@ export default function Home() {
     <section
       ref={heroRef}
       aria-label="koast.studio"
-      className="relative isolate flex h-[100svh] min-h-[480px] flex-col overflow-hidden bg-ink"
+      className="home-hero relative isolate flex min-h-[480px] flex-col overflow-hidden bg-ink"
     >
       <SiteMenu
         className="absolute top-0 right-0 z-30"
@@ -90,7 +90,9 @@ export default function Home() {
         <div data-enter className="relative z-20 mt-10 sm:mt-14">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
-        <div data-enter className="mt-8">
+        {/* home-socials balances the logo art's transparent top margin, so the visible group
+            (logo ink to icons) has equal space above and below */}
+        <div data-enter className="home-socials mt-8">
           <SocialIcons socials={socials} />
         </div>
       </div>
