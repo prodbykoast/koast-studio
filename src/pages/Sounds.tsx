@@ -149,6 +149,13 @@ function FeaturedKit({ kit, n }: { kit: Kit; n: number }) {
   )
 }
 
+/* Song artwork for a heard-on row; a missing or failed file falls back to the kit cover. */
+function CreditCover({ cover, kit }: { cover?: string; kit: Kit }) {
+  const [failed, setFailed] = useState(false)
+  if (!cover || failed) return <KitCover kit={kit} lazy />
+  return <img src={cover} alt="" width={640} height={640} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+}
+
 /* Kit artwork. A dropped request (flaky mobile data) retries once with a cache-busting URL; if that
    fails too, the frame stays a clean ink tile instead of the browser's broken-image icon. */
 function KitCover({ kit, lazy }: { kit: Kit; lazy?: boolean }) {
@@ -175,7 +182,7 @@ function HeardRow({ artist, track, kit, video, cover }: Credit) {
     <li className="border-b border-line py-4">
       <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-4 sm:grid-cols-[56px_minmax(0,1fr)_auto]">
         <span className="frame clean block size-12 sm:size-14">
-          {cover ? <img src={cover} alt="" width={600} height={600} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <KitCover kit={kit} lazy />}
+          <CreditCover cover={cover} kit={kit} />
         </span>
         <div className="min-w-0">
           <p className="t-label truncate">{nameOf(kit)} sounds</p>

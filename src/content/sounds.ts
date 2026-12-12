@@ -55,14 +55,22 @@ export const KITS: Kit[] = [
 // Only IDs whose public listing shows the matching title + artist are here:
 //   iThALvplXLU  "Smokepurpp - All Figured Out Ft. Lil Pump"
 //   4jrJ-ry1-uE  "E-40 x Koast - CONMACKULATIONS (NBA 2K25 Winning ...)"
-// Drelue's Risky and Roulette (City of Angels, 2026) have no verified video or Spotify track yet,
-// so those rows get no player rather than a guessed one.
+// Drelue's Risky and Roulette (City of Angels, 2026) are verified on Spotify (see PLACEMENT_COVERS)
+// but have no verified YouTube video, so those rows get no player rather than a guessed one.
 export const PLACEMENT_VIDEOS: Record<string, string> = {
   'Lil Pump x Smokepurpp - All Figured Out': 'iThALvplXLU',
   'E-40 - Conmackulations (Remix)': '4jrJ-ry1-uE',
 }
 
-// Release artwork for the "sounds heard on" rows, keyed like PLACEMENT_VIDEOS, as files in
-// /public/assets/credits/. Empty until each cover is confirmed as the real release art: a row
-// without one shows its kit cover rather than a guessed image.
-export const PLACEMENT_COVERS: Record<string, string> = {}
+// Artwork for the "sounds heard on" rows, keyed like PLACEMENT_VIDEOS, as files in /public/assets/credits/.
+// If a file is missing or fails to load, the row falls back to its kit cover (never a broken image).
+//   Roulette, Risky: Drelue's City of Angels release art, verified on Spotify
+//     (Roulette track 2UzZWRhS5IWMnNTzWS5oDA; Risky 2aYVBce6YiUgoEHkFWJCYm, also 11EsLkWGapl3oZNPB65nNp).
+//   Conmackulations (Remix): the NBA 2K25 cover art, where the sync placement was (confirmed by Cory).
+//   All Figured Out: unreleased/leaked; the image Cory supplied, the one most pages use.
+export const PLACEMENT_COVERS: Record<string, string> = {
+  'Lil Pump x Smokepurpp - All Figured Out': '/assets/credits/all-figured-out.jpg',
+  'Drelue - Roulette': '/assets/credits/roulette.jpg',
+  'Drelue - Risky': '/assets/credits/risky.jpg',
+  'E-40 - Conmackulations (Remix)': '/assets/credits/conmackulations.jpg',
+}
