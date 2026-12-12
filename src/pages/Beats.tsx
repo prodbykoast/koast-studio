@@ -3,12 +3,15 @@ import PageHead from '../components/PageHead.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { useCart } from '../cart/CartContext.tsx'
 
 export default function Beats() {
   usePageTitle('beats')
   const { beats } = useContent()
   const STORE_URL = beatstarsUrl(beats.storeId)
+  const { setStoreUrl } = useCart()
+  useEffect(() => setStoreUrl(STORE_URL), [STORE_URL, setStoreUrl])
 
   return (
     <div className="gutter page">

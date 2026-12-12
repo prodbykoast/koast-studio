@@ -4,6 +4,7 @@ import { priceOf, splitTitle } from './format.ts'
 import PlayGlyph from './PlayGlyph.tsx'
 import { usePlayer } from './player.tsx'
 import Waveform from './Waveform.tsx'
+import { useOptionalCart } from '../cart/CartContext.tsx'
 import { gsap, MOTION_OK, useGSAP } from '../motion/gsap.ts'
 
 /**
@@ -13,6 +14,7 @@ import { gsap, MOTION_OK, useGSAP } from '../motion/gsap.ts'
 export default function NowPlaying({ storeUrl }: { storeUrl: string }) {
   const { beat, playing, progress, toggle, seek } = usePlayer()
   const barRef = useRef<HTMLDivElement>(null)
+  const cart = useOptionalCart()
 
   // reserve room at the page bottom so the bar never covers the last row or the footer
   useEffect(() => {
@@ -71,9 +73,15 @@ export default function NowPlaying({ storeUrl }: { storeUrl: string }) {
               <PlayGlyph playing={playing} size={13} />
             </span>
           </button>
-          <a href={beat.url ?? storeUrl} target="_blank" rel="noopener noreferrer" className="btn-solid min-h-11 px-4 text-sm tabular-nums" aria-label={`buy ${name}, from ${priceOf(beat)}, on beatstars`}>
-            buy · {priceOf(beat)}
-          </a>
+          {cart ? (
+            <button type="button" onClick={() => cart.pick(beat)} className="btn-solid min-h-11 px-4 text-sm tabular-nums" aria-label={`buy ${name}, from ${priceOf(beat)}, choose a license`} aria-haspopup="dialog">
+              buy · {priceOf(beat)}
+            </button>
+          ) : (
+            <a href={beat.url ?? storeUrl} target="_blank" rel="noopener noreferrer" className="btn-solid min-h-11 px-4 text-sm tabular-nums" aria-label={`buy ${name}, from ${priceOf(beat)}, on beatstars`}>
+              buy · {priceOf(beat)}
+            </a>
+          )}
         </div>
       </div>
     </div>

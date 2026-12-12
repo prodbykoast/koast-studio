@@ -4,6 +4,7 @@ import { priceOf, splitTitle } from './format.ts'
 import PlayGlyph from './PlayGlyph.tsx'
 import { usePlayer } from './player.tsx'
 import Waveform from './Waveform.tsx'
+import { useOptionalCart } from '../cart/CartContext.tsx'
 
 /**
  * One beat as a track-list row (Operate mode: scan, preview, buy).
@@ -19,6 +20,8 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
   const { name, sub } = splitTitle(beat.title)
   const bpm = beat.bpm ? `${Math.round(beat.bpm)} bpm` : null
   const price = priceOf(beat)
+  const cart = useOptionalCart()
+  const buyClass = active ? 'btn-solid min-h-11 px-3.5 text-sm tabular-nums' : 'btn-line tabular-nums'
 
   return (
     <div
@@ -76,16 +79,18 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
         <Waveform src={beat.preview} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r)} className="h-9" />
       </div>
 
-      <a
-        href={beat.url ?? storeUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={active ? 'btn-solid min-h-11 px-3.5 text-sm tabular-nums' : 'btn-line tabular-nums'}
-        aria-label={`buy ${name}, from ${price}, on beatstars`}
-      >
-        <span className="hidden text-dim sm:inline">from</span>
-        {price}
-      </a>
+      {cart ? (
+        // opens this beat's live license picker (add to cart); falls back to BeatStars inside it
+        <button type="button" onClick={() => cart.pick(beat)} className={buyClass} aria-label={`buy ${name}, from ${price}, choose a license`} aria-haspopup="dialog">
+          <span className="hidden text-dim sm:inline">from</span>
+          {price}
+        </button>
+      ) : (
+        <a href={beat.url ?? storeUrl} target="_blank" rel="noopener noreferrer" className={buyClass} aria-label={`buy ${name}, from ${price}, on beatstars`}>
+          <span className="hidden text-dim sm:inline">from</span>
+          {price}
+        </a>
+      )}
     </div>
   )
 }

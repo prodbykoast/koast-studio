@@ -605,6 +605,20 @@ textarea.field-line {
     box-shadow: -24px 0 48px rgb(0 0 0 / 0.45);
   }
 }
+/* header cart: item count as a small bone badge */
+.cart-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--color-bone);
+  color: var(--color-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+}
 /* the filters control: active count as a small bone badge */
 .filter-count {
   display: inline-grid;

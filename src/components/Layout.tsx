@@ -4,6 +4,7 @@ import Header from './Header.tsx'
 import Footer from './Footer.tsx'
 import Grain from './Grain.tsx'
 import { useReveal } from '../motion/useReveal.ts'
+import { CartProvider } from '../cart/CartContext.tsx'
 
 export default function Layout() {
   const { pathname } = useLocation()
@@ -20,6 +21,7 @@ export default function Layout() {
   const bare = pathname === '/'
 
   return (
+    <CartProvider>
     <div className="flex min-h-dvh flex-col">
       <a
         href="#main"
@@ -34,5 +36,6 @@ export default function Layout() {
       {!bare && <Footer />}
       <Grain soft={!bare} />
     </div>
+    </CartProvider>
   )
 }
