@@ -3,9 +3,15 @@ import { DEFAULTS, type SiteContent } from './defaults.ts'
 import { mergeContent } from './merge.ts'
 
 const ContentContext = createContext<SiteContent>(DEFAULTS)
+const ReadyContext = createContext(true)
 
 export function useContent() {
   return useContext(ContentContext)
+}
+
+/** true once saved overrides have loaded (or failed and fell back to defaults). */
+export function useContentReady() {
+  return useContext(ReadyContext)
 }
 
 /**
@@ -29,11 +35,14 @@ export async function loadOverrides(timeoutMs = 2500): Promise<unknown> {
 export function ContentProvider({ fetchOverrides, children }: { fetchOverrides: boolean; children: ReactNode }) {
   // Never block the first paint on the network: start from defaults, merge overrides when they land.
   const [overrides, setOverrides] = useState<unknown>({})
+  const [ready, setReady] = useState(!fetchOverrides)
   useEffect(() => {
     if (!fetchOverrides) return
     let alive = true
     loadOverrides().then((o) => {
-      if (alive) setOverrides(o)
+      if (!alive) return
+      setOverrides(o)
+      setReady(true)
     })
     return () => {
       alive = false
@@ -47,5 +56,9 @@ export function ContentProvider({ fetchOverrides, children }: { fetchOverrides: 
     if (link && link.getAttribute('href') !== content.settings.favicon) link.setAttribute('href', content.settings.favicon)
   }, [content.settings.favicon])
 
-  return <ContentContext.Provider value={content}>{children}</ContentContext.Provider>
+  return (
+    <ReadyContext.Provider value={ready}>
+      <ContentContext.Provider value={content}>{children}</ContentContext.Provider>
+    </ReadyContext.Provider>
+  )
 }

@@ -1,13 +1,19 @@
 import { useId, useState, type ReactNode } from 'react'
 import { api } from './api.ts'
 
-export const inputClass =
-  'mt-2 block w-full border-0 border-b border-line bg-transparent px-0 py-2 text-base text-paper placeholder:text-mute/60 focus:border-paper focus:outline-none focus:ring-0'
+// Admin building blocks, drawn from the site's own system: .field inputs, .t-label labels,
+// .btn-solid / .btn-line buttons, hairline panels. Black / white / cream only (errors included).
 
-export const btn =
-  'border border-paper/80 px-5 py-2 text-xs tracking-[0.2em] lowercase transition-colors duration-300 hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+export const labelClass = 't-label block'
 
-export const smallBtn = 'text-xs text-mute lowercase transition-colors hover:text-paper disabled:opacity-30'
+/** Error / warning line: bone text behind a bone rule, no colour. */
+export function Problem({ children }: { children: ReactNode }) {
+  return <p className="t-small mt-2 border-l-2 border-bone pl-3 text-bone lowercase">{children}</p>
+}
+
+export function Hint({ children }: { children: ReactNode }) {
+  return <p className="t-small mt-2 text-dim lowercase">{children}</p>
+}
 
 export function Field({
   label,
@@ -17,6 +23,9 @@ export function Field({
   placeholder,
   rows = 4,
   type = 'text',
+  hint,
+  problem,
+  inputMode,
 }: {
   label: string
   value: string
@@ -25,26 +34,77 @@ export function Field({
   placeholder?: string
   rows?: number
   type?: string
+  hint?: ReactNode
+  problem?: ReactNode
+  inputMode?: 'url' | 'email' | 'text' | 'decimal'
 }) {
   const id = useId()
+  const hintId = `${id}-hint`
+  const describedBy = hint || problem ? hintId : undefined
   return (
-    <div>
-      <label htmlFor={id} className="text-xs tracking-[0.15em] text-mute lowercase">
+    <div className="min-w-0">
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
       {textarea ? (
-        <textarea id={id} rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={`${inputClass} resize-y`} />
+        <textarea
+          id={id}
+          rows={rows}
+          value={value}
+          placeholder={placeholder}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={describedBy}
+          onChange={(e) => onChange(e.target.value)}
+          className="field resize-y leading-relaxed"
+        />
       ) : (
-        <input id={id} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={inputClass} />
+        <input
+          id={id}
+          type={type}
+          value={value}
+          placeholder={placeholder}
+          inputMode={inputMode}
+          spellCheck={type === 'url' ? false : undefined}
+          autoCapitalize={type === 'url' ? 'off' : undefined}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={describedBy}
+          onChange={(e) => onChange(e.target.value)}
+          className="field"
+        />
       )}
+      {(hint || problem) && (
+        <div id={hintId}>
+          {problem && <Problem>{problem}</Problem>}
+          {hint && <Hint>{hint}</Hint>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Select({ label, value, options, onChange, hint }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; hint?: ReactNode }) {
+  const id = useId()
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className={labelClass}>
+        {label}
+      </label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field admin-select">
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {hint && <Hint>{hint}</Hint>}
     </div>
   )
 }
 
 export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm lowercase">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="accent-white" />
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-bone lowercase">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="admin-check" />
       {label}
     </label>
   )
@@ -66,17 +126,22 @@ export function Upload({
   kind,
   value,
   onChange,
+  hint,
+  square,
 }: {
   label: string
   kind: 'video' | 'image' | 'favicon'
   value: string
   onChange: (url: string) => void
+  hint?: ReactNode
+  square?: boolean
 }) {
   const id = useId()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  const onFile = async (file: File | undefined) => {
+  const onFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0]
     if (!file) return
     setBusy(true)
     setErr('')
@@ -87,44 +152,68 @@ export function Upload({
       setErr(e instanceof Error ? e.message : 'upload failed')
     } finally {
       setBusy(false)
+      input.value = '' // the same file can be picked again after an error
     }
   }
 
+  const preview =
+    kind === 'video' ? (
+      <video src={value} muted playsInline controls preload="metadata" className="aspect-video w-full max-w-64 rounded-[6px] bg-ink-3 object-cover" />
+    ) : (
+      <Preview key={value} src={value} className={`${kind === 'favicon' ? 'size-10' : square ? 'size-24' : 'h-24 w-auto max-w-40'} rounded-[6px] bg-ink-3 object-cover`} />
+    )
+
   return (
-    <div>
-      <span className="text-xs tracking-[0.15em] text-mute lowercase">{label}</span>
+    <div className="min-w-0">
+      <span className={labelClass}>{label}</span>
       <div className="mt-2 flex flex-wrap items-center gap-4">
-        {value &&
-          (kind === 'video' ? (
-            <video src={value} muted playsInline controls className="h-24 w-40 bg-line object-cover" />
-          ) : (
-            <img src={value} alt="" className={`${kind === 'favicon' ? 'h-8 w-8' : 'h-24 w-24'} bg-line object-cover`} />
-          ))}
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="truncate text-xs text-mute">{value || 'none'}</p>
-          <label htmlFor={id} className={`${btn} inline-block cursor-pointer ${busy ? 'opacity-40' : ''}`}>
-            {busy ? 'uploading…' : 'upload new'}
+        {value ? preview : <span className={`${kind === 'video' ? 'aspect-video w-40' : 'size-24'} panel block`} aria-hidden="true" />}
+        <div className="min-w-0 flex-1 basis-48">
+          <p className="t-small truncate text-dim" title={value}>
+            {value || 'none'}
+          </p>
+          <label htmlFor={id} className={`btn-line mt-2 cursor-pointer ${busy ? 'pointer-events-none opacity-50' : ''}`}>
+            {busy ? 'uploading…' : value ? 'replace' : 'upload'}
           </label>
-          <input id={id} type="file" accept={ACCEPT[kind]} className="sr-only" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
-          <p className="text-xs text-mute/70 lowercase">{HINT[kind]}</p>
-          {err && <p className="text-xs text-red-400">{err}</p>}
+          <input id={id} type="file" accept={ACCEPT[kind]} className="sr-only" disabled={busy} onChange={(e) => onFile(e.currentTarget)} />
         </div>
       </div>
+      {err && <Problem>{err}</Problem>}
+      <Hint>{hint ? <>{hint} </> : null}{HINT[kind]}</Hint>
     </div>
   )
 }
 
+/** Image preview that says so when the file is missing, instead of a broken-image icon. */
+function Preview({ src, className }: { src: string; className: string }) {
+  const [missing, setMissing] = useState(false)
+  if (missing)
+    return (
+      <span className="panel t-label flex size-24 items-center justify-center p-2 text-center" role="img" aria-label="file not found">
+        file not found
+      </span>
+    )
+  return <img src={src} alt="" className={className} onError={() => setMissing(true)} />
+}
+
 /** Up / down / remove controls for list items. */
-export function ItemControls({ index, length, onMove, onRemove }: { index: number; length: number; onMove: (from: number, to: number) => void; onRemove: () => void }) {
+export function ItemControls({ index, length, onMove, onRemove, noun }: { index: number; length: number; onMove: (from: number, to: number) => void; onRemove: () => void; noun: string }) {
+  const n = index + 1
   return (
-    <div className="flex gap-4">
-      <button type="button" className={smallBtn} disabled={index === 0} onClick={() => onMove(index, index - 1)}>
-        ↑ up
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="btn-line admin-mini" disabled={index === 0} onClick={() => onMove(index, index - 1)} aria-label={`move ${noun} ${n} up`}>
+        ↑
       </button>
-      <button type="button" className={smallBtn} disabled={index === length - 1} onClick={() => onMove(index, index + 1)}>
-        ↓ down
+      <button type="button" className="btn-line admin-mini" disabled={index === length - 1} onClick={() => onMove(index, index + 1)} aria-label={`move ${noun} ${n} down`}>
+        ↓
       </button>
-      <button type="button" className={`${smallBtn} hover:text-red-400`} onClick={onRemove}>
+      <button
+        type="button"
+        className="btn-line admin-mini"
+        onClick={() => {
+          if (window.confirm(`remove ${noun} ${n}? it's gone from the site once you save.`)) onRemove()
+        }}
+      >
         remove
       </button>
     </div>
@@ -138,6 +227,40 @@ export function move<T>(list: T[], from: number, to: number): T[] {
   return next
 }
 
-export function Card({ children }: { children: ReactNode }) {
-  return <div className="space-y-5 border border-line p-5">{children}</div>
+/** One item in a list (a kit, a credit, a release). */
+export function Card({ n, title = '', controls, children }: { n?: number; title?: string; controls?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="panel p-4 sm:p-6">
+      {(n !== undefined || title || controls) && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <p className="flex min-w-0 items-baseline gap-3">
+            {n !== undefined && <span className="t-small text-dim tabular-nums">{String(n).padStart(2, '0')}</span>}
+            <span className="t-title truncate">{title.trim() || 'untitled'}</span>
+          </p>
+          {controls}
+        </div>
+      )}
+      <div className="grid gap-6">{children}</div>
+    </div>
+  )
 }
+
+/** A labelled group inside a section (e.g. "stats", "sounds heard on"). */
+export function Group({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid gap-5 border-t border-line pt-6">
+      <div>
+        <h3 className="t-title lowercase">{title}</h3>
+        {hint && <Hint>{hint}</Hint>}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** Two fields side by side from tablet up. */
+export function Pair({ children }: { children: ReactNode }) {
+  return <div className="grid gap-6 sm:grid-cols-2">{children}</div>
+}
+
+export const isHttp = (v: string) => /^https?:\/\/\S+$/i.test(v.trim())

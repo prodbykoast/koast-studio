@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { appleMusicEmbed, DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
 import { mergeContent } from '../content/merge.ts'
 import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError } from './api.ts'
-import { btn, Card, Check, Field, inputClass, ItemControls, move, smallBtn, Upload } from './ui.tsx'
+import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
 
 type Status = 'checking' | 'locked' | 'open' | 'unavailable'
 
@@ -46,25 +46,30 @@ export default function Admin() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
-      <div className="mb-12 flex items-baseline justify-between gap-4">
-        <h1 className="text-4xl font-light tracking-tighter lowercase sm:text-5xl">admin.</h1>
+    <main className="gutter admin mx-auto min-h-dvh max-w-[64rem] pt-[calc(env(safe-area-inset-top)+clamp(32px,1rem+3vw,72px))] pb-24">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        <div>
+          <p className="t-label">koast.studio</p>
+          <h1 className="t-display mt-3">admin.</h1>
+        </div>
         {status === 'open' && (
-          <div className="flex gap-6 text-sm lowercase">
-            <a href="/" target="_blank" rel="noopener noreferrer" className="link-underline text-mute hover:text-paper">
+          <div className="flex flex-wrap gap-3">
+            <a href="/" target="_blank" rel="noopener noreferrer" className="btn-line">
               view site ↗
             </a>
-            <button type="button" onClick={logout} className="link-underline">
+            <button type="button" onClick={logout} className="btn-line">
               log out
             </button>
           </div>
         )}
-      </div>
+      </header>
 
-      {status === 'checking' && <p className="text-sm text-mute lowercase">loading…</p>}
-      {status === 'unavailable' && <p className="text-sm text-red-400 lowercase">{message}</p>}
-      {status === 'locked' && <Gate onOpen={() => window.location.reload()} />}
-      {status === 'open' && <Editor info={info} onExpired={onExpired} />}
+      <div className="mt-[clamp(32px,1rem+3vw,64px)]">
+        {status === 'checking' && <p className="text-mute lowercase">loading…</p>}
+        {status === 'unavailable' && <Problem>{message}</Problem>}
+        {status === 'locked' && <Gate onOpen={() => window.location.reload()} />}
+        {status === 'open' && <Editor info={info} onExpired={onExpired} />}
+      </div>
     </main>
   )
 }
@@ -76,7 +81,7 @@ function Gate({ onOpen }: { onOpen: () => void }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!password) return
+    if (!password || busy) return
     setBusy(true)
     setErr('')
     try {
@@ -89,9 +94,9 @@ function Gate({ onOpen }: { onOpen: () => void }) {
   }
 
   return (
-    <form onSubmit={submit} className="max-w-sm space-y-8">
+    <form onSubmit={submit} className="grid max-w-sm gap-6">
       <div>
-        <label htmlFor="admin-password" className="text-xs tracking-[0.15em] text-mute lowercase">
+        <label htmlFor="admin-password" className={labelClass}>
           password
         </label>
         <input
@@ -100,12 +105,13 @@ function Gate({ onOpen }: { onOpen: () => void }) {
           autoComplete="current-password"
           autoFocus
           value={password}
+          aria-invalid={err ? true : undefined}
           onChange={(e) => setPassword(e.target.value)}
-          className={inputClass}
+          className="field"
         />
-        {err && <p className="mt-2 text-xs text-red-400 lowercase">{err}</p>}
+        {err && <Problem>{err}</Problem>}
       </div>
-      <button type="submit" className={btn} disabled={busy || !password}>
+      <button type="submit" className="btn-solid w-full" disabled={busy || !password}>
         {busy ? 'checking…' : 'enter'}
       </button>
     </form>
@@ -113,6 +119,9 @@ function Gate({ onOpen }: { onOpen: () => void }) {
 }
 
 type SaveState = { state: 'idle' | 'saving' | 'saved' | 'error'; msg?: string }
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+const TITLES: Record<SectionKey, string> = { home: 'home', beats: 'beats', music: 'music', sounds: 'sounds', about: 'about', contact: 'contact', settings: 'settings' }
 
 function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; onExpired: () => void }) {
   const [stored, setStored] = useState<Record<string, unknown> | null>(null)
@@ -131,6 +140,21 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
       .catch((e: ApiError) => (e.status === 401 ? onExpired() : setLoadErr(e.message)))
   }, [info.db, onExpired])
 
+  // what the live site shows right now, per section: the baseline for "unsaved changes"
+  const live = useMemo(() => mergeContent(stored ?? {}), [stored])
+  const dirty = useMemo(() => SECTION_KEYS.filter((k) => !same(draft[k], live[k])), [draft, live])
+
+  // leaving with unsaved edits asks first
+  useEffect(() => {
+    if (!dirty.length) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty.length])
+
   const set = <K extends SectionKey>(key: K) => (value: SiteContent[K]) => {
     setDraft((d) => ({ ...d, [key]: value }))
     setSaves((s) => ({ ...s, [key]: { state: 'idle' } }))
@@ -148,35 +172,54 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
         return next
       })
       if (reset) setDraft((d) => ({ ...d, [key]: DEFAULTS[key] }))
-      setSaves((s) => ({ ...s, [key]: { state: 'saved', msg: reset ? 'reset to defaults.' : 'saved. live now.' } }))
+      setSaves((s) => ({ ...s, [key]: { state: 'saved', msg: reset ? 'reset to defaults. live now.' : 'saved. live now.' } }))
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onExpired()
       setSaves((s) => ({ ...s, [key]: { state: 'error', msg: e instanceof Error ? e.message : 'save failed' } }))
     }
   }
 
-  if (!info.db) return <p className="text-sm text-red-400 lowercase">database not connected (DB binding missing). see docs/admin-setup.md.</p>
-  if (loadErr) return <p className="text-sm text-red-400 lowercase">{loadErr}</p>
-  if (!stored) return <p className="text-sm text-mute lowercase">loading content…</p>
+  const discard = (key: SectionKey) => {
+    setDraft((d) => ({ ...d, [key]: live[key] }))
+    setSaves((s) => ({ ...s, [key]: { state: 'idle' } }))
+  }
+
+  if (!info.db) return <Problem>database not connected (DB binding missing). see docs/admin-setup.md.</Problem>
+  if (loadErr) return <Problem>{loadErr}</Problem>
+  if (!stored) return <p className="text-mute lowercase">loading content…</p>
 
   const props = (key: SectionKey) => ({
-    title: key,
+    id: key,
+    title: TITLES[key],
     customized: key in stored,
+    dirty: dirty.includes(key),
     save: saves[key] ?? { state: 'idle' as const },
     onSave: () => save(key),
     onReset: () => save(key, true),
+    onDiscard: () => discard(key),
   })
 
   return (
-    <div className="space-y-16">
-      {!info.media && <p className="text-sm text-red-400 lowercase">media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</p>}
-      <nav aria-label="admin sections" className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-mute lowercase">
-        {SECTION_KEYS.map((k) => (
-          <a key={k} href={`#admin-${k}`} className="link-underline hover:text-paper">
-            {k}
-          </a>
-        ))}
+    <div className="grid gap-[clamp(56px,2rem+4vw,112px)]">
+      <nav aria-label="admin sections" className="admin-nav z-20 -my-3 bg-ink/95 py-3 backdrop-blur sm:sticky sm:top-0">
+        <ul className="flex flex-wrap gap-2">
+          {SECTION_KEYS.map((k) => (
+            <li key={k}>
+              <a href={`#admin-${k}`} className="btn-line admin-mini gap-2">
+                {TITLES[k]}
+                {dirty.includes(k) && (
+                  <>
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-bone" />
+                    <span className="sr-only">(unsaved changes)</span>
+                  </>
+                )}
+              </a>
+            </li>
+          ))}
+        </ul>
       </nav>
+      {!info.media && <Problem>media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</Problem>}
+
       <Section {...props('home')}>
         <HomeEditor value={draft.home} onChange={set('home')} />
       </Section>
@@ -185,6 +228,9 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
       </Section>
       <Section {...props('music')}>
         <MusicEditor value={draft.music} onChange={set('music')} />
+      </Section>
+      <Section {...props('sounds')}>
+        <SoundsEditor value={draft.sounds} onChange={set('sounds')} />
       </Section>
       <Section {...props('about')}>
         <AboutEditor value={draft.about} onChange={set('about')} />
@@ -200,40 +246,53 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
 }
 
 function Section({
+  id,
   title,
   customized,
+  dirty,
   save,
   onSave,
   onReset,
+  onDiscard,
   children,
 }: {
+  id: string
   title: string
   customized: boolean
+  dirty: boolean
   save: SaveState
   onSave: () => void
   onReset: () => void
+  onDiscard: () => void
   children: ReactNode
 }) {
+  const busy = save.state === 'saving'
+  const state = dirty ? 'unsaved changes' : customized ? 'customized' : 'using defaults'
   return (
-    <section id={`admin-${title}`} aria-labelledby={`admin-${title}-h`} className="scroll-mt-8 border-t border-line pt-8">
-      <div className="mb-8 flex items-baseline justify-between gap-4">
-        <h2 id={`admin-${title}-h`} className="text-2xl font-light tracking-tight lowercase">
+    <section id={`admin-${id}`} aria-labelledby={`admin-${id}-h`} className="scroll-mt-6 border-t sm:scroll-mt-24 border-line pt-6">
+      <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h2 id={`admin-${id}-h`} className="t-headline">
           {title}.
         </h2>
-        <span className="text-xs text-mute lowercase">{customized ? 'customized' : 'using defaults'}</span>
+        <span className={`t-label ${dirty ? 'text-bone' : ''}`}>{state}</span>
       </div>
-      <div className="space-y-8">{children}</div>
-      <div className="mt-10 flex flex-wrap items-center gap-5">
-        <button type="button" className={btn} onClick={onSave} disabled={save.state === 'saving'}>
-          {save.state === 'saving' ? 'saving…' : `save ${title}`}
+      <div className="grid gap-8">{children}</div>
+      <div className="admin-actions mt-10 flex flex-wrap items-center gap-3 border-t border-line pt-6">
+        <button type="button" className="btn-solid" onClick={onSave} disabled={busy || !dirty}>
+          {busy ? 'saving…' : `save ${title}`}
         </button>
+        {dirty && (
+          <button type="button" className="btn-line" onClick={onDiscard} disabled={busy}>
+            undo changes
+          </button>
+        )}
         {customized && (
-          <button type="button" className={smallBtn} onClick={onReset} disabled={save.state === 'saving'}>
+          <button type="button" className="btn-line" onClick={onReset} disabled={busy}>
             reset to defaults
           </button>
         )}
-        <p role="status" aria-live="polite" className={`text-sm lowercase ${save.state === 'error' ? 'text-red-400' : 'text-mute'}`}>
-          {save.msg ?? ''}
+        <p role="status" aria-live="polite" className={`t-small basis-full lowercase ${save.state === 'error' ? 'text-bone' : 'text-mute'}`}>
+          {save.state === 'error' ? `couldn't save: ${save.msg}` : (save.msg ?? '')}
         </p>
       </div>
     </section>
@@ -243,15 +302,33 @@ function Section({
 // ---- section editors ----
 
 function HomeEditor({ value, onChange }: { value: SiteContent['home']; onChange: (v: SiteContent['home']) => void }) {
+  const customVideo = value.video !== DEFAULTS.home.video
   return (
     <>
-      <Upload label="background video" kind="video" value={value.video} onChange={(video) => onChange({ ...value, video })} />
-      {value.video !== DEFAULTS.home.video && (
-        <button type="button" className={smallBtn} onClick={() => onChange({ ...value, video: DEFAULTS.home.video })}>
-          use original video
-        </button>
-      )}
-      <Field label="enter button label" value={value.enterLabel} onChange={(enterLabel) => onChange({ ...value, enterLabel })} />
+      <div className="grid gap-3">
+        <Upload label="background video" kind="video" value={value.video} onChange={(video) => onChange({ ...value, video })} />
+        {customVideo && (
+          <button type="button" className="btn-line justify-self-start" onClick={() => onChange({ ...value, video: DEFAULTS.home.video })}>
+            use original video
+          </button>
+        )}
+      </div>
+      <div className="grid gap-3">
+        <Upload
+          label="poster image"
+          kind="image"
+          value={value.poster}
+          onChange={(poster) => onChange({ ...value, poster })}
+          hint={`the still that covers the hero until the video starts, and stays if a phone blocks autoplay (low power mode). use a frame from the video. empty: the built-in still for the original video${customVideo ? ', black for this one' : ''}.`}
+        />
+        {value.poster && (
+          <button type="button" className="btn-line justify-self-start" onClick={() => onChange({ ...value, poster: '' })}>
+            use automatic poster
+          </button>
+        )}
+        {customVideo && !value.poster && <Hint>tip: your uploaded video has no poster yet, so a phone in low power mode sees a black hero.</Hint>}
+      </div>
+      <Field label="enter button label" value={value.enterLabel} placeholder="enter" onChange={(enterLabel) => onChange({ ...value, enterLabel })} />
     </>
   )
 }
@@ -261,61 +338,215 @@ function BeatsEditor({ value, onChange }: { value: SiteContent['beats']; onChang
     onChange({ ...value, tiers: value.tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) })
   return (
     <>
-      <Field label="beatstars store id" value={value.storeId} onChange={(storeId) => onChange({ ...value, storeId: storeId.trim() })} />
-      {value.tiers.map((t, i) => (
-        <Card key={i}>
-          <p className="text-xs text-mute tabular-nums">0{i + 1}</p>
-          <Field label="name" value={t.name} onChange={(name) => setTier(i, { name })} />
-          <Field label="price (leave empty to hide)" value={t.price} placeholder="$29.99" onChange={(price) => setTier(i, { price })} />
-          <Field label="description" textarea rows={3} value={t.description} onChange={(description) => setTier(i, { description })} />
-          <Field
-            label="features (one per line)"
-            textarea
-            rows={Math.max(4, t.features.length + 1)}
-            value={t.features.join('\n')}
-            onChange={(f) => setTier(i, { features: f.split('\n') })}
-          />
-        </Card>
-      ))}
+      <Pair>
+        <Field
+          label="beatstars store id"
+          value={value.storeId}
+          inputMode="decimal"
+          onChange={(storeId) => onChange({ ...value, storeId: storeId.trim() })}
+          hint="used for the view full store link. the beat list itself always loads live from beatstars."
+        />
+        <Field label="bulk deals line" value={value.bulkDeals} onChange={(bulkDeals) => onChange({ ...value, bulkDeals })} hint="shown next to the licenses heading. empty = hidden." />
+      </Pair>
+      <Group title="licenses" hint="each opens on tap. features: one per line.">
+        {value.tiers.map((t, i) => (
+          <Card key={i} n={i + 1} title={t.name}>
+            <Field label="name" value={t.name} onChange={(name) => setTier(i, { name })} />
+            <Field label="description" textarea rows={3} value={t.description} onChange={(description) => setTier(i, { description })} />
+            <Field
+              label="features (one per line)"
+              textarea
+              rows={Math.max(4, t.features.length + 1)}
+              value={t.features.join('\n')}
+              onChange={(f) => setTier(i, { features: f.split('\n') })}
+            />
+          </Card>
+        ))}
+      </Group>
     </>
   )
 }
 
 function MusicEditor({ value, onChange }: { value: SiteContent['music']; onChange: (v: SiteContent['music']) => void }) {
   const list = value.releases
-  const setItem = (i: number, patch: Partial<(typeof list)[number]>) =>
-    onChange({ releases: list.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+  const setList = (releases: typeof list) => onChange({ ...value, releases })
+  const setItem = (i: number, patch: Partial<(typeof list)[number]>) => setList(list.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  const playlist = value.playlistUrl.trim()
   return (
     <>
-      {list.map((r, i) => (
-        <Card key={i}>
-          <div className="flex items-baseline justify-between gap-4">
-            <p className="text-xs text-mute tabular-nums">0{i + 1}</p>
-            <ItemControls
-              index={i}
-              length={list.length}
-              onMove={(a, b) => onChange({ releases: move(list, a, b) })}
-              onRemove={() => onChange({ releases: list.filter((_, j) => j !== i) })}
+      <Field label="subtitle" value={value.subtitle} placeholder="koast's selected" onChange={(subtitle) => onChange({ ...value, subtitle })} hint="the line beside the music. heading. empty = hidden." />
+      <Group title="releases">
+        {list.map((r, i) => (
+          <Card
+            key={i}
+            n={i + 1}
+            title={r.title}
+            controls={<ItemControls noun="release" index={i} length={list.length} onMove={(a, b) => setList(move(list, a, b))} onRemove={() => setList(list.filter((_, j) => j !== i))} />}
+          >
+            <Pair>
+              <Field label="title" value={r.title} onChange={(title) => setItem(i, { title })} />
+              <Field label="artist" value={r.artist} onChange={(artist) => setItem(i, { artist })} />
+            </Pair>
+            <Field
+              label="youtube link"
+              type="url"
+              value={r.url}
+              placeholder="https://youtu.be/…"
+              onChange={(url) => setItem(i, { url: url.trim() })}
+              problem={r.url && !youtubeId(r.url) ? "that doesn't look like a youtube video link." : undefined}
             />
-          </div>
-          <Field label="title" value={r.title} onChange={(title) => setItem(i, { title })} />
-          <Field label="artist" value={r.artist} onChange={(artist) => setItem(i, { artist })} />
-          <Field label="youtube url" value={r.url} placeholder="https://youtu.be/…" onChange={(url) => setItem(i, { url: url.trim() })} />
-          {r.url && !youtubeId(r.url) && <p className="text-xs text-red-400 lowercase">that doesn't look like a youtube video link.</p>}
-          <Upload label="cover image" kind="image" value={r.cover} onChange={(cover) => setItem(i, { cover })} />
-        </Card>
-      ))}
-      <button type="button" className={btn} onClick={() => onChange({ releases: [...list, { title: '', artist: '', url: '', cover: '' }] })}>
-        + add release
-      </button>
+            <Upload label="cover image" kind="image" square value={r.cover} onChange={(cover) => setItem(i, { cover })} />
+          </Card>
+        ))}
+        <button type="button" className="btn-line justify-self-start" onClick={() => setList([...list, { title: '', artist: '', url: '', cover: '' }])}>
+          + add release
+        </button>
+      </Group>
+      <Group title="playlist" hint="the apple music band under the releases.">
+        <Field label="playlist name" value={value.playlistName} onChange={(playlistName) => onChange({ ...value, playlistName })} />
+        <Field
+          label="apple music playlist link"
+          type="url"
+          value={value.playlistUrl}
+          placeholder="https://music.apple.com/us/playlist/…"
+          onChange={(playlistUrl) => onChange({ ...value, playlistUrl: playlistUrl.trim() })}
+          problem={playlist && !appleMusicEmbed(playlist) ? 'needs a music.apple.com link. anything else shows a plain "open in apple music" link instead of the player.' : undefined}
+          hint="copy it from apple music: share, copy link."
+        />
+      </Group>
     </>
   )
 }
 
+const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+const BLANK_KIT: SiteContent['sounds']['kits'][number] = { name: '', type: 'drum kit', price: '', cover: '', href: '', description: [], contents: [], total: '' }
+
+function SoundsEditor({ value, onChange }: { value: SiteContent['sounds']; onChange: (v: SiteContent['sounds']) => void }) {
+  const kits = value.kits
+  const credits = value.credits
+  const setKits = (next: typeof kits) => onChange({ ...value, kits: next })
+  // renaming a kit carries its songs along (credits point at kits by name)
+  const setKit = (i: number, patch: Partial<(typeof kits)[number]>) => {
+    const next = kits.map((k, j) => (j === i ? { ...k, ...patch } : k))
+    const was = kits[i].name.trim().toLowerCase()
+    const renamed = patch.name !== undefined && was && patch.name.trim().toLowerCase() !== was
+    onChange({
+      kits: next,
+      credits: renamed ? credits.map((c) => (c.kit.trim().toLowerCase() === was ? { ...c, kit: (patch.name ?? "").trim() } : c)) : credits,
+    })
+  }
+  const setCredits = (next: typeof credits) => onChange({ ...value, credits: next })
+  const setCredit = (i: number, patch: Partial<(typeof credits)[number]>) => setCredits(credits.map((c, j) => (j === i ? { ...c, ...patch } : c)))
+  const named = kits.filter((k) => slug(k.name))
+  const kitOptions = [{ value: '', label: 'no kit' }, ...named.map((k) => ({ value: k.name.trim(), label: k.name.trim().toLowerCase() }))]
+
+  return (
+    <>
+      <Group title="kits" hint="each kit gets its own page at /sounds/<name>. renaming a kit changes that link.">
+        {named.length === 0 && <Problem>no kits with a name: the site keeps showing the built-in kits until you add one.</Problem>}
+        {kits.map((k, i) => {
+          const s = slug(k.name)
+          const dupe = s && kits.findIndex((o) => slug(o.name) === s) !== i
+          return (
+            <Card
+              key={i}
+              n={i + 1}
+              title={k.name}
+              controls={<ItemControls noun="kit" index={i} length={kits.length} onMove={(a, b) => setKits(move(kits, a, b))} onRemove={() => setKits(kits.filter((_, j) => j !== i))} />}
+            >
+              <Pair>
+                <Field
+                  label="name"
+                  value={k.name}
+                  placeholder="WAVEWORLD"
+                  onChange={(name) => setKit(i, { name })}
+                  problem={dupe ? 'another kit has this name. kit pages need different names.' : undefined}
+                  hint={s ? `page: /sounds/${s}` : undefined}
+                />
+                <Field label="type" value={k.type} placeholder="drum kit" onChange={(type) => setKit(i, { type })} />
+              </Pair>
+              <Pair>
+                <Field label="price" value={k.price} placeholder="$49.99" onChange={(price) => setKit(i, { price })} hint='"free" for a free kit (download button), otherwise e.g. $49.99.' />
+                <Field
+                  label="beatstars link"
+                  type="url"
+                  value={k.href}
+                  placeholder="https://www.beatstars.com/koast/sound-kits/…"
+                  onChange={(href) => setKit(i, { href: href.trim() })}
+                  problem={k.href && !isHttp(k.href) ? 'needs a full link starting with https://' : undefined}
+                />
+              </Pair>
+              <Upload label="cover image" kind="image" square value={k.cover} onChange={(cover) => setKit(i, { cover })} hint="square." />
+              <Field
+                label="description (blank line between paragraphs)"
+                textarea
+                rows={8}
+                value={k.description.join('\n\n')}
+                onChange={(d) => setKit(i, { description: d.split(/\n\s*\n/) })}
+              />
+              <Field
+                label="contents (one line each)"
+                textarea
+                rows={Math.max(3, k.contents.length + 1)}
+                value={k.contents.join('\n')}
+                onChange={(c) => setKit(i, { contents: c.split('\n') })}
+              />
+              <Field label="total line" value={k.total} placeholder="170+ Total Sounds - Compatible with any DAW." onChange={(total) => setKit(i, { total })} hint="the number it starts with is the sound count on the kit card." />
+            </Card>
+          )
+        })}
+        <button type="button" className="btn-line justify-self-start" onClick={() => setKits([...kits, { ...BLANK_KIT }])}>
+          + add kit
+        </button>
+      </Group>
+
+      <Group title="sounds heard on" hint="songs that use the kits. shown on /sounds and on the matching kit's page.">
+        {credits.map((c, i) => {
+          const linked = !c.kit.trim() || named.some((k) => k.name.trim().toLowerCase() === c.kit.trim().toLowerCase())
+          const options = linked ? kitOptions : [...kitOptions, { value: c.kit, label: `${c.kit.toLowerCase()} (no such kit)` }]
+          const current = named.find((k) => k.name.trim().toLowerCase() === c.kit.trim().toLowerCase())?.name.trim() ?? c.kit
+          return (
+            <Card
+              key={i}
+              n={i + 1}
+              title={c.track}
+              controls={<ItemControls noun="song" index={i} length={credits.length} onMove={(a, b) => setCredits(move(credits, a, b))} onRemove={() => setCredits(credits.filter((_, j) => j !== i))} />}
+            >
+              <Pair>
+                <Field label="song" value={c.track} onChange={(track) => setCredit(i, { track })} />
+                <Field label="artist" value={c.artist} onChange={(artist) => setCredit(i, { artist })} />
+              </Pair>
+              <Select label="kit used" value={current} options={options} onChange={(kit) => setCredit(i, { kit })} hint={linked ? undefined : "that kit isn't in the list above, so this song only shows on /sounds."} />
+              <Field
+                label="youtube link"
+                type="url"
+                value={c.video}
+                placeholder="https://youtu.be/…  (empty = no player)"
+                onChange={(video) => setCredit(i, { video: video.trim() })}
+                problem={c.video && !youtubeId(c.video) ? "that doesn't look like a youtube video link." : undefined}
+              />
+              <Upload label="song cover" kind="image" square value={c.cover} onChange={(cover) => setCredit(i, { cover })} hint="empty or broken = the kit's cover." />
+            </Card>
+          )
+        })}
+        <button type="button" className="btn-line justify-self-start" onClick={() => setCredits([...credits, { track: '', artist: '', kit: named[0]?.name.trim() ?? '', video: '', cover: '' }])}>
+          + add song
+        </button>
+      </Group>
+    </>
+  )
+}
+
+const SYNC_LABELS: { key: keyof SiteContent['about']['sync']; label: string }[] = [
+  { key: 'netflix', label: 'netflix' },
+  { key: 'hbomax', label: 'hbo max' },
+  { key: 'nba2k', label: 'nba 2k' },
+]
+
 function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChange: (v: SiteContent['about']) => void }) {
-  const tiles = value.tiles
-  const setTile = (i: number, patch: Partial<(typeof tiles)[number]>) =>
-    onChange({ ...value, tiles: tiles.map((t, j) => (j === i ? { ...t, ...patch } : t)) })
+  const stats = value.stats
+  const setStats = (next: typeof stats) => onChange({ ...value, stats: next })
+  const genius = value.geniusUrl.trim()
   return (
     <>
       <Field
@@ -324,32 +555,62 @@ function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChang
         rows={14}
         value={value.bio.join('\n\n')}
         onChange={(b) => onChange({ ...value, bio: b.split(/\n\s*\n/) })}
+        hint='the "worked with" list reads the names from "artists including …, and more" in the bio.'
       />
-      <Card>
-        <Upload label="hero photo" kind="image" value={value.photo.src} onChange={(src) => onChange({ ...value, photo: { ...value.photo, src } })} />
-        <Field label="photo description (alt text)" value={value.photo.alt} onChange={(alt) => onChange({ ...value, photo: { ...value.photo, alt } })} />
-        <Field label="photo caption" value={value.photo.caption} onChange={(caption) => onChange({ ...value, photo: { ...value.photo, caption } })} />
-      </Card>
-      <h3 className="text-sm text-mute lowercase">credential tiles</h3>
-      {tiles.map((t, i) => (
-        <Card key={i}>
-          <div className="flex items-baseline justify-between gap-4">
-            <p className="text-xs text-mute tabular-nums">0{i + 1}</p>
-            <ItemControls
-              index={i}
-              length={tiles.length}
-              onMove={(a, b) => onChange({ ...value, tiles: move(tiles, a, b) })}
-              onRemove={() => onChange({ ...value, tiles: tiles.filter((_, j) => j !== i) })}
-            />
-          </div>
-          <Upload label="tile image" kind="image" value={t.src} onChange={(src) => setTile(i, { src })} />
-          <Field label="tile text (what the image says, for screen readers)" value={t.alt} onChange={(alt) => setTile(i, { alt })} />
-          <Check label="full width (9:5) instead of square" checked={t.wide} onChange={(wide) => setTile(i, { wide })} />
-        </Card>
-      ))}
-      <button type="button" className={btn} onClick={() => onChange({ ...value, tiles: [...tiles, { src: '', alt: '', wide: false }] })}>
-        + add tile
-      </button>
+      <Group title="photo">
+        <Upload label="photo" kind="image" value={value.photo.src} onChange={(src) => onChange({ ...value, photo: { ...value.photo, src } })} hint="portrait, 4:5." />
+        <Pair>
+          <Field label="photo description (for screen readers)" value={value.photo.alt} onChange={(alt) => onChange({ ...value, photo: { ...value.photo, alt } })} />
+          <Field label="photo credit (footer)" value={value.photo.caption} onChange={(caption) => onChange({ ...value, photo: { ...value.photo, caption } })} />
+        </Pair>
+      </Group>
+      <Group title="stats" hint="big number + what it means. biggest first.">
+        {stats.map((s, i) => (
+          <Card
+            key={i}
+            n={i + 1}
+            title={s.big}
+            controls={<ItemControls noun="stat" index={i} length={stats.length} onMove={(a, b) => setStats(move(stats, a, b))} onRemove={() => setStats(stats.filter((_, j) => j !== i))} />}
+          >
+            <Pair>
+              <Field label="big" value={s.big} placeholder="120M+" onChange={(big) => setStats(stats.map((x, j) => (j === i ? { ...x, big } : x)))} />
+              <Field label="label" value={s.label} placeholder="streams across all platforms" onChange={(label) => setStats(stats.map((x, j) => (j === i ? { ...x, label } : x)))} />
+            </Pair>
+          </Card>
+        ))}
+        {stats.length < 2 && (
+          <button type="button" className="btn-line justify-self-start" onClick={() => setStats([...stats, { big: '', label: '' }])}>
+            + add stat
+          </button>
+        )}
+        {stats.length >= 2 && <Hint>two stats max: the row has room for two plus the sync logos.</Hint>}
+      </Group>
+      <Group title="sync featured on" hint="which logos show.">
+        <div className="flex flex-wrap gap-x-8">
+          {SYNC_LABELS.map((l) => (
+            <Check key={l.key} label={l.label} checked={value.sync[l.key]} onChange={(on) => onChange({ ...value, sync: { ...value.sync, [l.key]: on } })} />
+          ))}
+        </div>
+      </Group>
+      <Group title="worked with">
+        <Field
+          label="extra names (one per line)"
+          textarea
+          rows={Math.max(3, value.extraCredits.length + 1)}
+          value={value.extraCredits.join('\n')}
+          onChange={(t) => onChange({ ...value, extraCredits: t.split('\n') })}
+          hint="added after the names from the bio."
+        />
+        <Field
+          label='genius link ("+ many more")'
+          type="url"
+          value={value.geniusUrl}
+          placeholder="https://genius.com/artists/Koast/songs"
+          onChange={(geniusUrl) => onChange({ ...value, geniusUrl: geniusUrl.trim() })}
+          problem={genius && !isHttp(genius) ? 'needs a full link starting with https://' : undefined}
+          hint="empty = plain text, no link."
+        />
+      </Group>
     </>
   )
 }
@@ -360,21 +621,22 @@ function ContactEditor({ value, onChange }: { value: SiteContent['contact']; onC
       <Field
         label="contact email (form sends to this)"
         type="email"
+        inputMode="email"
         value={value.email}
-        placeholder="empty = form just shows the thank-you message"
         onChange={(email) => onChange({ ...value, email: email.trim() })}
+        hint="never shown on the site. hitting send opens the visitor's mail app with the message addressed here. empty or invalid = the built-in address."
       />
-      <p className="text-xs text-mute/70 lowercase">
-        the form has no mail server. with an email set, hitting send opens the visitor's mail app with the message addressed here.
-      </p>
-      {value.socials.map((s, i) => (
-        <Field
-          key={s.label}
-          label={`${s.label} url (empty = hidden)`}
-          value={s.href}
-          onChange={(href) => onChange({ ...value, socials: value.socials.map((x, j) => (j === i ? { ...x, href: href.trim() } : x)) })}
-        />
-      ))}
+      <Group title="socials" hint="empty = hidden.">
+        {value.socials.map((s, i) => (
+          <Field
+            key={s.label}
+            label={s.label}
+            type="url"
+            value={s.href}
+            onChange={(href) => onChange({ ...value, socials: value.socials.map((x, j) => (j === i ? { ...x, href: href.trim() } : x)) })}
+          />
+        ))}
+      </Group>
     </>
   )
 }
@@ -383,16 +645,17 @@ function SettingsEditor({ value, onChange }: { value: SiteContent['settings']; o
   return (
     <>
       <Upload label="favicon" kind="favicon" value={value.favicon} onChange={(favicon) => onChange({ ...value, favicon })} />
-      <h3 className="text-sm text-mute lowercase">footer socials</h3>
-      {value.footerSocials.map((s, i) => {
-        const patch = (p: Partial<typeof s>) => onChange({ ...value, footerSocials: value.footerSocials.map((x, j) => (j === i ? { ...x, ...p } : x)) })
-        return (
-          <Card key={s.label}>
-            <Check label={`show ${s.label} in footer`} checked={s.show} onChange={(show) => patch({ show })} />
-            <Field label={`${s.label} url`} value={s.href} onChange={(href) => patch({ href: href.trim() })} />
-          </Card>
-        )
-      })}
+      <Group title="footer socials">
+        {value.footerSocials.map((s, i) => {
+          const patch = (p: Partial<typeof s>) => onChange({ ...value, footerSocials: value.footerSocials.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+          return (
+            <Card key={s.label} title={s.label}>
+              <Check label={`show ${s.label} in footer`} checked={s.show} onChange={(show) => patch({ show })} />
+              <Field label={`${s.label} link`} type="url" value={s.href} onChange={(href) => patch({ href: href.trim() })} />
+            </Card>
+          )
+        })}
+      </Group>
     </>
   )
 }

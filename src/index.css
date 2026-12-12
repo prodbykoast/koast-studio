@@ -27,9 +27,6 @@
   --color-black: #000000;
   --color-paper: #ffffff;
 
-  /* /admin only (kept exactly as it was): error text */
-  --color-red-400: oklch(70.4% 0.191 22.216);
-
   --font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 
   --radius-btn: 6px;
@@ -625,11 +622,11 @@ textarea.field-line {
 
 /* hover motion only where hover is real (animate skill: touch fires false hovers on tap) */
 @media (hover: hover) and (pointer: fine) {
-  .btn-solid:hover {
+  .btn-solid:hover:not(:disabled) {
     background: var(--color-bone);
     border-color: var(--color-bone);
   }
-  .btn-line:hover {
+  .btn-line:hover:not(:disabled) {
     border-color: var(--color-bone);
   }
   .link-quiet:hover {
@@ -670,15 +667,31 @@ textarea.field-line {
   }
 }
 
-/* /admin keeps its original look: re-point the shared tokens back to the old values. */
-.admin-legacy {
-  --color-ink: #000000;
-  --color-paper: #ffffff;
-  --color-mute: #8a8a8a;
-  --color-line: #1f1f1f;
-  min-height: 100dvh;
-  background: #000;
-  color: #fff;
+/* /admin: built from the site's own tokens and components (.field, .btn-solid, .btn-line, .panel). */
+.btn-solid:disabled,
+.btn-line:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.admin-mini {
+  min-height: 44px;
+  padding: 0 0.875rem;
+  font-size: 0.8125rem;
+  text-transform: lowercase;
+}
+.admin-select {
+  appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23a9a397' stroke-width='1.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.875rem center;
+  text-transform: lowercase;
+}
+.admin-check {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--color-bone);
 }
 
 /* film grain over everything: sparse film specks at opacity .42 (dialled back a notch from .55).

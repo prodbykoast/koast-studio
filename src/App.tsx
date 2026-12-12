@@ -18,11 +18,9 @@ export default function App() {
       <Route
         path="/admin"
         element={
-          <div className="admin-legacy">
-            <Suspense fallback={null}>
-              <Admin />
-            </Suspense>
-          </div>
+          <Suspense fallback={null}>
+            <Admin />
+          </Suspense>
         }
       />
       <Route element={<Layout />}>

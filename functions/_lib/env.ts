@@ -4,7 +4,7 @@ export interface Env {
   ADMIN_PASSWORD?: string
 }
 
-export const SECTIONS = ['home', 'beats', 'music', 'about', 'contact', 'settings'] as const
+export const SECTIONS = ['home', 'beats', 'music', 'sounds', 'about', 'contact', 'settings'] as const
 export type Section = (typeof SECTIONS)[number]
 
 export function isSection(v: unknown): v is Section {

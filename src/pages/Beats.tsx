@@ -23,13 +23,11 @@ export default function Beats() {
           <h2 id="licenses-heading" className="t-headline md:col-span-6">
             licenses.
           </h2>
-          <p className="text-mute md:col-span-5 md:col-start-8">
-            bulk deals on leases: buy 2 get 1 free, buy 4 get 2 free.
-          </p>
+          {beats.bulkDeals.trim() && <p className="text-mute md:col-span-5 md:col-start-8">{beats.bulkDeals}</p>}
         </div>
         {/* accordion: name always visible, tap to open the description + terms (copy unchanged) */}
         <ul data-reveal className="mt-8 border-t border-line">
-          {beats.tiers.map((tier, i) => (
+          {beats.tiers.filter((t) => t.name.trim()).map((tier, i) => (
             <LicenseRow key={`${i}-${tier.name}`} tier={tier} n={i + 1} />
           ))}
         </ul>
@@ -59,7 +57,7 @@ function LicenseRow({ tier, n }: { tier: Tier; n: number }) {
           onClick={() => setOpen((v) => !v)}
           className="grid min-h-16 w-full grid-cols-[2rem_minmax(0,1fr)_auto_24px] items-center gap-x-3 py-4 text-left"
         >
-          <span className="t-small text-dim tabular-nums">0{n}</span>
+          <span className="t-small text-dim tabular-nums">{String(n).padStart(2, '0')}</span>
           <span className="t-title">{tier.name}</span>
           <span className="t-label text-bone">{exclusive ? 'make an offer' : ''}</span>
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={`acc-icon justify-self-end text-mute ${open ? 'is-open' : ''}`}>

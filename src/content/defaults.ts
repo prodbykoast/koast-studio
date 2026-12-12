@@ -1,24 +1,31 @@
 // Built-in site content. These are the defaults the public site always falls back to.
 // The /admin page can override any section; overrides live in D1 (site_content table).
 
-export type Tier = { name: string; price: string; description: string; features: string[] }
+export type Tier = { name: string; description: string; features: string[] }
 export type Release = { title: string; artist: string; url: string; cover: string }
 export type Photo = { src: string; alt: string }
-export type Tile = { src: string; alt: string; wide: boolean }
+export type Stat = { big: string; label: string }
 export type Social = { label: string; href: string }
 export type FooterSocial = Social & { show: boolean }
+// A sound kit on /sounds and its own page /sounds/<name>. price: "free" or e.g. "$49.99".
+export type Kit = { name: string; type: string; price: string; cover: string; href: string; description: string[]; contents: string[]; total: string }
+// A "sounds heard on" credit. kit = the kit's name; video = a YouTube link (empty = no player).
+export type Credit = { track: string; artist: string; kit: string; video: string; cover: string }
+export type SyncLogos = { netflix: boolean; hbomax: boolean; nba2k: boolean }
 
 export type SiteContent = {
-  home: { video: string; enterLabel: string; enterTo: string }
-  beats: { storeId: string; tiers: Tier[] }
-  music: { releases: Release[] }
-  about: { bio: string[]; photo: Photo & { caption: string }; tiles: Tile[] }
+  // poster: still shown until the video plays (and when autoplay is blocked). empty = automatic.
+  home: { video: string; poster: string; enterLabel: string }
+  beats: { storeId: string; bulkDeals: string; tiers: Tier[] }
+  music: { subtitle: string; releases: Release[]; playlistName: string; playlistUrl: string }
+  sounds: { kits: Kit[]; credits: Credit[] }
+  about: { bio: string[]; photo: Photo & { caption: string }; stats: Stat[]; sync: SyncLogos; extraCredits: string[]; geniusUrl: string }
   contact: { email: string; socials: Social[] }
   settings: { favicon: string; footerSocials: FooterSocial[] }
 }
 
 export type SectionKey = keyof SiteContent
-export const SECTION_KEYS: SectionKey[] = ['home', 'beats', 'music', 'about', 'contact', 'settings']
+export const SECTION_KEYS: SectionKey[] = ['home', 'beats', 'music', 'sounds', 'about', 'contact', 'settings']
 
 export const DEFAULT_VIDEO = '/assets/koast-background.mp4'
 export const DEFAULT_POSTER = '/assets/koast-poster.jpg'
@@ -47,13 +54,13 @@ const SOCIALS: Social[] = [
 ]
 
 export const DEFAULTS: SiteContent = {
-  home: { video: DEFAULT_VIDEO, enterLabel: 'enter', enterTo: '/beats' },
+  home: { video: DEFAULT_VIDEO, poster: '', enterLabel: 'enter' },
   beats: {
     storeId: '152669',
+    bulkDeals: 'bulk deals on leases: buy 2 get 1 free, buy 4 get 2 free.',
     tiers: [
       {
         name: 'MP3 LEASE',
-        price: '',
         description:
           'Perfect for artists recording demos or independent releases. Includes a high-quality MP3 with standard commercial rights.',
         features: [
@@ -68,7 +75,6 @@ export const DEFAULTS: SiteContent = {
       },
       {
         name: 'WAV LEASE',
-        price: '',
         description:
           'Ideal for artists releasing music on Spotify, Apple Music, YouTube, and other streaming platforms. Includes uncompressed WAV audio for professional mixing and mastering.',
         features: [
@@ -83,7 +89,6 @@ export const DEFAULTS: SiteContent = {
       },
       {
         name: 'UNLIMITED LEASE (+ STEMS)',
-        price: '',
         description:
           'The complete licensing package for serious artists. Includes WAV, MP3, and Track Stems with unlimited streaming, sales, music videos, radio broadcasting, and live performances. Koast retains ownership of the instrumental.',
         features: [
@@ -98,7 +103,6 @@ export const DEFAULTS: SiteContent = {
       },
       {
         name: 'EXCLUSIVE',
-        price: '',
         description:
           'The highest level of licensing available. Includes WAV, MP3, and Track Stems with exclusive commercial rights. After purchase, the beat is removed from BeatStars and is no longer available for lease.',
         features: [
@@ -116,6 +120,9 @@ export const DEFAULTS: SiteContent = {
     ],
   },
   music: {
+    subtitle: "koast's selected",
+    playlistName: 'dive into koast: the producers',
+    playlistUrl: APPLE_MUSIC_PLAYLIST_URL,
     releases: [
       // IDs corrected: HiFo3DJ1cn4 is K CAMP "Life Has Changed", -vRAWtYTOhY is Shordie Shordie "Bonita".
       { artist: 'K CAMP x PnB Rock', title: 'Life Has Changed', cover: '/assets/music-kcamp-pnb.webp', url: 'https://youtu.be/HiFo3DJ1cn4' },
@@ -130,10 +137,57 @@ export const DEFAULTS: SiteContent = {
       'Beyond artist collaborations, Koast is the founder of MAKE WAVS®, an independent creative studio focused on creating timeless music, sample libraries, and tools for producers and creatives.',
     ],
     photo: { src: '/assets/koast-photo-jxgior.jpg', alt: 'Koast, music producer, portrait', caption: 'photo by @jxgior' },
-    tiles: [
-      { src: '/assets/about-photo-2.png', alt: 'RIAA Gold certified producer', wide: false },
-      { src: '/assets/about-photo-3.png', alt: '120+ million streams, verified by muso.ai', wide: false },
-      { src: '/assets/about-photo-4.png', alt: 'Work featured on Netflix, HBO Max, and NBA 2K', wide: true },
+    // proof, biggest number first; each label reads on its own
+    stats: [
+      { big: '120M+', label: 'streams across all platforms' },
+      { big: 'Gold', label: 'RIAA certified' },
+    ],
+    sync: { netflix: true, hbomax: true, nba2k: true },
+    // added after the names the bio lists ("artists including ..., and more").
+    // Shordie Shordie: from the music page. Yhung T.O. left out on purpose (he's in SOB x RBE).
+    extraCredits: ['Shordie Shordie'],
+    geniusUrl: 'https://genius.com/artists/Koast/songs',
+  },
+  sounds: {
+    kits: [
+      {
+        name: 'SHIPWRECK',
+        type: 'drum kit',
+        price: 'free',
+        cover: '/assets/kits/shipwreck-cover.jpg',
+        href: 'https://www.beatstars.com/koast/sound-kits/275671',
+        description: [
+          "SHIPWRECK is one of the first releases from MAKE WAVS® - a drum kit built around the sounds we've kept closest over the years. Every one-shot has been carefully shaped by hand, reflecting our West Coast roots and the modern sounds of hip-hop, trap, and R&B. Inside you'll find clean, hard-hitting drums designed to become part of your everyday workflow.",
+          'Our first release, free for the producer community.',
+        ],
+        contents: ['• 12 Kicks • 8 808s • 8 Claps', '• 8 Snares/Rims • 11 Hi-Hats • 5 Open Hats', '• 12 Percussion • 6 Drum Loops • 2 Percussion Loops'],
+        total: '70+ Total Sounds - Compatible with any DAW.',
+      },
+      {
+        name: 'WAVEWORLD',
+        type: 'multi-kit',
+        price: '$49.99',
+        cover: '/assets/kits/waveworld-cover.jpg',
+        href: 'https://www.beatstars.com/koast/sound-kits/275485',
+        description: [
+          'WAVEWORLD is a collection of sounds built from real sessions, placements, and collaborations. This multi-kit captures the drums, one-shots, loops, and textures that have shaped my production over the years. Inspired by artists like Drake, Don Toliver, YG, BLXST, and Kanye West, along with producers such as Metro Boomin, Boi-1da, Mustard, Tay Keith, Cardo, and BNYX®, this multi-kit is my own interpretation of the influences that have shaped my sound.',
+          "Inside you'll find 170+ royalty-free sounds, including original drums, melody loops, percussion loops, FX, and instrument one-shots.",
+        ],
+        contents: ['• 17 Kicks • 19 808s • 12 Claps • 22 Snares', '• 10 Rims • 9 Percussion • 14 FX • 8 Drum Loops', '• 14 Melody Loops • 8 Percussion Loops • 40 One-Shots'],
+        total: '170+ Total Sounds - Compatible with any DAW.',
+      },
+    ],
+    // Videos: only IDs whose public listing shows the matching title + artist.
+    //   iThALvplXLU "Smokepurpp - All Figured Out Ft. Lil Pump"; 4jrJ-ry1-uE "E-40 x Koast - CONMACKULATIONS (NBA 2K25 ...)".
+    //   Drelue's Risky / Roulette: verified on Spotify, no verified YouTube video, so no player.
+    // Covers (files in /public/assets/credits/; a missing file falls back to the kit cover):
+    //   Roulette, Risky: Drelue City of Angels art (Spotify 2UzZWRhS5IWMnNTzWS5oDA; 2aYVBce6YiUgoEHkFWJCYm / 11EsLkWGapl3oZNPB65nNp).
+    //   Conmackulations (Remix): the NBA 2K25 cover (the sync placement). All Figured Out: image supplied by Cory (leaked song).
+    credits: [
+      { track: 'All Figured Out', artist: 'Lil Pump x Smokepurpp', kit: 'SHIPWRECK', video: 'https://youtu.be/iThALvplXLU', cover: '/assets/credits/all-figured-out.jpg' },
+      { track: 'Roulette', artist: 'Drelue', kit: 'SHIPWRECK', video: '', cover: '/assets/credits/roulette.jpg' },
+      { track: 'Risky', artist: 'Drelue', kit: 'WAVEWORLD', video: '', cover: '/assets/credits/risky.jpg' },
+      { track: 'Conmackulations (Remix)', artist: 'E-40', kit: 'WAVEWORLD', video: 'https://youtu.be/4jrJ-ry1-uE', cover: '/assets/credits/conmackulations.jpg' },
     ],
   },
   contact: { email: CONTACT_EMAIL, socials: SOCIALS },

@@ -6,15 +6,21 @@ What it edits:
 
 | section | what |
 | --- | --- |
-| home | background video (mp4 upload), enter button label |
-| beats | BeatStars store id, the 4 license tiers (name, optional price, description, features) |
-| music | featured releases: add / remove / reorder, title, artist, youtube url, cover upload |
-| about | bio paragraphs, hero photo (upload, alt text, caption), credential tiles (image, text, wide/square, add / remove / reorder) |
-| contact | form destination email, instagram / tiktok / youtube links |
-| settings | favicon (upload), which socials show in the footer + their urls |
+| home | background video (mp4 upload), poster still (image upload, covers the hero until the video plays), enter button label |
+| beats | BeatStars store id, bulk deals line, the 4 license tiers (name, description, features) |
+| music | subtitle, releases (add / remove / reorder, title, artist, youtube link, cover upload), Apple Music playlist name + link |
+| sounds | kits (add / remove / reorder; name, type, price, cover upload, BeatStars link, description, contents, total line), "sounds heard on" songs (song, artist, kit, youtube link, cover upload) |
+| about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, extra "worked with" names, Genius link |
+| contact | form destination email (never shown on the site), instagram / tiktok / youtube links |
+| settings | favicon (upload), which socials show in the footer + their links |
 
-Every section has **save** and **reset to defaults**. Anything never saved uses the built-in defaults in `src/content/defaults.ts`.
+Every section has **save**, **undo changes** (unsaved edits) and **reset to defaults**. The section nav marks sections with unsaved
+edits, and leaving the page with unsaved edits asks first. Anything never saved uses the built-in defaults in `src/content/defaults.ts`.
 If Functions / D1 aren't there (e.g. `npm run dev`), the public site just runs on those defaults.
+
+A bad save can't blank the site: every saved field is checked against the default's shape and falls back to the default when it
+doesn't match; a sounds section with no named kits shows the built-in kits; a missing or broken image falls back (song cover ->
+kit cover, kit cover -> plain tile). Renaming a kit moves its songs with it and changes its page link (`/sounds/<name>`).
 
 ## how it works
 
@@ -63,7 +69,24 @@ Run from the repo root (`npx wrangler login` first).
 5. Bindings come from `wrangler.toml` (`DB` -> `koast-studio-content`, `MEDIA_BUCKET` -> `koast-studio-media`). Once `wrangler.toml`
    is in the repo, Pages uses it as the source of truth for bindings, so don't add them in the dashboard too.
 
-6. Deploy as usual (build `npm run build`, output `dist`). The `functions/` folder deploys with it automatically.
+6. Deploy **with Wrangler**, from the repo root, so the `functions/` folder is compiled and uploaded with the site.
+   Dashboard drag-and-drop (direct upload in the browser) uploads static files only and skips `functions/`: the site works,
+   but `/api/*` and `/media/*` don't exist, so the admin can't log in and uploads 404.
+
+   ```bash
+   npm run build
+   ```
+
+   ```bash
+   npx wrangler pages deploy dist --project-name koast-studio --branch main
+   ```
+
+   `--branch` must be the project's **production branch** (check: Workers & Pages > koast-studio > Settings > Builds/Branches,
+   or the Environment column of `npx wrangler pages deployment list --project-name koast-studio`). Leave it out and Wrangler
+   uses the current git branch (e.g. `redesign`), which makes a **preview** deployment, not production.
+   Auth: `npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` (Account > Cloudflare Pages > Edit) and `CLOUDFLARE_ACCOUNT_ID`
+   (the account that owns the koast-studio project). The build log should say `Compiled Worker successfully` / `Uploading Functions bundle`.
+   Pre-check that the Functions compile without deploying: `npx wrangler pages functions build`.
    `public/_routes.json` limits Functions to `/api/*` and `/media/*`, everything else stays static.
 
 ## logging in

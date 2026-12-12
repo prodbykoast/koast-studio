@@ -13,6 +13,9 @@ export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   const isDefault = home.video === DEFAULT_VIDEO
+  // still: the uploaded poster if set, else the built-in one for the built-in video (an uploaded
+  // video with no poster just starts on black, never on a frame from a different video)
+  const still = home.poster.trim() || (isDefault ? DEFAULT_POSTER : '')
   // The still covers the video until frames actually move. If autoplay is blocked (iOS Low Power
   // Mode, data saver) it simply stays: a clean still hero, never a play button.
   const [playing, setPlaying] = useState(false)
@@ -83,9 +86,10 @@ export default function Home() {
         {/* Default video also ships as VP9 WebM: picked only by browsers that can't play H.264 mp4. */}
         {isDefault && <source src="/assets/koast-background.webm" type="video/webm" />}
       </video>
-      {isDefault && (
+      {still && (
         <img
-          src={DEFAULT_POSTER}
+          key={still}
+          src={still}
           alt=""
           aria-hidden="true"
           decoding="async"

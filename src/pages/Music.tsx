@@ -1,24 +1,25 @@
 import PageHead from '../components/PageHead.tsx'
 import VideoFacade from '../components/VideoFacade.tsx'
-import { APPLE_MUSIC_PLAYLIST_URL, appleMusicEmbed, youtubeId } from '../content/defaults.ts'
+import { appleMusicEmbed, youtubeId } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
 import { useId, useState } from 'react'
-
-const PLAYLIST_NAME = 'dive into koast: the producers'
 
 export default function Music() {
   usePageTitle('music')
   const { music, contact } = useContent()
   const RELEASES = music.releases.map((r) => ({ ...r, id: youtubeId(r.url) }))
   const YOUTUBE_URL = contact.socials.find((s) => s.label === 'youtube')?.href || 'https://www.youtube.com/@prodbykoast'
-  const playlistEmbed = appleMusicEmbed(APPLE_MUSIC_PLAYLIST_URL)
+  const playlistUrl = music.playlistUrl.trim()
+  const playlistEmbed = appleMusicEmbed(playlistUrl)
+  const playlistName = music.playlistName.trim().replace(/\.$/, '') || 'the playlist'
+  const subtitle = music.subtitle.trim()
 
   return (
     <div className="page">
       <div className="gutter">
-        <PageHead title="music.">koast's selected</PageHead>
+        <PageHead title="music.">{subtitle || null}</PageHead>
 
         {/* phones: compact rows (small cover, title / artist, play), like the beat rows */}
         <ol className="border-t border-line md:hidden">
@@ -58,7 +59,7 @@ export default function Music() {
             <div className="md:col-span-7">
               <p className="t-label">apple music</p>
               <h2 id="playlist-heading" className="t-headline mt-4">
-                {PLAYLIST_NAME}.
+                {playlistName}.
               </h2>
             </div>
             <p className="text-mute lowercase md:col-span-4 md:col-start-9">a playlist curated by apple music.</p>
@@ -67,7 +68,7 @@ export default function Music() {
             <iframe
               data-reveal
               src={playlistEmbed}
-              title={`${PLAYLIST_NAME} on apple music`}
+              title={`${playlistName} on apple music`}
               loading="lazy"
               height={450}
               allow="autoplay *; encrypted-media *; clipboard-write"
@@ -75,7 +76,7 @@ export default function Music() {
               className="clean mt-10 block h-[450px] w-full overflow-hidden rounded-[8px] border border-line bg-ink-3"
             />
           ) : (
-            <a href="https://music.apple.com/us/search?term=koast" target="_blank" rel="noopener noreferrer" className="link-quiet mt-8 inline-block">
+            <a href={/^https?:\/\//i.test(playlistUrl) ? playlistUrl : 'https://music.apple.com/us/search?term=koast'} target="_blank" rel="noopener noreferrer" className="link-quiet mt-8 inline-block">
               open in apple music ↗
             </a>
           )}
