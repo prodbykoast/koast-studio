@@ -18,7 +18,7 @@ export const PAGES = {
     path: '/',
     title: 'Koast | Music Producer, Songwriter & Engineer',
     description:
-      'Koast is a Gold-certified music producer, songwriter and engineer from San Jose, now in LA. Records with Roddy Ricch, E-40, YG and more. Beats and sound kits.',
+      'Koast is a Gold-certified music producer, songwriter and engineer. West Coast born.',
   },
   beats: {
     path: '/beats',
@@ -30,13 +30,13 @@ export const PAGES = {
     path: '/sounds',
     title: 'Drum Kits & Sound Kits by Koast | MAKE WAVS',
     description:
-      'Drum kits and multi-kits from Koast and MAKE WAVS: West Coast, hip-hop, trap and R&B sounds, royalty-free and ready for any DAW. SHIPWRECK is free.',
+      'Drum kits and multi-kits from Koast and MAKE WAVS: West Coast, hip-hop, trap and R&B sounds.',
   },
   music: {
     path: '/music',
     title: 'Music | Records Produced by Koast',
     description:
-      'Selected records produced by Koast, from K CAMP x PnB Rock to Shordie Shordie and Yhung T.O., plus the playlist dive into koast: the producers.',
+      'Selected records produced by Koast.',
   },
   about: {
     path: '/about',
