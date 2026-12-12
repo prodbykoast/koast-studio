@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import BeatRow from './BeatRow.tsx'
-import { fetchBeats, type Beat } from './feed.ts'
+import { useCatalog } from './useCatalog.ts'
+import { beatPath, slugMap } from './catalog.ts'
 import { fetchPopularity } from './popularity.ts'
 import { Chip, FilterButton, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
-import { apply, BPM_BUCKETS, cleanBeat, EMPTY, facets, filterCount, fromParams, isActive, SORTS, toParams, type Filters, type Group, type PopMap } from './filters.ts'
+import { apply, BPM_BUCKETS, EMPTY, facets, filterCount, fromParams, isActive, SORTS, toParams, type Filters, type Group, type PopMap } from './filters.ts'
 import NowPlaying from './NowPlaying.tsx'
 import { BeatPlayerProvider } from './player.tsx'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
 import { revealBatch } from '../motion/useReveal.ts'
 
-type State = { status: 'loading' } | { status: 'ready'; beats: Beat[] } | { status: 'failed' }
-
 const COLS = 'lg:grid-cols-[28px_56px_minmax(0,2.4fr)_64px_84px_minmax(0,1.4fr)_minmax(0,2fr)_auto] lg:gap-x-5'
 
 export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
-  const [state, setState] = useState<State>({ status: 'loading' })
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => fromParams(params), [params])
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -25,35 +23,24 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const [touched, setTouched] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // Live on every visit (no build-time snapshot). A slow or hung network gives up after 15s and
-  // shows the store fallback with a retry, instead of an endless skeleton.
+  // Live feed first; if it fails, the last good catalog (browser, server, then the shipped
+  // snapshot), so the grid is never empty. See useCatalog.ts.
   const [attempt, setAttempt] = useState(0)
+  const cat = useCatalog(attempt)
+  const state = cat.status === 'ready' ? ({ status: 'ready', beats: cat.catalog.beats } as const) : cat
   useEffect(() => {
     const ctrl = new AbortController()
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      ctrl.abort()
-    }, 15_000)
-    const gaveUp = () => timedOut || !ctrl.signal.aborted
-    fetchBeats(ctrl.signal)
-      .then((beats) => setState(beats.length ? { status: 'ready', beats: beats.map(cleanBeat) } : { status: 'failed' }))
-      .catch(() => {
-        if (gaveUp()) setState({ status: 'failed' })
-      })
-      .finally(() => clearTimeout(timer))
+    const timer = setTimeout(() => ctrl.abort(), 15_000)
     fetchPopularity(ctrl.signal)
       .then(setPop)
-      .catch(() => {
-        if (gaveUp()) setPop(false)
-      })
+      .catch(() => setPop(false))
+      .finally(() => clearTimeout(timer))
     return () => {
       clearTimeout(timer)
       ctrl.abort()
     }
   }, [attempt])
   const retry = useCallback(() => {
-    setState({ status: 'loading' })
     setPop(null)
     setAttempt((n) => n + 1)
   }, [])
@@ -75,7 +62,8 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const closeSheet = useCallback(() => setSheetOpen(false), [])
   const clearAll = useCallback(() => update({ ...EMPTY, sort: filters.sort }), [filters.sort, update])
 
-  const all = state.status === 'ready' ? state.beats : []
+  const all = useMemo(() => (cat.status === 'ready' ? cat.catalog.beats : []), [cat])
+  const slugs = useMemo(() => slugMap(all), [all])
   const shown = useMemo(() => apply(all, filters, pop || null), [all, filters, pop])
   const sorts = pop === false ? SORTS.filter((x) => x.id !== 'popular') : SORTS
   const sortValue = pop === false && filters.sort === 'popular' ? 'new' : filters.sort
@@ -201,7 +189,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
             <ol data-testid="beat-grid" aria-label="beats">
               {shown.map((b, i) => (
                 <li key={b.id}>
-                  <BeatRow beat={b} index={i} storeUrl={storeUrl} activeTags={filters.tag} onTag={(t) => toggle('tag', t)} />
+                  <BeatRow beat={b} index={i} href={beatPath(slugs.get(b.id) ?? '')} storeUrl={storeUrl} activeTags={filters.tag} onTag={(t) => toggle('tag', t)} />
                 </li>
               ))}
             </ol>

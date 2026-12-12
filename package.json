@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "snapshot:beats": "npx -y tsx scripts/snapshot-beats.ts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

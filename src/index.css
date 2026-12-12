@@ -251,6 +251,15 @@
     transform: scale(0.97);
   }
 
+  /* beat name in a grid row -> that beat's page: same underline draw as .link-quiet, case kept */
+  .beat-link {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 0% 1px;
+    background-position: 0 100%;
+    background-repeat: no-repeat;
+    transition: background-size var(--dur-hover) var(--ease-hover);
+  }
+
   /* quiet bone links */
   .link-quiet {
     color: var(--color-bone);
@@ -771,7 +780,8 @@ textarea.field-line {
   .btn-line:hover:not(:disabled) {
     border-color: var(--color-bone);
   }
-  .link-quiet:hover {
+  .link-quiet:hover,
+  .beat-link:hover {
     background-size: 100% 1px;
   }
   .facade:hover .play-btn,
@@ -1142,6 +1152,117 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .btn-solid[data-added],
   .cart-pop,
   .contact-sent {
+    animation: none;
+  }
+}
+
+/* ---- beat pages (/beats/<slug>) ---- */
+/* beat name: same display family as kit names, a step smaller so long names fit beside the cover */
+.beat-display {
+  font-weight: 800;
+  font-size: clamp(1.5rem, 0.35rem + 5.4vw, 5rem);
+  line-height: 0.92;
+  letter-spacing: -0.045em;
+  text-transform: lowercase;
+  color: var(--color-bone);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* write.: the loop panel pins under the header on phones (full bleed, like the beat toolbar) */
+.loop-panel {
+  top: calc(var(--header-h) + env(safe-area-inset-top));
+  margin-inline: calc(-1 * max(var(--gutter), env(safe-area-inset-left)));
+  padding-inline: max(var(--gutter), env(safe-area-inset-left));
+}
+@media (min-width: 768px) {
+  .loop-panel {
+    top: calc(var(--header-h) + env(safe-area-inset-top) + 1.5rem);
+    margin-inline: 0;
+    padding-inline: 1.25rem;
+  }
+}
+.loop-count {
+  font-weight: 700;
+  font-size: 1.125rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+/* the four beats of the bar: the current one fills bone (micro tier, 120ms) */
+.beat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-bone) 22%, transparent);
+  transition:
+    background-color 120ms var(--ease-hover),
+    transform 120ms var(--ease-hover);
+}
+.beat-dot[data-on] {
+  background: var(--color-bone);
+  transform: scale(1.35);
+}
+.loop-region {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-bone) 55%, transparent);
+  background: color-mix(in srgb, var(--color-bone) 6%, transparent);
+  transition:
+    left var(--dur-spring) var(--ease-spring),
+    width var(--dur-spring) var(--ease-spring);
+}
+
+/* lyrics: a ruled page. 16px type (no iOS zoom), one rule per line so a line reads as a bar */
+.lyrics-area {
+  --lh: 2rem;
+  display: block;
+  width: 100%;
+  min-height: max(22rem, 52svh);
+  padding: calc(var(--lh) * 0.25) 0.875rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-btn);
+  background-color: var(--color-ink-3);
+  background-image: linear-gradient(to bottom, transparent calc(var(--lh) - 1px), color-mix(in srgb, var(--color-bone) 7%, transparent) calc(var(--lh) - 1px));
+  background-size: 100% var(--lh);
+  background-position: 0 calc(var(--lh) * 0.25);
+  background-attachment: local;
+  color: var(--color-bone);
+  font-size: 1rem;
+  line-height: var(--lh);
+  resize: vertical;
+  caret-color: var(--color-bone);
+  transition: border-color var(--dur-hover) var(--ease-hover);
+}
+.lyrics-area::placeholder {
+  color: var(--color-dim);
+}
+.lyrics-area:focus {
+  border-color: color-mix(in srgb, var(--color-bone) 45%, transparent);
+  outline: none;
+}
+
+/* outline pills that confirm (copied ✓) or ask first (tap to clear) invert to solid bone */
+.btn-line[data-added],
+.btn-line[data-confirm] {
+  background: var(--color-bone);
+  border-color: var(--color-bone);
+  color: var(--color-ink);
+}
+.btn-line[data-added] {
+  animation: spring-pop var(--dur-spring) var(--ease-spring);
+}
+.btn-line:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beat-dot,
+  .loop-region {
+    transition: none;
+  }
+  .beat-dot[data-on] {
+    transform: none;
+  }
+  .btn-line[data-added] {
     animation: none;
   }
 }

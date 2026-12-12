@@ -4,6 +4,8 @@ export interface Env {
   ADMIN_PASSWORD?: string
   /** Resend API key: when set, contact messages are also emailed. */
   RESEND_API_KEY?: string
+  /** Pages static assets (the built site), for rendering pages from the built HTML. */
+  ASSETS: Fetcher
 }
 
 export const SECTIONS = ['home', 'beats', 'music', 'sounds', 'about', 'contact', 'settings'] as const

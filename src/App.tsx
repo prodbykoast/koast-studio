@@ -11,6 +11,8 @@ import NotFound from './pages/NotFound.tsx'
 
 // Hidden admin (not linked anywhere). Own chunk so the public bundle stays the same size.
 const Admin = lazy(() => import('./admin/Admin.tsx'))
+// one page per beat: own chunk (loop engine + lyrics pad) so /beats and the rest stay lean
+const BeatPage = lazy(() => import('./pages/BeatPage.tsx'))
 
 export default function App() {
   return (
@@ -26,6 +28,14 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
         <Route path="/beats" element={<Beats />} />
+        <Route
+          path="/beats/:slug"
+          element={
+            <Suspense fallback={<div className="gutter page" aria-busy="true" />}>
+              <BeatPage />
+            </Suspense>
+          }
+        />
         <Route path="/sounds" element={<Sounds />} />
         <Route path="/sounds/:kit" element={<KitPage />} />
         <Route path="/music" element={<Music />} />

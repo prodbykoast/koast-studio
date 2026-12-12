@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import Artwork from './Artwork.tsx'
 import type { Beat } from './feed.ts'
 import { priceOf, splitTitle } from './format.ts'
@@ -11,9 +12,9 @@ import { useOptionalCart } from '../cart/CartContext.tsx'
  * phone:   [cover+play] [name / type / bpm · key] [price button]
  * desktop: [cover+play] [name / type] [bpm] [key] [tags] [waveform] [price button]
  */
-type Props = { beat: Beat; index: number; storeUrl: string; activeTags: string[]; onTag: (tag: string) => void }
+type Props = { beat: Beat; index: number; href?: string; storeUrl: string; activeTags: string[]; onTag: (tag: string) => void }
 
-export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Props) {
+export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag }: Props) {
   const { current, playing, progress, toggle, seek } = usePlayer()
   const active = current === beat.id
   const isPlaying = active && playing
@@ -51,7 +52,14 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
 
       <div className="min-w-0">
         <p className="truncate text-base leading-tight font-bold tracking-[-0.01em] text-bone" title={beat.title}>
-          {name}
+          {/* the name opens the beat's own page; play and buy stay right here in the row */}
+          {href ? (
+            <Link to={href} className="beat-link">
+              {name}
+            </Link>
+          ) : (
+            name
+          )}
         </p>
         {sub && <p className="t-small mt-0.5 truncate text-dim">{sub}</p>}
         <p className="t-small mt-0.5 text-mute tabular-nums lg:hidden">

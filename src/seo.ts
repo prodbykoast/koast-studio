@@ -7,11 +7,23 @@
  * Keep it free of browser-only code: vite.config imports it in Node.
  */
 import { DEFAULTS, type Kit, type SiteContent } from './content/defaults.ts'
+import { STARTING_PRICE, type Beat } from './beats/feed.ts'
+import { beatPath, typeLabel } from './beats/catalog.ts'
+import { splitTitle } from './beats/format.ts'
 
 export const SITE = 'https://koast.studio'
 export const OG_IMAGE = `${SITE}/og-image.png`
 
-export type PageMeta = { path: string; title: string; description: string; noindex?: boolean }
+export type PageMeta = {
+  path: string
+  title: string
+  description: string
+  noindex?: boolean
+  /** absolute URL for og:image / twitter:image; default OG_IMAGE */
+  image?: string
+  imageAlt?: string
+  ogType?: string
+}
 
 export const PAGES = {
   home: {
@@ -150,5 +162,78 @@ export function musicGraph(content: SiteContent = DEFAULTS) {
       position: i + 1,
       item: { '@type': 'MusicRecording', name: r.title, byArtist: { '@type': 'MusicGroup', name: r.artist }, url: r.url, producer: { '@id': PERSON_ID } },
     })),
+  }
+}
+
+/* ---- one page per beat (/beats/<slug>), all from the BeatStars feed ---- */
+const usd = (n: number) => `$${n.toFixed(2)}`
+
+export function beatMeta(b: Beat, slug: string): PageMeta {
+  const name = splitTitle(b.title).name.trim()
+  const type = typeLabel(b)
+  const facts = [b.bpm ? `${Math.round(b.bpm)} bpm` : null, b.key].filter(Boolean).join(', ')
+  return {
+    path: beatPath(slug),
+    // "ALL FOR ME | Drake x Bryson Tiller Type Beat by Koast"
+    title: `${name.toUpperCase()} | ${type ?? 'Beat'} by Koast`,
+    // site voice: lowercase, plain
+    description: [
+      `${name.toLowerCase()} is a ${(type ?? 'beat').toLowerCase()} by koast.`,
+      facts ? `${facts}.` : null,
+      `instant mp3, wav and unlimited leases from ${usd(b.price ?? STARTING_PRICE)}.`,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    image: b.artwork || undefined,
+    imageAlt: b.artwork ? `${name} cover art` : undefined,
+    ogType: 'music.song',
+  }
+}
+
+export function beatGraph(b: Beat, slug: string) {
+  const m = beatMeta(b, slug)
+  const name = splitTitle(b.title).name.trim().toUpperCase()
+  const url = `${SITE}${m.path}`
+  const offer = {
+    '@type': 'Offer',
+    price: (b.price ?? STARTING_PRICE).toFixed(2),
+    priceCurrency: 'USD',
+    availability: 'https://schema.org/InStock',
+    url: b.url ?? url,
+    description: 'MP3 lease, the starting license',
+  }
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': ['MusicRecording', 'Product'],
+        '@id': `${url}#beat`,
+        name,
+        url,
+        description: m.description,
+        ...(b.artwork ? { image: b.artwork } : {}),
+        byArtist: { '@id': `${SITE}/#koast` },
+        producer: { '@id': `${SITE}/#koast` },
+        brand: { '@type': 'Brand', name: 'Koast' },
+        ...(b.released ? { datePublished: new Date(b.released > 1e12 ? b.released : b.released * 1000).toISOString().slice(0, 10) } : {}),
+        ...(b.tags.length ? { genre: b.tags.slice(0, 6), keywords: b.tags.join(', ') } : {}),
+        ...(b.bpm || b.key
+          ? {
+              additionalProperty: [
+                ...(b.bpm ? [{ '@type': 'PropertyValue', name: 'BPM', value: Math.round(b.bpm) }] : []),
+                ...(b.key ? [{ '@type': 'PropertyValue', name: 'Key', value: b.key }] : []),
+              ],
+            }
+          : {}),
+        offers: offer,
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'beats', item: `${SITE}/beats` },
+          { '@type': 'ListItem', position: 2, name: name.toLowerCase(), item: url },
+        ],
+      },
+    ],
   }
 }
