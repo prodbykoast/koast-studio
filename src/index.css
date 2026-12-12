@@ -1014,6 +1014,25 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   opacity: 0.4;
 }
 
+/* contact: the sent state lands with the spring; the honeypot sits off-screen */
+.contact-sent {
+  animation: contact-sent var(--dur-spring) var(--ease-spring);
+}
+@keyframes contact-sent {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.98;
+  }
+}
+.contact-hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
 /* 6. cart badge: the count pops in with the spring each time it changes */
 .cart-pop {
   animation: spring-pop 450ms var(--ease-spring);
@@ -1051,7 +1070,8 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
     transition: none;
   }
   .btn-solid[data-added],
-  .cart-pop {
+  .cart-pop,
+  .contact-sent {
     animation: none;
   }
 }

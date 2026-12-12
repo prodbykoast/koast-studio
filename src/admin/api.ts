@@ -25,6 +25,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data
 }
 
+export type Message = { id: number; name: string; email: string; message: string; created_at: string; read: number; emailed: number; email_error: string | null }
+
 export const api = {
   session: () => call<{ ok: true; db: boolean; media: boolean }>('/api/admin/session'),
   login: (password: string) =>
@@ -41,6 +43,14 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ section, value }),
     }),
+  messages: () => call<{ messages: Message[]; email: boolean }>('/api/admin/messages'),
+  markRead: (id: number, read: boolean) =>
+    call<{ ok: true }>(`/api/admin/messages/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read }),
+    }),
+  deleteMessage: (id: number) => call<{ ok: true }>(`/api/admin/messages/${id}`, { method: 'DELETE' }),
   upload: (file: File, kind: 'video' | 'image' | 'favicon') => {
     const form = new FormData()
     form.append('kind', kind)

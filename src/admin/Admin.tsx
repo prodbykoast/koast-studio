@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { appleMusicEmbed, DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
 import { mergeContent } from '../content/merge.ts'
 import { usePageTitle } from '../usePageTitle.ts'
-import { api, ApiError } from './api.ts'
+import { api, ApiError, type Message } from './api.ts'
 import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
 
 type Status = 'checking' | 'locked' | 'open' | 'unavailable'
@@ -128,6 +128,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   const [draft, setDraft] = useState<SiteContent>(DEFAULTS)
   const [saves, setSaves] = useState<Partial<Record<SectionKey, SaveState>>>({})
   const [loadErr, setLoadErr] = useState('')
+  const [unread, setUnread] = useState(0)
 
   useEffect(() => {
     if (!info.db) return
@@ -216,6 +217,12 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
               </a>
             </li>
           ))}
+          <li>
+            <a href="#admin-messages" className="btn-line admin-mini gap-2">
+              messages
+              {unread > 0 && <span className="cart-count tabular-nums">{unread}</span>}
+            </a>
+          </li>
         </ul>
       </nav>
       {!info.media && <Problem>media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</Problem>}
@@ -241,9 +248,115 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
       <Section {...props('settings')}>
         <SettingsEditor value={draft.settings} onChange={set('settings')} />
       </Section>
+      <Messages onExpired={onExpired} onUnread={setUnread} />
     </div>
   )
 }
+
+/* ---- messages: contact form submissions (not a content section: no save/reset) ---- */
+
+const when = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d).toLowerCase()
+}
+
+function Messages({ onExpired, onUnread }: { onExpired: () => void; onUnread: (n: number) => void }) {
+  const [list, setList] = useState<Message[] | null>(null)
+  const [emailOn, setEmailOn] = useState(true)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState<number | null>(null)
+
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) return onExpired()
+      setErr(e instanceof Error ? e.message : 'request failed')
+    },
+    [onExpired],
+  )
+  const load = useCallback(() => {
+    setErr('')
+    api
+      .messages()
+      .then((r) => {
+        setList(r.messages)
+        setEmailOn(r.email)
+      })
+      .catch(fail)
+  }, [fail])
+  useEffect(load, [load])
+  useEffect(() => onUnread(list?.filter((m) => !m.read).length ?? 0), [list, onUnread])
+
+  const setRead = async (m: Message, read: boolean) => {
+    setBusy(m.id)
+    try {
+      await api.markRead(m.id, read)
+      setList((l) => l?.map((x) => (x.id === m.id ? { ...x, read: read ? 1 : 0 } : x)) ?? l)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const remove = async (m: Message) => {
+    if (!window.confirm(`delete the message from ${m.name}? this can't be undone.`)) return
+    setBusy(m.id)
+    try {
+      await api.deleteMessage(m.id)
+      setList((l) => l?.filter((x) => x.id !== m.id) ?? l)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const unread = list?.filter((m) => !m.read).length ?? 0
+  return (
+    <section id="admin-messages" aria-labelledby="admin-messages-h" className="scroll-mt-6 border-t border-line pt-6 sm:scroll-mt-24">
+      <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h2 id="admin-messages-h" className="t-headline">
+          messages.
+        </h2>
+        <span className="t-label">{list ? `${list.length} total · ${unread} unread` : ''}</span>
+      </div>
+      {!emailOn && <Hint>email delivery is off (RESEND_API_KEY not set). messages are saved here only.</Hint>}
+      {err && <Problem>{err}</Problem>}
+      {!list && !err && <p className="text-mute lowercase">loading messages…</p>}
+      {list && list.length === 0 && <p className="mt-4 text-mute lowercase">no messages yet.</p>}
+      {list && list.length > 0 && (
+        <ul className="mt-6 border-t border-line" aria-label="messages">
+          {list.map((m) => (
+            <li key={m.id} className="border-b border-line py-5" data-unread={!m.read || undefined}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <p className="font-bold text-bone">
+                  {!m.read && <span aria-hidden="true" className="mr-2 inline-block size-2 rounded-full bg-bone align-middle" />}
+                  {m.name}
+                  {!m.read && <span className="sr-only"> (unread)</span>}
+                </p>
+                <p className="t-small text-dim tabular-nums">{when(m.created_at)}</p>
+              </div>
+              <p className="t-small break-all text-mute select-all">{m.email}</p>
+              <p className="mt-3 break-words whitespace-pre-wrap text-bone">{m.message}</p>
+              {emailOn && !m.emailed && <p className="t-small mt-2 text-dim">not emailed{m.email_error ? `: ${m.email_error}` : ''}</p>}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" className="btn-line admin-mini" disabled={busy === m.id} onClick={() => setRead(m, !m.read)} aria-label={`mark message from ${m.name} ${m.read ? 'unread' : 'read'}`}>
+                  {m.read ? 'mark unread' : 'mark read'}
+                </button>
+                <button type="button" className="btn-line admin-mini" disabled={busy === m.id} onClick={() => remove(m)} aria-label={`delete message from ${m.name}`}>
+                  delete
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="btn-line admin-mini mt-6" onClick={load}>
+        refresh
+      </button>
+    </section>
+  )
+}
+
 
 function Section({
   id,
@@ -647,12 +760,12 @@ function ContactEditor({ value, onChange }: { value: SiteContent['contact']; onC
   return (
     <>
       <Field
-        label="contact email (form sends to this)"
+        label="contact form sends to"
         type="email"
         inputMode="email"
         value={value.email}
         onChange={(email) => onChange({ ...value, email: email.trim() })}
-        hint="never shown on the site. hitting send opens the visitor's mail app with the message addressed here. empty or invalid = the built-in address."
+        hint="never shown on the site or sent to visitors. messages are emailed here (when RESEND_API_KEY is set) and always saved under messages below. empty or invalid = koast's built-in management address."
       />
       <Group title="socials" hint="empty = hidden.">
         {value.socials.map((s, i) => (

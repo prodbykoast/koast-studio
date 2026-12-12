@@ -2,6 +2,8 @@ export interface Env {
   DB?: D1Database
   MEDIA_BUCKET?: R2Bucket
   ADMIN_PASSWORD?: string
+  /** Resend API key: when set, contact messages are also emailed. */
+  RESEND_API_KEY?: string
 }
 
 export const SECTIONS = ['home', 'beats', 'music', 'sounds', 'about', 'contact', 'settings'] as const
@@ -16,6 +18,15 @@ export function json(data: unknown, init: ResponseInit = {}): Response {
   headers.set('Content-Type', 'application/json; charset=utf-8')
   if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store')
   return new Response(JSON.stringify(data), { ...init, headers })
+}
+
+/** The public copy of the overrides: the contact destination address never leaves the server. */
+export function publicContent(all: Record<string, unknown>): Record<string, unknown> {
+  const c = all.contact
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return all
+  const { email: _hidden, ...rest } = c as Record<string, unknown>
+  void _hidden
+  return { ...all, contact: rest }
 }
 
 export async function readAll(db: D1Database): Promise<Record<string, unknown>> {

@@ -30,8 +30,9 @@ export const SECTION_KEYS: SectionKey[] = ['home', 'beats', 'music', 'sounds', '
 export const DEFAULT_VIDEO = '/assets/koast-background.mp4'
 export const DEFAULT_POSTER = '/assets/koast-poster.jpg'
 
-// The contact form opens the visitor's mail app addressed here.
-export const CONTACT_EMAIL = 'koastmgmt@gmail.com'
+// The contact form posts to /api/contact (Pages Function). The destination is server-only:
+// contact.email is filled in from admin and never sent to the public site; empty = the built-in
+// management address kept in functions/_lib/contact.ts.
 
 // Apple Music playlist for the /music band ("dive into koast: the producers").
 // Paste the music.apple.com playlist URL here to turn on the embed; empty = link-out band.
@@ -188,7 +189,7 @@ export const DEFAULTS: SiteContent = {
       { track: 'Conmackulations (Remix)', artist: 'E-40', kit: 'WAVEWORLD', video: 'https://youtu.be/4jrJ-ry1-uE', cover: '/assets/credits/conmackulations.jpg' },
     ],
   },
-  contact: { email: CONTACT_EMAIL, socials: SOCIALS },
+  contact: { email: '', socials: SOCIALS },
   settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })) },
 }
 

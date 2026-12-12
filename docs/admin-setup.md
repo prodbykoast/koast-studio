@@ -11,7 +11,8 @@ What it edits:
 | music | subtitle, releases (add / remove / reorder, title, artist, youtube link, cover upload), Apple Music playlist name + link |
 | sounds | kits (add / remove / reorder; name, type, price, cover upload, BeatStars link, description, contents, total line), "sounds heard on" songs (song, artist, kit, youtube link, cover upload) |
 | about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, "worked with" names (add / remove / reorder; empty = built-in list), Genius link |
-| contact | form destination email (never shown on the site), instagram / tiktok / youtube links |
+| contact | where the contact form sends (never shown on the site or sent to the browser), instagram / tiktok / youtube links |
+| messages | contact form submissions: read / unread / delete (not a content section, no save/reset) |
 | settings | favicon (upload), which socials show in the footer + their links |
 
 Every section has **save**, **undo changes** (unsaved edits) and **reset to defaults**. The section nav marks sections with unsaved
@@ -33,8 +34,12 @@ kit cover, kit cover -> plain tile). Renaming a kit moves its songs with it and 
   Changing `ADMIN_PASSWORD` logs everyone out.
 - Uploads: video = mp4 only, max 95 MB (aim for under ~10 MB). Images = jpg / png / webp / avif / gif, max 10 MB. Favicon = ico / png, max 1 MB.
   File contents are checked, not just the extension.
-- Contact form: there's still no mail server. With a contact email set, hitting send opens the visitor's mail app with the message addressed to it.
-  With no email set it behaves exactly like before (thank-you message only).
+- Contact form: sends from the site itself, `POST /api/contact` (Pages Function). Never opens the visitor's mail app; no `mailto` anywhere.
+  - Validates name / email / message (also server-side), saves every message to D1 `contact_messages` (migration 0002), listed in /admin > messages.
+  - Emails it through Resend when `RESEND_API_KEY` is set: from `contact@koast.studio`, to the admin "contact form sends to" address
+    (empty = the built-in management address in `functions/_lib/contact.ts`), reply-to = the visitor. A failed send is shown per message in admin.
+  - The destination address is server-only: `/api/content` strips it, and it is not in the JS bundle.
+  - Spam: hidden honeypot field (`company`; filled = quiet 200, nothing kept) + rate limit (3 per 10 min per IP, 60 per hour site-wide; IPs stored hashed).
 
 ## one-time Cloudflare setup
 
@@ -66,10 +71,25 @@ Run from the repo root (`npx wrangler login` first).
 
    Or in the dashboard: Workers & Pages > koast-studio > Settings > Variables and Secrets > add `ADMIN_PASSWORD` (type: secret) for Production.
 
-5. Bindings come from `wrangler.toml` (`DB` -> `koast-studio-content`, `MEDIA_BUCKET` -> `koast-studio-media`). Once `wrangler.toml`
+5. Contact form:
+
+   ```bash
+   npx wrangler d1 migrations apply koast-studio-content --remote
+   ```
+
+   (applies `0002_contact_messages.sql`; safe to re-run). For email delivery, verify `koast.studio` as a sending domain in Resend
+   (resend.com > Domains: it gives DNS records to add for koast.studio), create an API key with sending access, then:
+
+   ```bash
+   npx wrangler pages secret put RESEND_API_KEY --project-name koast-studio
+   ```
+
+   Without the key, messages are still saved and readable in /admin > messages; they just aren't emailed.
+
+6. Bindings come from `wrangler.toml` (`DB` -> `koast-studio-content`, `MEDIA_BUCKET` -> `koast-studio-media`). Once `wrangler.toml`
    is in the repo, Pages uses it as the source of truth for bindings, so don't add them in the dashboard too.
 
-6. Deploy **with Wrangler**, from the repo root, so the `functions/` folder is compiled and uploaded with the site.
+7. Deploy **with Wrangler**, from the repo root, so the `functions/` folder is compiled and uploaded with the site.
    Dashboard drag-and-drop (direct upload in the browser) uploads static files only and skips `functions/`: the site works,
    but `/api/*` and `/media/*` don't exist, so the admin can't log in and uploads 404.
 

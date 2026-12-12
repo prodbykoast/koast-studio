@@ -18,7 +18,7 @@ Until all of that is live, `/admin` can't log in and the public site runs on the
 | music | subtitle, releases (title, artist, YouTube link, cover upload, add/remove/reorder), Apple Music playlist name + link |
 | sounds | kits (name, type, price, cover upload, BeatStars link, description, contents, total; add/remove/reorder) and "sounds heard on" songs (song, artist, kit, YouTube link, cover upload) |
 | about | bio, photo (upload, alt, credit), stats (number + label), sync logo toggles, "worked with" names (add/remove/reorder), Genius link (the dead tiles editor is gone) |
-| contact | form destination email, instagram / tiktok / youtube links |
+| contact | contact form destination (server-only), instagram / tiktok / youtube links; messages inbox |
 | footer | which socials show + their links, favicon |
 
 Still hardcoded (copy, not content Cory changes): page headings, the contact page intro, the /about "let's work" line.
