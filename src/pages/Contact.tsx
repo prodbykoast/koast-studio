@@ -23,7 +23,8 @@ export default function Contact() {
   const { contact } = useContent()
   const SOCIALS = contact.socials.filter((s) => s.href)
   // Management address: the mailto target only, never displayed on the site (Cory's call).
-  const TO = CONTACT_EMAIL
+  // The admin "contact email" field drives it; anything that isn't a valid address falls back.
+  const TO = EMAIL_RE.test(contact.email.trim()) ? contact.email.trim() : CONTACT_EMAIL
   const [fields, setFields] = useState<Fields>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({})
   const [sent, setSent] = useState(false)

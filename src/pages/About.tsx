@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useContent } from '../content/ContentContext.tsx'
+import { DEFAULTS } from '../content/defaults.ts'
 import { usePageTitle } from '../usePageTitle.ts'
 
 // Proof, biggest number first. Each label reads on its own.
@@ -23,9 +24,15 @@ const EXTRA_CREDITS = ['Shordie Shordie']
 // Koast's Genius songs page, supplied by Cory.
 const GENIUS_CREDITS_URL = 'https://genius.com/artists/Koast/songs'
 
-function workedWith(bio: string[]) {
+function namesIn(bio: string[]) {
   const m = bio.join(' ').match(/artists including (.+?), and more/i)
-  const names = m ? m[1].split(/,\s*/).filter(Boolean) : []
+  return m ? m[1].split(/,\s*/).filter(Boolean) : []
+}
+function workedWith(bio: string[]) {
+  // the names are read from the bio sentence; if an edited bio drops that wording, keep the
+  // built-in list instead of silently shrinking to the extras
+  const found = namesIn(bio)
+  const names = found.length ? found : namesIn(DEFAULTS.about.bio)
   return [...names, ...EXTRA_CREDITS.filter((n) => !names.includes(n))]
 }
 

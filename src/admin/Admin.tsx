@@ -252,12 +252,6 @@ function HomeEditor({ value, onChange }: { value: SiteContent['home']; onChange:
         </button>
       )}
       <Field label="enter button label" value={value.enterLabel} onChange={(enterLabel) => onChange({ ...value, enterLabel })} />
-      <Field
-        label="enter button goes to"
-        value={value.enterTo}
-        placeholder="/beats or https://…"
-        onChange={(enterTo) => onChange({ ...value, enterTo })}
-      />
     </>
   )
 }

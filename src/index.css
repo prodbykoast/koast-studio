@@ -430,7 +430,7 @@
   opacity: 1;
 }
 
-/* sounds: pack-shop display type + browse tiles (ink / bone only, no hue) */
+/* sounds: pack-shop display type (ink / bone only, no hue) */
 .kit-display {
   font-weight: 800;
   font-size: clamp(3rem, 1.6rem + 6vw, 7rem);
@@ -441,80 +441,12 @@
   overflow-wrap: anywhere;
 }
 .kit-copy p + p { margin-top: 0.75em; }
-/* featured card on /sounds: still the loudest name on the page, at about half the old size */
-.kit-display--compact {
-  font-size: clamp(2rem, 1.2rem + 2.8vw, 4rem);
-  line-height: 0.9;
-}
 /* both featured packs: big, but sized to share the page */
 .kit-display--feat {
   font-size: clamp(1.75rem, 0.5rem + 6.2vw, 6rem); /* "waveworld" fits on one line beside the cover at 360 */
   line-height: 0.88;
   overflow-wrap: normal;
 }
-.tile {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  width: 100%;
-  aspect-ratio: 5 / 4;
-  padding: clamp(12px, 3vw, 28px);
-  border-radius: var(--radius-panel);
-  text-align: left;
-  overflow: hidden;
-  touch-action: manipulation;
-  transition: transform var(--dur-press) var(--ease-hover);
-}
-@media (min-width: 40rem) {
-  .tile {
-    aspect-ratio: 21 / 9;
-  }
-}
-.tile--bone {
-  background: var(--color-bone);
-  color: var(--color-ink);
-}
-.tile--ink {
-  background: var(--color-ink-3);
-  color: var(--color-bone);
-  box-shadow: inset 0 0 0 1px var(--color-line);
-}
-.tile-meta {
-  position: absolute;
-  top: clamp(12px, 3vw, 24px);
-  left: clamp(12px, 3vw, 28px);
-  color: inherit;
-  opacity: 0.7;
-}
-.tile-arrow {
-  position: absolute;
-  top: clamp(8px, 2.4vw, 20px);
-  right: clamp(12px, 3vw, 28px);
-  font-size: clamp(1.25rem, 1rem + 1.5vw, 2.25rem);
-  line-height: 1;
-  transition: translate var(--dur-hover) var(--ease-hover);
-}
-.tile-name {
-  font-weight: 800;
-  font-size: clamp(1.75rem, 0.6rem + 5.2vw, 5.5rem);
-  line-height: 0.88;
-  letter-spacing: -0.05em;
-  text-transform: lowercase;
-}
-.tile:active {
-  transform: scale(0.98);
-}
-/* details disclosure: UI tier, 200ms opacity + 6px rise */
-.kit-details {
-  animation: details-in 200ms var(--ease-out-quint);
-}
-@keyframes details-in {
-  from {
-    opacity: 0;
-    translate: 0 -6px;
-  }
-}
-
 /* about: lead paragraph, typeset proof, worked-with list, big contact row */
 .about-lead {
   font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.75rem);
@@ -720,9 +652,6 @@ textarea.field-line {
   .cta-row:hover .cta-arrow {
     translate: 8px 0;
   }
-  .tile:hover .tile-arrow {
-    translate: 3px 3px;
-  }
   .split-item:hover .split-fill {
     opacity: 1;
   }
@@ -797,12 +726,8 @@ textarea.field-line {
   .sheet {
     animation-name: fade-in;
   }
-  .icon-btn:active,
-  .tile:active {
+  .icon-btn:active {
     transform: none;
-  }
-  .kit-details {
-    animation-name: fade-in;
   }
   .chip:active:not(:disabled) {
     transform: none;

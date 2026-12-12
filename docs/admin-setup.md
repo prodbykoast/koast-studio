@@ -6,7 +6,7 @@ What it edits:
 
 | section | what |
 | --- | --- |
-| home | background video (mp4 upload), enter button label + target (`/beats`, any path, or a full `https://` url) |
+| home | background video (mp4 upload), enter button label |
 | beats | BeatStars store id, the 4 license tiers (name, optional price, description, features) |
 | music | featured releases: add / remove / reorder, title, artist, youtube url, cover upload |
 | about | bio paragraphs, hero photo (upload, alt text, caption), credential tiles (image, text, wide/square, add / remove / reorder) |

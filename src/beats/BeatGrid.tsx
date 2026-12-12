@@ -25,19 +25,37 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const [touched, setTouched] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
 
+  // Live on every visit (no build-time snapshot). A slow or hung network gives up after 15s and
+  // shows the store fallback with a retry, instead of an endless skeleton.
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const ctrl = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      ctrl.abort()
+    }, 15_000)
+    const gaveUp = () => timedOut || !ctrl.signal.aborted
     fetchBeats(ctrl.signal)
       .then((beats) => setState(beats.length ? { status: 'ready', beats: beats.map(cleanBeat) } : { status: 'failed' }))
       .catch(() => {
-        if (!ctrl.signal.aborted) setState({ status: 'failed' })
+        if (gaveUp()) setState({ status: 'failed' })
       })
+      .finally(() => clearTimeout(timer))
     fetchPopularity(ctrl.signal)
       .then(setPop)
       .catch(() => {
-        if (!ctrl.signal.aborted) setPop(false)
+        if (gaveUp()) setPop(false)
       })
-    return () => ctrl.abort()
+    return () => {
+      clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [attempt])
+  const retry = useCallback(() => {
+    setState({ status: 'loading' })
+    setPop(null)
+    setAttempt((n) => n + 1)
   }, [])
 
   const update = useCallback(
@@ -96,9 +114,14 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
           <h2 className="t-headline">the store.</h2>
           <p className="mt-3 max-w-[52ch] text-mute">the beat list couldn't load right now. the full catalog is on beatstars.</p>
         </div>
-        <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="btn-solid shrink-0">
-          view full store ↗
-        </a>
+        <div className="flex shrink-0 flex-wrap gap-3">
+          <button type="button" onClick={retry} className="btn-line">
+            try again
+          </button>
+          <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="btn-solid">
+            view full store ↗
+          </a>
+        </div>
       </div>
     )
   }

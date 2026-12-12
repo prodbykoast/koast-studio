@@ -6,7 +6,7 @@ export function PlayDisc({ open, label, onClick, controls }: { open: boolean; la
       type="button"
       onClick={onClick}
       aria-expanded={open}
-      aria-controls={controls}
+      aria-controls={open ? controls : undefined}
       aria-label={open ? `close ${label}` : `play ${label}`}
       className="facade grid size-11 shrink-0 place-items-center"
     >
