@@ -1,56 +1,101 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { NavLink, useLocation } from 'react-router-dom'
 import { NAV } from '../links.ts'
 import Logo from './Logo.tsx'
 
-/** Three lines, 28px (bumped from 24 for Cory) in a 48px tap target. Lives top-right on every phone page and on the full-screen home at every width. */
-export function Hamburger() {
+/**
+ * Three lines, 28px in a 48px tap target. With `open` the lines morph into an X:
+ * top and bottom slide to the middle and rotate, the middle fades.
+ */
+export function Hamburger({ open = false }: { open?: boolean }) {
   return (
-    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" className="block">
-      <path d="M3 6.5h18M3 12h18M3 17.5h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" className="burger block" data-open={open || undefined}>
+      <path className="burger-top" d="M3 12h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path className="burger-mid" d="M3 12h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path className="burger-bot" d="M3 12h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   )
 }
 
-function Close() {
-  return (
-    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" className="block">
-      <path d="M5.5 5.5l13 13M18.5 5.5l-13 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
+type Origin = { x: number; y: number; r: number; rect: DOMRect }
+
+/** The toggle's centre, and the radius that reaches the farthest corner of the screen from it. */
+function originOf(el: HTMLElement): Origin {
+  const rect = el.getBoundingClientRect()
+  const x = rect.left + rect.width / 2
+  const y = rect.top + rect.height / 2
+  const w = window.innerWidth
+  const h = window.innerHeight
+  const r = Math.ceil(Math.max(Math.hypot(x, y), Math.hypot(w - x, y), Math.hypot(x, h - y), Math.hypot(w - x, h - y))) + 2
+  return { x, y, r, rect }
 }
 
 /**
- * Menu toggle + full-screen menu. The overlay is portalled to <body>: a backdrop-filter
- * ancestor (the header) would otherwise trap a fixed child. Esc closes, focus returns.
+ * Menu toggle + full-screen menu. The menu grows out of the toggle as a circle (clip-path,
+ * 550ms brand ease) and shrinks back into it on close; reduced motion gets a plain fade.
+ * The overlay is portalled to <body> (a backdrop-filter ancestor would trap a fixed child)
+ * and carries its own copy of the button at the toggle's exact spot, so the button is
+ * always on top and tappable. Esc closes, focus returns.
  */
 export default function SiteMenu({ className = '', toggleClassName = '' }: { className?: string; toggleClassName?: string }) {
-  const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false) // overlay in the DOM (true through the close animation)
+  const [shown, setShown] = useState(false) // target state: open circle / X
+  const [origin, setOrigin] = useState<Origin | null>(null)
   const { pathname } = useLocation()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLinkRef = useRef<HTMLAnchorElement>(null)
+  const sheetRef = useRef<HTMLDivElement>(null)
+
+  const open = () => {
+    if (!toggleRef.current) return
+    setOrigin(originOf(toggleRef.current))
+    setMounted(true)
+  }
+  const close = useCallback((refocus = true) => {
+    setShown(false)
+    if (refocus) toggleRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  // mounted at radius 0, then grow on the next frame so the transition runs
+  useLayoutEffect(() => {
+    if (!mounted) return
+    sheetRef.current?.getBoundingClientRect()
+    const id = requestAnimationFrame(() => setShown(true))
+    return () => cancelAnimationFrame(id)
+  }, [mounted])
+
+  // a route change (menu link tapped) closes; the new page shows through the shrinking circle
+  useEffect(() => {
+    close(false)
+  }, [pathname, close])
 
   useEffect(() => {
-    setOpen(false)
-  }, [pathname])
-
-  useEffect(() => {
-    if (!open) return
+    if (!mounted) return
     document.body.style.overflow = 'hidden'
-    firstLinkRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false)
-        toggleRef.current?.focus()
-      }
-    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onResize = () => toggleRef.current && setOrigin(originOf(toggleRef.current))
     window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onResize)
     return () => {
       document.body.style.overflow = ''
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResize)
     }
-  }, [open])
+  }, [mounted, close])
+
+  useEffect(() => {
+    if (shown) firstLinkRef.current?.focus({ preventScroll: true })
+  }, [shown])
+
+  // unmount once the close animation has finished (the timer covers a skipped transitionend)
+  useEffect(() => {
+    if (shown || !mounted) return
+    const t = window.setTimeout(() => setMounted(false), 700)
+    return () => window.clearTimeout(t)
+  }, [shown, mounted])
+
+  const clip = origin ? `circle(${shown ? origin.r : 0}px at ${origin.x}px ${origin.y}px)` : undefined
 
   return (
     <div className={className}>
@@ -59,36 +104,41 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
         type="button"
         className={`icon-btn grid size-12 place-items-center text-bone ${toggleClassName || '-mr-2.5'}`}
         aria-label="open menu"
-        aria-expanded={open}
+        aria-expanded={shown}
         aria-controls="site-menu"
-        onClick={() => setOpen(true)}
+        onClick={open}
       >
-        <Hamburger />
+        <Hamburger open={shown} />
       </button>
-      {open &&
+      {mounted &&
+        origin &&
         createPortal(
           <div
+            ref={sheetRef}
             id="site-menu"
             role="dialog"
             aria-modal="true"
             aria-label="menu"
+            data-shown={shown || undefined}
             className="menu-sheet fixed inset-0 z-[100] flex flex-col overscroll-contain bg-ink"
-            style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+            style={{ clipPath: clip, WebkitClipPath: clip, paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+            onTransitionEnd={(e) => e.target === e.currentTarget && !shown && setMounted(false)}
           >
-            <div className="gutter flex h-16 shrink-0 items-center justify-between">
+            <div className="gutter flex h-16 shrink-0 items-center">
               <Logo />
-              <button
-                type="button"
-                className="icon-btn -mr-2.5 grid size-12 place-items-center text-bone"
-                aria-label="close menu"
-                onClick={() => {
-                  setOpen(false)
-                  toggleRef.current?.focus()
-                }}
-              >
-                <Close />
-              </button>
             </div>
+            {/* the same button, at the toggle's exact spot, above the menu */}
+            <button
+              type="button"
+              className="icon-btn fixed grid place-items-center text-bone"
+              style={{ left: origin.rect.left, top: origin.rect.top, width: origin.rect.width, height: origin.rect.height }}
+              aria-label="close menu"
+              aria-expanded={shown}
+              aria-controls="site-menu"
+              onClick={() => close()}
+            >
+              <Hamburger open={shown} />
+            </button>
             <nav aria-label="site" className="gutter flex flex-1 flex-col justify-center overflow-y-auto overscroll-contain pb-16">
               <ul className="flex flex-col">
                 {NAV.map((item, i) => (
@@ -97,7 +147,7 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
                       ref={i === 0 ? firstLinkRef : undefined}
                       to={item.to}
                       end
-                      onClick={() => setOpen(false)}
+                      onClick={() => close(false)}
                       className="menu-link block text-[clamp(3rem,15vw,7rem)] leading-[1] font-extrabold tracking-[-0.045em] lowercase"
                     >
                       {item.label}

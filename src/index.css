@@ -392,15 +392,36 @@
   color: var(--color-ink);
 }
 
-/* full-screen site menu: UI tier (animate skill), opacity + 8px drop, 220ms ease-out-quint */
+/* full-screen site menu: grows out of the hamburger as a circle (clip-path radius set inline),
+   550ms brand ease open, 450ms back into the button on close. Interruptible: it's a transition. */
 .menu-sheet {
-  animation: menu-sheet-in 220ms var(--ease-out-quint);
+  transition: clip-path 450ms var(--ease-out-quint), -webkit-clip-path 450ms var(--ease-out-quint);
+  will-change: clip-path;
 }
-@keyframes menu-sheet-in {
-  from {
-    opacity: 0;
-    translate: 0 -8px;
-  }
+.menu-sheet[data-shown] {
+  transition-duration: 550ms;
+}
+/* hamburger -> X: top/bottom slide to the middle and rotate, middle fades */
+.burger path {
+  transform-origin: 12px 12px;
+  transition:
+    transform 450ms var(--ease-out-quint),
+    opacity 200ms var(--ease-out-quint);
+}
+.burger .burger-top {
+  transform: translateY(-5.5px);
+}
+.burger .burger-bot {
+  transform: translateY(5.5px);
+}
+.burger[data-open] .burger-top {
+  transform: rotate(45deg);
+}
+.burger[data-open] .burger-bot {
+  transform: rotate(-45deg);
+}
+.burger[data-open] .burger-mid {
+  opacity: 0;
 }
 .menu-link {
   color: color-mix(in srgb, var(--color-bone) 38%, transparent);
@@ -749,9 +770,22 @@ textarea.field-line {
   .grain {
     animation: none;
   }
-  .menu-sheet,
   .sheet {
     animation-name: fade-in;
+  }
+  /* menu: a plain 200ms fade instead of the circle; the X swaps without moving */
+  .menu-sheet {
+    clip-path: none !important;
+    -webkit-clip-path: none !important;
+    opacity: 0;
+    transition: opacity 200ms var(--ease-out-quint);
+  }
+  .menu-sheet[data-shown] {
+    opacity: 1;
+    transition-duration: 200ms;
+  }
+  .burger path {
+    transition: opacity 200ms var(--ease-out-quint);
   }
   .icon-btn:active {
     transform: none;
