@@ -30,7 +30,7 @@ export const PAGES = {
     path: '/sounds',
     title: 'Drum Kits & Sound Kits by Koast | MAKE WAVS',
     description:
-      "drum kits and multi-kits by koast and make wavs. west coast, hip-hop, trap and r&b sounds.",
+      "drum kits and multi-kits by koast and make wavs®. west coast, hip-hop, trap and r&b sounds.",
   },
   music: {
     path: '/music',
