@@ -18,36 +18,36 @@ export const PAGES = {
     path: '/',
     title: 'Koast | Music Producer, Songwriter & Engineer',
     description:
-      'Koast is a Gold-certified music producer, songwriter and engineer. West Coast born.',
+      "koast is a gold-certified music producer, songwriter and engineer. west coast born.",
   },
   beats: {
     path: '/beats',
     title: 'Buy Beats | Hip-Hop, Trap & R&B Type Beats by Koast',
     description:
-      'Buy beats from Koast, producer for Roddy Ricch, E-40 and YG. Hip-hop, trap, R&B and West Coast type beats with instant MP3, WAV and unlimited leases.',
+      "shop hip-hop, trap, r&b and west coast beats by koast, with credits for roddy ricch, e-40 and yg. instant mp3, wav and unlimited leases.",
   },
   sounds: {
     path: '/sounds',
     title: 'Drum Kits & Sound Kits by Koast | MAKE WAVS',
     description:
-      'Drum kits and multi-kits from Koast and MAKE WAVS: West Coast, hip-hop, trap and R&B sounds.',
+      "drum kits and multi-kits by koast and make wavs. west coast, hip-hop, trap and r&b sounds.",
   },
   music: {
     path: '/music',
     title: 'Music | Records Produced by Koast',
     description:
-      'Selected records produced by Koast.',
+      "selected records produced by koast.",
   },
   about: {
     path: '/about',
     title: 'About Koast | Producer, Songwriter & Engineer',
     description:
-      'Koast has produced for Roddy Ricch, E-40, YG, PnB Rock and K CAMP: 120M+ streams, RIAA Gold, and placements on Netflix, HBO Max and NBA 2K.',
+      "koast has produced for roddy ricch, e-40, yg, pnb rock and k camp. 120m+ streams, an riaa gold record, and placements on netflix, hbo max and nba 2k.",
   },
   contact: {
     path: '/contact',
     title: 'Contact Koast | Collaborations, Custom Beats & Mixing',
-    description: "Reach Koast's team for collaborations, custom production, mixing, licensing, placements and other inquiries.",
+    description: "contact koast's team for collaborations, custom production, mixing, licensing, placements and other inquiries.",
   },
   notFound: { path: '/404', title: 'Not Found | koast.studio', description: 'This page does not exist on koast.studio.', noindex: true },
 } satisfies Record<string, PageMeta>
