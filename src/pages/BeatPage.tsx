@@ -1,16 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import WriteStudio from '../beats/loop/WriteStudio.tsx'
+import BeatDeck, { type DeckApi } from '../beats/loop/BeatDeck.tsx'
+import LyricsPad from '../beats/loop/LyricsPad.tsx'
 import BeatRow from '../beats/BeatRow.tsx'
 import { beatPath, findBySlug, related, slugMap, typeLabel } from '../beats/catalog.ts'
 import type { Beat } from '../beats/feed.ts'
 import { cleanBeat, EMPTY, toParams } from '../beats/filters.ts'
 import { priceOf, splitTitle } from '../beats/format.ts'
 import NowPlaying from '../beats/NowPlaying.tsx'
-import PlayGlyph from '../beats/PlayGlyph.tsx'
-import { BeatPlayerProvider, usePlayer } from '../beats/player.tsx'
+import { BeatPlayerProvider } from '../beats/player.tsx'
 import { useCatalog } from '../beats/useCatalog.ts'
-import Waveform from '../beats/Waveform.tsx'
 import { useCart } from '../cart/CartContext.tsx'
 import { useContent } from '../content/ContentContext.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
@@ -77,9 +76,7 @@ export default function BeatPage() {
           </Link>
         </nav>
 
-        <BeatHero beat={beat} />
-
-        <WriteStudio key={beat.id} beat={beat} />
+        <BeatHero key={beat.id} beat={beat} />
 
         {more.length > 0 && (
           <section aria-labelledby="more-title" className="section">
@@ -95,42 +92,29 @@ export default function BeatPage() {
   )
 }
 
-/* Same pattern as a kit page: phone: cover beside label / name / price, then the player, buy and
-   tags full width. md+: big cover left, everything else right. */
+/* Phone: cover beside label / name / price, then the player (pinned under the header while you
+   write), buy, tags and the lyrics pad full width. md+: big cover left, everything else right. */
 function BeatHero({ beat }: { beat: Beat }) {
-  const { current, playing, progress, toggle, seek } = usePlayer()
   const cart = useCart()
   const titleId = useId()
   const { name } = splitTitle(beat.title)
   const type = typeLabel(beat)
-  const active = current === beat.id
-  const isPlaying = active && playing
   const price = priceOf(beat)
   const facts = [beat.bpm ? `${Math.round(beat.bpm)} bpm` : null, beat.key].filter(Boolean).join(' · ')
+  const [isPlaying, setPlaying] = useState(false)
+  const onApi = useCallback((api: DeckApi) => setPlaying(api.playing), [])
 
   return (
     <section
       aria-labelledby={titleId}
-      data-active={active || undefined}
       data-playing={isPlaying || undefined}
       className="beat-reveal feat-kit grid grid-cols-[minmax(0,44%)_minmax(0,1fr)] items-end gap-x-4 gap-y-5 border-t border-line pt-5 sm:gap-x-6 md:grid-cols-12 md:items-start md:gap-x-10 md:pt-8"
     >
-      <button
-        type="button"
-        onClick={() => toggle(beat)}
-        aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
-        aria-pressed={isPlaying}
-        className="facade group relative block md:col-span-5 md:row-span-2"
-      >
+      <div className="md:col-span-5 md:row-span-2">
         <span className="frame clean block aspect-square w-full">
           <Cover src={beat.artwork} alt={`${name} cover art`} />
         </span>
-        <span className={`clean absolute inset-0 grid place-items-center rounded-[var(--radius-panel)] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`}>
-          <span className="play-btn">
-            <PlayGlyph playing={isPlaying} size={16} />
-          </span>
-        </span>
-      </button>
+      </div>
 
       <div className="min-w-0 md:col-span-7">
         <p className="t-label">{facts || 'beat'}</p>
@@ -145,13 +129,7 @@ function BeatHero({ beat }: { beat: Beat }) {
       </div>
 
       <div className="col-span-2 min-w-0 md:col-span-7 md:col-start-6">
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 border-t border-line pt-4">
-          <button type="button" onClick={() => toggle(beat)} className="btn-line min-w-28" aria-pressed={isPlaying} aria-label={`${isPlaying ? 'pause' : 'play'} ${name} preview`}>
-            <PlayGlyph playing={isPlaying} size={10} />
-            {isPlaying ? 'pause' : 'preview'}
-          </button>
-          <Waveform src={beat.preview} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r)} className="h-11" />
-        </div>
+        <BeatDeck beat={beat} name={name} onApi={onApi} />
 
         <button
           type="button"
@@ -174,6 +152,10 @@ function BeatHero({ beat }: { beat: Beat }) {
             ))}
           </ul>
         )}
+
+        <div className="mt-10 md:mt-12">
+          <LyricsPad beat={beat} />
+        </div>
       </div>
     </section>
   )

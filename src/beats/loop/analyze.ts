@@ -1,14 +1,19 @@
 /**
  * Bar grid for seamless looping, measured from the decoded preview itself (pure, no DOM).
  *
- * The BPM in the feed says how long a bar should be; the audio says where bars actually start.
- * We find the first strong transient (t0), then look for a transient at every predicted bar line
- * t0 + k * bar. If the BPM is the real tempo, those transients sit on a straight line through k.
- * A least-squares fit gives the exact bar length in samples (fractional) and the residual says how
- * well the audio follows it. Section loops (4/8/16 bars) are only offered when the residual is
- * under half a millisecond across the beat: then loop points land on the same spot of the groove
- * every time and the seam is inaudible. Anything else (no BPM, tempo drift, a beat with no clear
- * hits on the bar lines, BPM rounded in the feed) -> `verified: false` -> full-beat loop only.
+ * 1. Beat grid. The feed's BPM gives the beat length; a comb search over the onset curve finds the
+ *    phase (and a tempo within ±0.25%) where onsets line up best, so a producer tag, a pickup note
+ *    or MP3 encoder delay can't throw it off. Then every beat with a clean attack is measured to the
+ *    sample and a least-squares line through them gives the exact beat length and offset.
+ * 2. Which beat is the one. Each of the 4 candidates is scored on cues that hold across hip-hop,
+ *    trap, drill and R&B: low-end attacks (kick/808 land on 1), energy changes (drops, drum entries
+ *    and new sections start on a downbeat), and where the music itself starts (after the tag, the
+ *    intro starts on a bar line).
+ * 3. Bar 1 is the first downbeat of the music; every loop point is t0 + whole bars.
+ *
+ * Section loops are offered only when the grid is verified: enough beats measured, tempo within
+ * 0.2% of the feed, and the measured beats off the line by under 0.5 ms (RMS). Otherwise -> full
+ * beat only.
  */
 
 export type Grid = {
@@ -16,18 +21,22 @@ export type Grid = {
   /** first and last audible sample (preview files carry leading/trailing silence) */
   contentStart: number
   contentEnd: number
-  /** first downbeat, in samples */
+  /** first downbeat of the music (bar 1), in samples */
   t0: number
   /** bar length in samples (fractional; loop points are rounded per point, so no drift accrues) */
   bar: number
   /** whole bars from t0 to contentEnd */
   bars: number
   verified: boolean
-  /** RMS distance of the measured bar lines from the fitted grid, ms */
+  /** RMS distance of the measured beats from the fitted grid, ms */
   residualMs: number
-  /** bar lines that had a clear transient */
+  /** beats that had a clean measured attack */
   hits: number
-  /** why the grid isn't verified, for the UI and the console */
+  /** first bar (0-based) at full energy: where the drums are in. Default section start. */
+  drop: number
+  /** how clearly the chosen downbeat beat the runner-up (0..1) */
+  confidence: number
+  /** why the grid isn't verified (console only) */
   reason: string | null
 }
 
@@ -46,43 +55,90 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   while (contentEnd > contentStart && Math.abs(mono[contentEnd]) < SILENCE) contentEnd--
   contentEnd++
 
-  const base: Grid = { sampleRate, contentStart, contentEnd, t0: contentStart, bar: 0, bars: 0, verified: false, residualMs: Infinity, hits: 0, reason: null }
+  const base: Grid = {
+    sampleRate, contentStart, contentEnd, t0: contentStart, bar: 0, bars: 0, verified: false,
+    residualMs: Infinity, hits: 0, drop: 0, confidence: 0, reason: null,
+  }
   if (contentEnd - contentStart < sampleRate) return { ...base, reason: 'preview too short' }
   if (!bpm || !Number.isFinite(bpm) || bpm < 40 || bpm > 250) return { ...base, reason: 'no bpm in the feed' }
 
-  // transient energy: first difference (a crude high-pass that favours attacks), windowed
+  const frames = Math.floor((n - WIN) / HOP)
+  if (frames < 16) return { ...base, reason: 'preview too short' }
+
+  // broadband transient energy: first difference (favours attacks), windowed
   const diff = new Float32Array(n)
   for (let i = 1; i < n; i++) diff[i] = Math.abs(mono[i] - mono[i - 1])
-  const frames = Math.floor((n - WIN) / HOP)
+  // low band (< ~120 Hz): kick and 808, two one-pole lowpasses
+  const low = new Float32Array(n)
+  {
+    const k = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
+    let a = 0, b = 0
+    for (let i = 0; i < n; i++) {
+      a += k * (mono[i] - a)
+      b += k * (a - b)
+      low[i] = Math.abs(b)
+    }
+  }
   const env = new Float32Array(frames)
+  const lowEnv = new Float32Array(frames)
+  const pow = new Float32Array(frames)
   for (let f = 0; f < frames; f++) {
-    let s = 0
+    let s = 0, l = 0, r = 0
     const o = f * HOP
-    for (let j = 0; j < WIN; j++) s += diff[o + j]
+    for (let j = 0; j < WIN; j++) {
+      s += diff[o + j]
+      l += low[o + j]
+      r += mono[o + j] * mono[o + j]
+    }
     env[f] = s
+    lowEnv[f] = l
+    pow[f] = r
   }
-  // onset strength: energy jump over the previous ~6ms, relative to the track's average energy
-  // (linear, so the step out of leading silence can't dwarf every real hit)
-  let mean = 0
-  for (let f = 0; f < frames; f++) mean += env[f]
-  mean = mean / Math.max(1, frames) || 1e-9
-  const onset = new Float32Array(frames)
+  // onset strength: energy jump over the previous ~6ms, relative to the track's average
+  const rise = (e: Float32Array) => {
+    let mean = 0
+    for (let f = 0; f < frames; f++) mean += e[f]
+    mean = mean / frames || 1e-9
+    const out = new Float32Array(frames)
+    for (let f = 4; f < frames; f++) {
+      let prev = 0
+      for (let j = 1; j <= 4; j++) prev += e[f - j]
+      out[f] = Math.max(0, e[f] - 1.5 * (prev / 4)) / mean
+    }
+    return out
+  }
+  const onset = rise(env)
+  const lowOnset = rise(lowEnv)
   let maxOnset = 0
-  for (let f = 4; f < frames; f++) {
-    let prev = 0
-    for (let j = 1; j <= 4; j++) prev += env[f - j]
-    const v = Math.max(0, env[f] - 1.5 * (prev / 4)) / mean
-    onset[f] = v
-    if (v > maxOnset) maxOnset = v
-  }
+  for (let f = 0; f < frames; f++) maxOnset = Math.max(maxOnset, onset[f])
   if (maxOnset <= 0) return { ...base, reason: 'no transients' }
+
+  const ms = (x: number) => Math.round((sampleRate * x) / 1000)
+  /** strongest value of `curve` within ±1 frame of a sample position */
+  const peakAt = (curve: Float32Array, s: number) => {
+    const f = Math.round(s / HOP)
+    let v = 0
+    for (let j = f - 1; j <= f + 1; j++) if (j >= 0 && j < frames) v = Math.max(v, curve[j])
+    return v
+  }
+
+  // ---- 1. beat grid: comb search over phase and a small tempo range ----
+  const beat0 = (sampleRate * 60) / bpm
+  let best = { score: -1, phase: contentStart, beat: beat0 }
+  for (let s = -10; s <= 10; s++) {
+    const beat = beat0 * (1 + s * 0.00025)
+    const count = Math.floor((contentEnd - contentStart) / beat)
+    for (let ph = 0; ph < beat; ph += HOP / 2) {
+      let score = 0
+      for (let k = 0; k < count; k++) score += peakAt(onset, contentStart + ph + k * beat)
+      if (score > best.score) best = { score, phase: contentStart + ph, beat }
+    }
+  }
 
   /**
    * Sample-accurate attack start near a frame: first sample reaching 30% of the local peak, and only
-   * if it is a real transient (the 5ms after it are much louder than the 10ms before). Smooth audio
-   * (pads, fades) returns null instead of a made-up position.
+   * if it is a real transient (the 5ms after it are much louder than the 10ms before).
    */
-  const ms = (x: number) => Math.round((sampleRate * x) / 1000)
   const attack = (f: number): number | null => {
     const from = Math.max(ms(10) + 1, f * HOP - WIN)
     const to = Math.min(n - ms(5) - 1, f * HOP + WIN * 2)
@@ -95,7 +151,7 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
         at = i
         break
       }
-    if (at <= from) return null // already loud at the window edge: no clean attack in here
+    if (at <= from) return null
     let before = 0
     for (let i = at - ms(10); i < at; i++) before += diff[i]
     before /= ms(10)
@@ -104,32 +160,22 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     after /= ms(5)
     return after >= 4 * (before + 1e-9) ? at : null
   }
-  /** Strongest onset within ±win samples of `at`, if it is a real hit. */
-  const near = (at: number, win: number, min: number) => {
-    const a = Math.max(4, Math.floor((at - win) / HOP))
-    const b = Math.min(frames - 1, Math.ceil((at + win) / HOP))
-    let best = -1
-    for (let f = a; f <= b; f++) if (onset[f] >= min && (best < 0 || onset[f] > onset[best])) best = f
-    return best < 0 ? null : attack(best)
+  const near = (pos: number, win: number, min: number) => {
+    const fa = Math.max(4, Math.floor((pos - win) / HOP))
+    const fb = Math.min(frames - 1, Math.ceil((pos + win) / HOP))
+    let bf = -1
+    for (let f = fa; f <= fb; f++) if (onset[f] >= min && (bf < 0 || onset[f] > onset[bf])) bf = f
+    if (bf < 0) return null
+    const p = attack(bf)
+    return p !== null && Math.abs(p - pos) <= win ? p : null
   }
 
-  // t0: the first strong, clean hit after the audio starts
-  const strong = maxOnset * 0.5
-  let t0: number | null = null
-  for (let f = Math.floor(contentStart / HOP); f < frames && t0 === null; f++) if (onset[f] >= strong) t0 = attack(f)
-  if (t0 === null) return { ...base, reason: 'no clear first downbeat' }
-
-  const bar0 = (sampleRate * 60 * 4) / bpm
-  const total = Math.floor((contentEnd - t0) / bar0)
-  if (total < 4) return { ...base, t0, bar: bar0, bars: total, reason: 'shorter than 4 bars' }
-
-  const win = Math.round(sampleRate * 0.03)
-  const pts: [number, number][] = [[0, t0]]
-  for (let k = 1; k <= total; k++) {
-    const p = near(t0 + k * bar0, win, maxOnset * 0.3)
+  const beats = Math.floor((contentEnd - best.phase) / best.beat)
+  const pts: [number, number][] = []
+  for (let k = 0; k < beats; k++) {
+    const p = near(best.phase + k * best.beat, ms(15), maxOnset * 0.15)
     if (p !== null) pts.push([k, p])
   }
-
   const fit = (ps: [number, number][]) => {
     const m = ps.length
     let sk = 0, sp = 0, skk = 0, skp = 0
@@ -140,35 +186,92 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
       skp += k * p
     }
     const b = (m * skp - sk * sp) / (m * skk - sk * sk)
-    const a = (sp - b * sk) / m
-    return { a, b }
+    return { a: (sp - b * sk) / m, b }
   }
+  let a = best.phase
+  let b = best.beat
   let use = pts
-  let { a, b } = fit(use)
-  // drop hits that aren't on the line (a snare or fill near the bar line), refit once
-  const tol = sampleRate * 0.003
-  use = pts.filter(([k, p]) => Math.abs(p - (a + b * k)) <= tol)
-  if (use.length >= 2) ({ a, b } = fit(use))
-  const rms = use.length ? Math.sqrt(use.reduce((s, [k, p]) => s + (p - (a + b * k)) ** 2, 0) / use.length) : Infinity
-  const residualMs = (rms / sampleRate) * 1000
-  // phase: the grid is anchored on a hit, which may be beat 2 (a snare). Previews almost always start
-  // on bar 1, so if a beat line of the fitted grid falls on the first audible sample (±30ms), make
-  // that the downbeat. Loops stay whole bars either way; this only decides where bar 1 sits.
-  const beat = b / 4
-  const back = Math.round((a - contentStart) / beat)
-  if (back > 0 && back < 8 && Math.abs(a - back * beat - contentStart) <= ms(30)) a -= back * beat
-  const bars = Math.floor((contentEnd - a) / b)
-  const enough = use.length >= Math.max(4, Math.ceil(total * 0.3))
-  const tempoOk = Math.abs(b / bar0 - 1) < 0.002 // the fit agrees with the feed's BPM
-  const verified = enough && tempoOk && residualMs <= 0.5
+  let residualMs = Infinity
+  if (pts.length >= 2) {
+    ;({ a, b } = fit(pts))
+    // hits off the line (flams, swung hats, a tag) out, refit
+    for (const tol of [ms(3), ms(1)]) {
+      const keep = pts.filter(([k, p]) => Math.abs(p - (a + b * k)) <= tol)
+      if (keep.length < 2) break
+      use = keep
+      ;({ a, b } = fit(use))
+    }
+    const r = Math.sqrt(use.reduce((s, [k, p]) => s + (p - (a + b * k)) ** 2, 0) / use.length)
+    residualMs = (r / sampleRate) * 1000
+  }
+  const beatPos = (k: number) => a + b * k
+
+  // ---- 2. which beat is the one ----
+  const level = (from: number, to: number) => {
+    const fa = Math.max(0, Math.floor(from / HOP)), fb = Math.min(frames, Math.ceil(to / HOP))
+    let s = 0
+    for (let f = fa; f < fb; f++) s += pow[f]
+    return fb > fa ? Math.sqrt(s / ((fb - fa) * WIN)) : 0
+  }
+  const beatLevel: number[] = []
+  for (let k = 0; k < beats; k++) beatLevel.push(level(beatPos(k), beatPos(k + 1)))
+  const median = [...beatLevel].sort((x, y) => x - y)[Math.floor(beats / 2)] || 1e-9
+  // the music starts at the first beat that is up (>= 10% of the median, quiet intros count) and stays up for a bar;
+  // a producer tag alone doesn't
+  let musicK = 0
+  for (let k = 0; k + 4 < beats; k++) {
+    if (beatLevel.slice(k, k + 5).every((v) => v >= median * 0.1)) {
+      musicK = k
+      break
+    }
+  }
+  const kick = [0, 0, 0, 0]
+  const lift = [0, 0, 0, 0]
+  for (let k = 0; k < beats; k++) {
+    kick[k % 4] += peakAt(lowOnset, beatPos(k))
+    // energy step across this beat, a whole bar either side: the groove inside a bar cancels out,
+    // so only real changes (intro -> drums, a drop, a new section) count. Rises only.
+    if (k < 4 || k + 4 > beats) continue
+    const before = level(beatPos(k - 4), beatPos(k))
+    const after = level(beatPos(k), beatPos(k + 4))
+    lift[k % 4] += Math.max(0, Math.log((after + 1e-6) / (before + 1e-6)))
+  }
+  const share = (v: number[]) => {
+    const s = v.reduce((x, y) => x + y, 0)
+    return s > 0 ? v.map((x) => x / s) : v.map(() => 0.25)
+  }
+  const ks = share(kick), ls = share(lift)
+  const scores = [0, 1, 2, 3].map((m) => ks[m] + ls[m] + (musicK % 4 === m ? 0.12 : 0))
+  const order = [0, 1, 2, 3].sort((x, y) => scores[y] - scores[x])
+  const phase = order[0]
+  const confidence = Math.max(0, Math.min(1, (scores[order[0]] - scores[order[1]]) / (scores[order[0]] || 1)))
+
+  // ---- 3. bar 1 = the first downbeat of the music (a pickup of up to a beat may come before) ----
+  let k1 = phase - 4 * Math.ceil((phase + 1) / 4) // a downbeat before the grid start
+  while (beatPos(k1) < beatPos(musicK) - b * 1.01 || beatPos(k1) < contentStart - ms(30)) k1 += 4
+  const t0 = beatPos(k1)
+  const bar = 4 * b
+  const bars = Math.max(0, Math.floor((contentEnd - t0) / bar))
+
+  // first bar at full energy (drums in): >= 70% of the loud bars' level
+  const barLevel: number[] = []
+  for (let i = 0; i < bars; i++) barLevel.push(level(t0 + i * bar, t0 + (i + 1) * bar))
+  const loud = [...barLevel].sort((x, y) => x - y)[Math.floor(barLevel.length * 0.75)] ?? 0
+  const drop = Math.max(0, barLevel.findIndex((v) => v >= loud * 0.7))
+
+  const enough = use.length >= Math.max(8, Math.ceil(beats * 0.2))
+  const tempoOk = Math.abs(b / beat0 - 1) < 0.002
+  const verified = enough && tempoOk && residualMs <= 0.5 && bars >= 4
   const reason = verified
     ? null
-    : !enough
-      ? 'not enough clear hits on the bar lines'
-      : !tempoOk
-        ? "the audio's tempo doesn't match the feed's bpm"
-        : 'bar lines drift too much to lock a loop'
-  return { ...base, t0: Math.round(a), bar: b, bars, verified, residualMs, hits: use.length, reason }
+    : bars < 4
+      ? 'shorter than 4 bars'
+      : !enough
+        ? 'not enough clear hits on the beat'
+        : !tempoOk
+          ? "the audio's tempo doesn't match the feed's bpm"
+          : 'beats drift too much to lock a loop'
+  return { ...base, t0: Math.round(t0), bar, bars, verified, residualMs, hits: use.length, drop, confidence, reason }
 }
 
 /** Loop points in samples for `len` bars starting at bar `from` (0-based). Null if it doesn't fit. */
@@ -178,8 +281,8 @@ export function sectionPoints(g: Grid, from: number, len: number): [number, numb
 }
 
 /**
- * Whole-beat loop. Verified grid: from the first downbeat to the last whole bar, so even the full
- * loop is seamless. Otherwise the audible part of the file, with no claim about the seam.
+ * Whole-beat loop. Verified grid: from bar 1 to the last whole bar, so even the full loop is
+ * seamless. Otherwise the audible part of the file, with no claim about the seam.
  */
 export function fullPoints(g: Grid): [number, number] {
   if (g.verified && g.bars >= 1) return [Math.round(g.t0), Math.round(g.t0 + g.bars * g.bar)]

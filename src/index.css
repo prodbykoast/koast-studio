@@ -1170,23 +1170,83 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 }
 
 /* write.: the loop panel pins under the header on phones (full bleed, like the beat toolbar) */
-.loop-panel {
+/* the beat page's player: pinned under the header (phones: full-bleed glass bar) so play and the
+   loop stay in reach while you write */
+.deck {
+  position: sticky;
+  z-index: 20;
   top: calc(var(--header-h) + env(safe-area-inset-top));
   margin-inline: calc(-1 * max(var(--gutter), env(safe-area-inset-left)));
-  padding-inline: max(var(--gutter), env(safe-area-inset-left));
+  padding: 0.75rem max(var(--gutter), env(safe-area-inset-left));
+  border-block: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-ink) 90%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 @media (min-width: 768px) {
-  .loop-panel {
-    top: calc(var(--header-h) + env(safe-area-inset-top) + 1.5rem);
+  .deck {
     margin-inline: 0;
-    padding-inline: 1.25rem;
+    padding: 1rem 0;
+    border-bottom-color: transparent;
   }
 }
-.loop-count {
+.deck-play {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 999px;
+  background: var(--color-bone);
+  color: var(--color-ink);
+  transition: transform var(--dur-spring) var(--ease-spring);
+  touch-action: manipulation;
+}
+.deck-play:active {
+  transform: scale(0.94);
+}
+.deck-count {
   font-weight: 700;
-  font-size: 1.125rem;
+  font-size: 1rem;
   line-height: 1.1;
-  letter-spacing: -0.01em;
+}
+/* rhyme chips: a row under the pad; on touch, a glass strip riding the top of the keyboard */
+.rhyme-bar {
+  display: none;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.rhyme-bar::-webkit-scrollbar {
+  display: none;
+}
+.rhyme-bar[data-show] {
+  display: flex;
+}
+.rhyme-bar[data-floating] {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  margin: 0;
+  padding: 0.5rem max(var(--gutter), env(safe-area-inset-left));
+  border-top: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-ink) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: rhyme-in 220ms var(--ease-spring) both;
+}
+@keyframes rhyme-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.rhyme-word {
+  font-size: 0.875rem;
 }
 /* the four beats of the bar: the current one fills bone (micro tier, 120ms) */
 .beat-dot {
@@ -1256,8 +1316,12 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 
 @media (prefers-reduced-motion: reduce) {
   .beat-dot,
-  .loop-region {
+  .loop-region,
+  .deck-play {
     transition: none;
+  }
+  .rhyme-bar[data-floating] {
+    animation: none;
   }
   .beat-dot[data-on] {
     transform: none;
@@ -1265,4 +1329,11 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .btn-line[data-added] {
     animation: none;
   }
+}
+.deck-loop-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  flex-shrink: 0;
+  transition: color 200ms var(--ease-hover);
 }

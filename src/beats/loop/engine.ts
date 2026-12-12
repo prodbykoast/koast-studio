@@ -1,22 +1,23 @@
 import { analyze, type Grid } from './analyze.ts'
 
 /**
- * Seamless loop playback on Web Audio.
+ * The beat page's one audio source: plays the preview through, seeks, and loops sections
+ * seamlessly, all on Web Audio.
  *
- * The loop itself is AudioBufferSourceNode.loop with loopStart/loopEnd: the audio thread wraps at
- * the exact sample, no JS timer is involved, so the seam can't drift or hiccup when the page is
- * busy (typing, scrolling, a background tab). Changing the region while playing is scheduled on the
- * audio clock for the moment the current pass reaches its end: the new region starts on that exact
- * sample and the old one stops there, so a 4 -> 8 bar switch lands on the bar line, never mid-bar.
- * Only start and stop get a 8ms gain ramp (no clicks); the seam itself is never faded.
+ * Looping is AudioBufferSourceNode.loop with loopStart/loopEnd: the audio thread wraps at the exact
+ * sample, no JS timer is involved, so the seam can't drift or hiccup when the page is busy (typing,
+ * scrolling). Turning the loop on, off, or changing its length around the playhead is a live change
+ * on the playing source (no restart, nothing audible but the new loop point). Moving to a section
+ * that doesn't hold the playhead is scheduled on the audio clock for the next bar line, so it lands
+ * on the one, never mid-bar. Only play and pause get an 8ms gain ramp (no clicks).
  *
  * If the preview can't be decoded (the file host refuses cross-origin reads, an old browser) the
- * engine falls back to an <audio loop> element: full-beat loop only, and `exact` is false.
+ * engine falls back to an <audio> element: play, seek and a full-beat loop, no sections.
  */
 export type LoopInfo = { mode: 'buffer'; grid: Grid; duration: number } | { mode: 'element'; reason: string }
+export type Region = [number, number]
 
-type Pending = { when: number; region: [number, number]; from: number }
-
+type Seg = { when: number; from: number; loop: Region | null }
 type Nav = Navigator & { audioSession?: { type: string } }
 
 export class LoopEngine {
@@ -25,12 +26,14 @@ export class LoopEngine {
   private src: AudioBufferSourceNode | null = null
   private gain: GainNode | null = null
   private el: HTMLAudioElement | null = null
-  private region: [number, number] = [0, 0]
-  private origin = 0 // ctx time at which buffer sample `from` played
-  private from = 0
-  private pending: Pending | null = null
+  private seg: Seg = { when: 0, from: 0, loop: null } // what is sounding
+  private next: Seg | null = null // a jump scheduled on the audio clock
+  private paused = 0 // position while stopped, samples
+  private elLoop = false
   info: LoopInfo | null = null
   playing = false
+  /** called when a play-through reaches the end */
+  onEnd: (() => void) | null = null
 
   constructor(private url: string) {}
 
@@ -40,9 +43,7 @@ export class LoopEngine {
       const res = await fetch(this.url, { mode: 'cors', signal })
       if (!res.ok) throw new Error(`preview ${res.status}`)
       const data = await res.arrayBuffer()
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      this.ctx = new Ctx({ latencyHint: 'playback' })
-      this.buffer = await this.ctx.decodeAudioData(data)
+      this.buffer = await this.context().decodeAudioData(data)
       const chans = Array.from({ length: this.buffer.numberOfChannels }, (_, i) => this.buffer!.getChannelData(i))
       const grid = analyze(chans, this.buffer.sampleRate, bpm)
       this.info = { mode: 'buffer', grid, duration: this.buffer.duration }
@@ -51,6 +52,23 @@ export class LoopEngine {
       this.info = { mode: 'element', reason: e instanceof Error ? e.message : 'preview unavailable' }
     }
     return this.info
+  }
+
+  private context() {
+    if (!this.ctx) {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      this.ctx = new Ctx({ latencyHint: 'playback' })
+    }
+    return this.ctx
+  }
+
+  /** Call synchronously inside a tap, before anything awaits: iOS only lets audio start in a gesture. */
+  unlock() {
+    if (this.info?.mode === 'element') return
+    const nav = navigator as Nav // play through the ringer switch, like any media
+    if (nav.audioSession) nav.audioSession.type = 'playback'
+    const ctx = this.context()
+    if (ctx.state !== 'running') void ctx.resume()
   }
 
   /** Peaks of the decoded preview for drawing, `n` bars. */
@@ -72,128 +90,197 @@ export class LoopEngine {
     return this.buffer?.sampleRate ?? 44100
   }
 
+  /** length in samples (element mode: from the element's duration once known) */
+  get length() {
+    if (this.buffer) return this.buffer.length
+    return this.el && Number.isFinite(this.el.duration) ? this.el.duration * 44100 : 0
+  }
+
   private now() {
     return this.ctx?.currentTime ?? 0
   }
 
-  private startSource(region: [number, number], from: number, when: number) {
-    const ctx = this.ctx!
-    const src = ctx.createBufferSource()
+  private source(from: number, loop: Region | null, when: number) {
+    const src = this.ctx!.createBufferSource()
     src.buffer = this.buffer
-    src.loop = true
-    src.loopStart = region[0] / this.sampleRate
-    src.loopEnd = region[1] / this.sampleRate
+    if (loop) {
+      src.loop = true
+      src.loopStart = loop[0] / this.sampleRate
+      src.loopEnd = loop[1] / this.sampleRate
+    }
     src.connect(this.gain!)
+    src.onended = () => {
+      if (this.src !== src || !this.playing) return
+      // a play-through reached the end
+      this.playing = false
+      this.src = null
+      this.paused = 0
+      this.seg = { when: 0, from: 0, loop: null }
+      this.onEnd?.()
+    }
     src.start(when, from / this.sampleRate)
     return src
   }
 
-  /** Start looping `region` (samples). Call from a tap/click: iOS only unlocks audio in a gesture. */
-  async play(region: [number, number]) {
-    if (this.info?.mode === 'element') return this.playElement()
+  private settle() {
+    if (this.next && this.now() >= this.next.when) {
+      this.seg = this.next
+      this.next = null
+    }
+  }
+
+  /** Current position in buffer samples. */
+  position(): number {
+    if (this.info?.mode === 'element') return this.el ? this.el.currentTime * 44100 : this.paused
+    if (!this.playing) return this.paused
+    this.settle()
+    const { when, from, loop } = this.seg
+    const p = from + Math.max(0, this.now() - when) * this.sampleRate
+    if (!loop) return Math.min(p, this.length)
+    const [a, b] = loop
+    return p < b ? p : a + ((p - a) % (b - a))
+  }
+
+  /** The loop region that is sounding right now (a scheduled jump counts once it has happened). */
+  loop(): Region | null {
+    this.settle()
+    return this.playing ? this.seg.loop : null
+  }
+
+  /** Start at `from` (samples), looping `loop` if given. Call from a tap: iOS unlocks audio in a gesture. */
+  async play(from: number, loop: Region | null) {
+    if (this.info?.mode === 'element') return this.playElement(from, !!loop)
     if (!this.ctx || !this.buffer) return
-    // iOS: Web Audio follows the ringer switch unless the session says it's media playback
-    const nav = navigator as Nav
+    const nav = navigator as Nav // iOS: play through the ringer switch, like any media
     if (nav.audioSession) nav.audioSession.type = 'playback'
     if (this.ctx.state !== 'running') await this.ctx.resume()
-    this.stopNow()
+    this.kill()
+    if (loop && (from < loop[0] || from >= loop[1])) from = loop[0]
+    if (from >= this.buffer.length - 1) from = 0
     this.gain = this.ctx.createGain()
     this.gain.connect(this.ctx.destination)
     const when = this.now() + 0.03
     this.gain.gain.setValueAtTime(0, when)
     this.gain.gain.linearRampToValueAtTime(1, when + 0.008)
-    this.region = region
-    this.from = region[0]
-    this.origin = when
-    this.pending = null
-    this.src = this.startSource(region, region[0], when)
+    this.seg = { when, from, loop }
+    this.next = null
+    this.src = this.source(from, loop, when)
     this.playing = true
   }
 
-  /** Switch region. Playing: lands exactly where the current pass ends. Stopped: just remembered. */
-  setRegion(region: [number, number]) {
-    if (!this.playing || !this.ctx || !this.src) {
-      this.region = region
-      this.from = region[0]
-      return
-    }
-    this.commit()
-    if (this.pending) {
-      // a switch is already queued and hasn't sounded yet: replace it, same boundary
-      const when = this.pending.when
-      this.src.stop()
-      this.src.disconnect()
-      this.src = this.startSource(region, region[0], when)
-      this.pending = { when, region, from: region[0] }
-      return
-    }
-    const pos = this.position()
-    const sr = this.sampleRate
-    let toEnd = (this.region[1] - pos) / sr
-    // too close to the seam to schedule safely: take the one after
-    if (toEnd < 0.04) toEnd += (this.region[1] - this.region[0]) / sr
-    const when = this.now() + toEnd
-    const next = this.startSource(region, region[0], when)
-    this.src.stop(when)
-    this.src = next
-    this.pending = { when, region, from: region[0] }
-  }
-
-  private commit() {
-    if (this.pending && this.now() >= this.pending.when) {
-      this.region = this.pending.region
-      this.from = this.pending.from
-      this.origin = this.pending.when
-      this.pending = null
-    }
-  }
-
-  /** Current playback position in buffer samples (for the bar counter / playhead). */
-  position(): number {
-    if (this.info?.mode === 'element') return this.el ? this.el.currentTime * 44100 : 0
-    if (!this.playing) return this.region[0]
-    this.commit()
-    const [a, b] = this.region
-    const p = this.from + Math.max(0, this.now() - this.origin) * this.sampleRate
-    return p < b ? p : a + ((p - a) % (b - a))
-  }
-
-  /** Region that is audible right now (a scheduled switch counts once it has happened). */
-  current(): [number, number] {
-    this.commit()
-    return this.region
-  }
-
-  stop() {
-    if (this.el) this.el.pause()
-    if (!this.ctx || !this.src || !this.gain) {
+  pause() {
+    if (this.info?.mode === 'element') {
+      this.el?.pause()
       this.playing = false
       return
     }
+    if (!this.playing || !this.ctx || !this.src || !this.gain) {
+      this.playing = false
+      return
+    }
+    this.paused = this.position()
     const t = this.now()
     this.gain.gain.cancelScheduledValues(t)
     this.gain.gain.setValueAtTime(this.gain.gain.value, t)
     this.gain.gain.linearRampToValueAtTime(0, t + 0.008)
-    this.src.stop(t + 0.01)
+    const src = this.src
     this.src = null
-    this.pending = null
+    src.stop(t + 0.01)
+    this.next = null
     this.playing = false
   }
 
-  private stopNow() {
-    try {
-      this.src?.stop()
-    } catch {
-      // never started
+  /** Jump to `at` (samples). Playing: restarts there now; stopped: the next play starts there. */
+  async seek(at: number, loop: Region | null) {
+    if (this.info?.mode === 'element') {
+      if (this.el) this.el.currentTime = at / 44100
+      this.paused = at
+      return
     }
-    this.src?.disconnect()
+    if (this.playing) await this.play(at, loop)
+    else this.paused = at
+  }
+
+  /**
+   * Set or clear the loop.
+   * - clear: plays on through to the end, from where it is.
+   * - a region holding the playhead: live loop points, nothing restarts.
+   * - a region elsewhere: jumps there on the next bar line of `grid`, so it lands on the one.
+   * Stopped: the next play starts in the region.
+   */
+  setLoop(loop: Region | null, grid?: { t0: number; bar: number }) {
+    if (this.info?.mode === 'element') {
+      this.elLoop = !!loop
+      if (this.el) this.el.loop = this.elLoop
+      return
+    }
+    if (!this.playing || !this.src || !this.ctx) {
+      if (loop && (this.paused < loop[0] || this.paused >= loop[1])) this.paused = loop[0]
+      return
+    }
+    this.settle()
+    if (this.next) {
+      // a jump is queued and hasn't sounded: retarget it, same moment
+      const when = this.next.when
+      this.src.onended = null
+      this.src.stop()
+      this.src.disconnect()
+      const from = loop ? loop[0] : this.next.from
+      this.src = this.source(from, loop, when)
+      this.next = { when, from, loop }
+      return
+    }
+    const pos = this.position()
+    const now = this.now()
+    if (!loop || (pos >= loop[0] && pos < loop[1] - 64)) {
+      this.src.loop = !!loop
+      if (loop) {
+        this.src.loopStart = loop[0] / this.sampleRate
+        this.src.loopEnd = loop[1] / this.sampleRate
+      }
+      this.seg = { when: now, from: pos, loop }
+      return
+    }
+    let wait = (this.seg.loop?.[1] ?? this.length) - pos
+    if (grid && grid.bar > 0) {
+      const k = Math.ceil((pos - grid.t0) / grid.bar + 1e-6)
+      wait = Math.min(wait, grid.t0 + k * grid.bar - pos)
+    }
+    let when = now + wait / this.sampleRate
+    if (when - now < 0.04) when += grid && grid.bar > 0 ? grid.bar / this.sampleRate : 0.04
+    const old = this.src
+    old.onended = null
+    old.stop(when)
+    this.src = this.source(loop[0], loop, when)
+    this.next = { when, from: loop[0], loop }
+  }
+
+  private kill() {
+    if (this.src) {
+      this.src.onended = null
+      try {
+        this.src.stop()
+      } catch {
+        // never started
+      }
+      this.src.disconnect()
+    }
     this.gain?.disconnect()
     this.src = null
   }
 
-  private async playElement() {
-    this.el ??= Object.assign(new Audio(this.url), { loop: true, preload: 'auto' })
+  private async playElement(from: number, loop: boolean) {
+    if (!this.el) {
+      this.el = Object.assign(new Audio(this.url), { preload: 'auto' })
+      this.el.addEventListener('ended', () => {
+        this.playing = false
+        this.paused = 0
+        this.onEnd?.()
+      })
+    }
+    this.el.loop = loop || this.elLoop
     try {
+      if (Math.abs(this.el.currentTime * 44100 - from) > 4410) this.el.currentTime = from / 44100
       await this.el.play()
       this.playing = true
     } catch {
@@ -202,7 +289,7 @@ export class LoopEngine {
   }
 
   dispose() {
-    this.stopNow()
+    this.kill()
     this.el?.pause()
     this.el?.removeAttribute('src')
     this.el = null
