@@ -555,7 +555,6 @@ function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChang
         rows={14}
         value={value.bio.join('\n\n')}
         onChange={(b) => onChange({ ...value, bio: b.split(/\n\s*\n/) })}
-        hint='the "worked with" list reads the names from "artists including …, and more" in the bio.'
       />
       <Group title="photo">
         <Upload label="photo" kind="image" value={value.photo.src} onChange={(src) => onChange({ ...value, photo: { ...value.photo, src } })} hint="portrait, 4:5." />
@@ -592,15 +591,8 @@ function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChang
           ))}
         </div>
       </Group>
-      <Group title="worked with">
-        <Field
-          label="extra names (one per line)"
-          textarea
-          rows={Math.max(3, value.extraCredits.length + 1)}
-          value={value.extraCredits.join('\n')}
-          onChange={(t) => onChange({ ...value, extraCredits: t.split('\n') })}
-          hint="added after the names from the bio."
-        />
+      <Group title="worked with" hint="the artist names on /about, in this order. empty = the built-in names.">
+        <NameList value={value.workedWith} onChange={(workedWith) => onChange({ ...value, workedWith })} />
         <Field
           label='genius link ("+ many more")'
           type="url"
@@ -611,6 +603,42 @@ function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChang
           hint="empty = plain text, no link."
         />
       </Group>
+    </>
+  )
+}
+
+function NameList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [added, setAdded] = useState(-1)
+  return (
+    <>
+      <ol className="grid gap-3">
+        {value.map((name, i) => (
+          <li key={i} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[2rem_minmax(0,1fr)_auto]">
+            <span className="t-small text-dim tabular-nums">{String(i + 1).padStart(2, '0')}</span>
+            <input
+              value={name}
+              aria-label={`artist ${i + 1}`}
+              placeholder="artist name"
+              autoFocus={i === added}
+              onChange={(e) => onChange(value.map((n, j) => (j === i ? e.target.value : n)))}
+              className="field mt-0"
+            />
+            <div className="col-start-2 sm:col-start-3">
+              <ItemControls noun="name" index={i} length={value.length} onMove={(a, b) => onChange(move(value, a, b))} onRemove={() => onChange(value.filter((_, j) => j !== i))} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <button
+        type="button"
+        className="btn-line justify-self-start"
+        onClick={() => {
+          setAdded(value.length)
+          onChange([...value, ''])
+        }}
+      >
+        + add name
+      </button>
     </>
   )
 }

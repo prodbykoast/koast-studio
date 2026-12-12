@@ -10,7 +10,7 @@ What it edits:
 | beats | BeatStars store id, bulk deals line, the 4 license tiers (name, description, features) |
 | music | subtitle, releases (add / remove / reorder, title, artist, youtube link, cover upload), Apple Music playlist name + link |
 | sounds | kits (add / remove / reorder; name, type, price, cover upload, BeatStars link, description, contents, total line), "sounds heard on" songs (song, artist, kit, youtube link, cover upload) |
-| about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, extra "worked with" names, Genius link |
+| about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, "worked with" names (add / remove / reorder; empty = built-in list), Genius link |
 | contact | form destination email (never shown on the site), instagram / tiktok / youtube links |
 | settings | favicon (upload), which socials show in the footer + their links |
 

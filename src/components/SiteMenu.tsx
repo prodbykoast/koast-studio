@@ -4,19 +4,19 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { NAV } from '../links.ts'
 import Logo from './Logo.tsx'
 
-/** Three lines. Lives top-right on every phone page and on the full-screen home at every width. */
+/** Three lines, 28px (bumped from 24 for Cory) in a 48px tap target. Lives top-right on every phone page and on the full-screen home at every width. */
 export function Hamburger() {
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="block">
-      <path d="M3 6.5h18M3 12h18M3 17.5h18" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" className="block">
+      <path d="M3 6.5h18M3 12h18M3 17.5h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   )
 }
 
 function Close() {
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="block">
-      <path d="M5.5 5.5l13 13M18.5 5.5l-13 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" className="block">
+      <path d="M5.5 5.5l13 13M18.5 5.5l-13 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   )
 }
@@ -57,7 +57,7 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
       <button
         ref={toggleRef}
         type="button"
-        className={`icon-btn grid size-12 place-items-center text-bone ${toggleClassName || '-mr-3'}`}
+        className={`icon-btn grid size-12 place-items-center text-bone ${toggleClassName || '-mr-2.5'}`}
         aria-label="open menu"
         aria-expanded={open}
         aria-controls="site-menu"
@@ -79,7 +79,7 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
               <Logo />
               <button
                 type="button"
-                className="icon-btn -mr-3 grid size-12 place-items-center text-bone"
+                className="icon-btn -mr-2.5 grid size-12 place-items-center text-bone"
                 aria-label="close menu"
                 onClick={() => {
                   setOpen(false)

@@ -210,6 +210,7 @@ export function ItemControls({ index, length, onMove, onRemove, noun }: { index:
       <button
         type="button"
         className="btn-line admin-mini"
+        aria-label={`remove ${noun} ${n}`}
         onClick={() => {
           if (window.confirm(`remove ${noun} ${n}? it's gone from the site once you save.`)) onRemove()
         }}

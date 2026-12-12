@@ -13,24 +13,17 @@ const SYNC = [
   { key: 'nba2k', src: '/assets/sync/nba-2k.svg', alt: 'NBA 2K', w: 3668, h: 2400, scale: 1.5 },
 ] as const
 
-function namesIn(bio: string[]) {
-  const m = bio.join(' ').match(/artists including (.+?), and more/i)
-  return m ? m[1].split(/,\s*/).filter(Boolean) : []
-}
-function workedWith(bio: string[], extra: string[]) {
-  // the names are read from the bio sentence; if an edited bio drops that wording, keep the
-  // built-in list instead of silently shrinking to the extras
-  const found = namesIn(bio)
-  const names = found.length ? found : namesIn(DEFAULTS.about.bio)
-  const more = extra.map((n) => n.trim()).filter(Boolean)
-  return [...names, ...more.filter((n, i) => !names.includes(n) && more.indexOf(n) === i)]
+/** The saved names, trimmed and de-duplicated; an empty list falls back to the built-in names. */
+function namesFrom(list: string[]) {
+  const names = list.map((n) => n.trim()).filter((n, i, all) => n && all.indexOf(n) === i)
+  return names.length ? names : DEFAULTS.about.workedWith
 }
 
 export default function About() {
   usePageTitle('about')
   const { about } = useContent()
   const BIO = about.bio.filter((p) => p.trim())
-  const artists = workedWith(BIO, about.extraCredits)
+  const artists = namesFrom(about.workedWith)
   const stats = about.stats.filter((p) => p.big.trim())
   const sync = SYNC.filter((l) => about.sync[l.key])
   const genius = /^https?:\/\//i.test(about.geniusUrl.trim()) ? about.geniusUrl.trim() : ''

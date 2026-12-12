@@ -17,7 +17,7 @@ Until all of that is live, `/admin` can't log in and the public site runs on the
 | beats list | nothing needed: it's live from BeatStars |
 | music | subtitle, releases (title, artist, YouTube link, cover upload, add/remove/reorder), Apple Music playlist name + link |
 | sounds | kits (name, type, price, cover upload, BeatStars link, description, contents, total; add/remove/reorder) and "sounds heard on" songs (song, artist, kit, YouTube link, cover upload) |
-| about | bio, photo (upload, alt, credit), stats (number + label), sync logo toggles, extra credit names, Genius link (the dead tiles editor is gone) |
+| about | bio, photo (upload, alt, credit), stats (number + label), sync logo toggles, "worked with" names (add/remove/reorder), Genius link (the dead tiles editor is gone) |
 | contact | form destination email, instagram / tiktok / youtube links |
 | footer | which socials show + their links, favicon |
 
@@ -27,7 +27,7 @@ Still hardcoded (copy, not content Cory changes): page headings, the contact pag
 
 1. **Sounds**: kits editor + "sounds heard on" editor. Song cover upload covers the missing artwork case.
 2. **Music**: subtitle, Apple Music playlist name + link (a non-music.apple.com link is flagged and falls back to a plain link).
-3. **About**: stats, extra credit names, Genius link, sync logo toggles. Tiles editor removed.
+3. **About**: stats, "worked with" names (add / remove / reorder), Genius link, sync logo toggles. Tiles editor removed.
 4. **Beats**: bulk deals line. License price field removed.
 5. **Home**: poster image for an uploaded video.
 

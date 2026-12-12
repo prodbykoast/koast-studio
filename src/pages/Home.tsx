@@ -66,7 +66,7 @@ export default function Home() {
     >
       <SiteMenu
         className="absolute top-0 right-0 z-30"
-        toggleClassName="mt-[calc(env(safe-area-inset-top)+8px)] mr-[calc(var(--gutter)-12px)]"
+        toggleClassName="mt-[calc(env(safe-area-inset-top)+8px)] mr-[calc(var(--gutter)-10px)]"
       />
       <video
         key={home.video}

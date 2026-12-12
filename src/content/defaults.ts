@@ -19,7 +19,7 @@ export type SiteContent = {
   beats: { storeId: string; bulkDeals: string; tiers: Tier[] }
   music: { subtitle: string; releases: Release[]; playlistName: string; playlistUrl: string }
   sounds: { kits: Kit[]; credits: Credit[] }
-  about: { bio: string[]; photo: Photo & { caption: string }; stats: Stat[]; sync: SyncLogos; extraCredits: string[]; geniusUrl: string }
+  about: { bio: string[]; photo: Photo & { caption: string }; stats: Stat[]; sync: SyncLogos; workedWith: string[]; geniusUrl: string }
   contact: { email: string; socials: Social[] }
   settings: { favicon: string; footerSocials: FooterSocial[] }
 }
@@ -143,9 +143,9 @@ export const DEFAULTS: SiteContent = {
       { big: 'Gold', label: 'RIAA certified' },
     ],
     sync: { netflix: true, hbomax: true, nba2k: true },
-    // added after the names the bio lists ("artists including ..., and more").
-    // Shordie Shordie: from the music page. Yhung T.O. left out on purpose (he's in SOB x RBE).
-    extraCredits: ['Shordie Shordie'],
+    // "worked with" on /about: the names the bio lists, plus Shordie Shordie from the music page.
+    // Yhung T.O. left out on purpose (he's in SOB x RBE). Editable in /admin; an empty list falls back to this.
+    workedWith: ['Roddy Ricch', 'E-40', 'YG', 'PnB Rock', 'K CAMP', 'SOB X RBE', '03 Greedo', 'Shordie Shordie'],
     geniusUrl: 'https://genius.com/artists/Koast/songs',
   },
   sounds: {
