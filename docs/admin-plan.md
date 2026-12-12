@@ -4,9 +4,9 @@ Goal: Cory runs the whole site himself from `koast.studio/admin`, no developer a
 
 ## 1. Where it stands today
 
-The admin page and its backend code exist in this repo (`src/admin/`, `functions/`), but nothing on Cloudflare is set up yet:
-no D1 database, no R2 bucket, no `ADMIN_PASSWORD`, and `wrangler.toml` still has `database_id = "REPLACE_WITH_D1_DATABASE_ID"`.
-Until those exist, `/admin` can't log in and the public site runs on the built-in defaults (that is safe: nothing breaks).
+Provisioning in progress: D1 `koast-studio-content` is created, its id is in `wrangler.toml`, and the migration has run.
+Still to do: R2 bucket `koast-studio-media`, the `ADMIN_PASSWORD` secret, then a Wrangler deploy (step 6).
+Until all of that is live, `/admin` can't log in and the public site runs on the built-in defaults (that is safe: nothing breaks).
 
 ### What the admin controls (built: items 1-5 below are done)
 
@@ -49,7 +49,7 @@ Step 4 works with Pages Edit. Do not touch DNS for any of this.
 4. **Password.** Dashboard: Workers & Pages > koast-studio > Settings > Variables and Secrets > Add > type **Secret**,
    name `ADMIN_PASSWORD`, value = a long password Cory keeps in his password manager. Production environment.
    CLI equivalent: `npx wrangler pages secret put ADMIN_PASSWORD --project-name koast-studio`
-5. **Wire it up.** In `wrangler.toml`, replace `REPLACE_WITH_D1_DATABASE_ID` with the ID from step 1, commit. Bindings come
+5. **Wire it up.** Put the ID from step 1 in `wrangler.toml` `database_id` (done: `0e45c2c5-e812-4016-ad80-97b9547f668b`). Bindings come
    from `wrangler.toml` (`DB`, `MEDIA_BUCKET`); don't also add them in the dashboard.
 6. **Deploy with Wrangler** (not dashboard drag-and-drop, which skips the `functions/` folder). From the repo root:
    `npm run build`, then `npx wrangler pages deploy dist --project-name koast-studio --branch main`

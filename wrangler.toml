@@ -13,8 +13,8 @@ compatibility_date = "2025-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "koast-studio-content"
-# Replace with the id printed by `npx wrangler d1 create koast-studio-content`.
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+# Created during provisioning; migrations/0001_site_content.sql already applied.
+database_id = "0e45c2c5-e812-4016-ad80-97b9547f668b"
 migrations_dir = "migrations"
 
 # Admin uploads (video, images, favicon), served at /media/*.
