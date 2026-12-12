@@ -2,12 +2,13 @@ import PageHead from '../components/PageHead.tsx'
 import VideoFacade from '../components/VideoFacade.tsx'
 import { appleMusicEmbed, youtubeId } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
 import { useId, useState } from 'react'
 
 export default function Music() {
-  usePageTitle('music')
+  usePageMeta(PAGES.music)
   const { music, contact } = useContent()
   const RELEASES = music.releases.map((r) => ({ ...r, id: youtubeId(r.url) }))
   const YOUTUBE_URL = contact.socials.find((s) => s.label === 'youtube')?.href || 'https://www.youtube.com/@prodbykoast'

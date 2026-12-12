@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import { useContent } from '../content/ContentContext.tsx'
 import { DEFAULTS } from '../content/defaults.ts'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 
 // Real platform marks as vectors, recoloured to bone (#efe7d6) so they sit with the stats:
 // Netflix wordmark: SVG Logos (Gil Barbara, CC0). HBO Max: Streamline Logos (CC BY 4.0).
@@ -20,7 +21,7 @@ function namesFrom(list: string[]) {
 }
 
 export default function About() {
-  usePageTitle('about')
+  usePageMeta(PAGES.about)
   const { about } = useContent()
   const BIO = about.bio.filter((p) => p.trim())
   const artists = namesFrom(about.workedWith)

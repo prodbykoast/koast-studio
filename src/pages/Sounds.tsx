@@ -5,7 +5,8 @@ import { DEFAULTS, youtubeId, type Kit } from '../content/defaults.ts'
 import { useContent, useContentReady } from '../content/ContentContext.tsx'
 import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
 import NotFound from './NotFound.tsx'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES, kitMeta } from '../seo.ts'
 
 /*
  * /sounds: a MAKE WAVS-style pack grid (cover, name, type, price) plus every "sounds heard on" credit.
@@ -45,7 +46,7 @@ function useCredits(only?: Kit): Row[] {
 }
 
 export default function Sounds() {
-  usePageTitle('sounds')
+  usePageMeta(PAGES.sounds)
   const kits = useKits()
   const credits = useCredits()
   return (
@@ -90,7 +91,7 @@ export function KitPage() {
   const i = kits.findIndex((k) => slugOf(k) === slug)
   const kit = i >= 0 ? kits[i] : undefined
   const credits = useCredits(kit)
-  usePageTitle(kit ? nameOf(kit) : ready ? 'not found' : 'sounds')
+  usePageMeta(kit ? kitMeta(kit) : ready ? PAGES.notFound : null)
   // a kit renamed in /admin only exists once saved content lands: wait before calling it missing
   if (!kit) return ready ? <NotFound /> : <div className="gutter page" aria-busy="true" />
   return (

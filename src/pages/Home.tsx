@@ -5,10 +5,11 @@ import SocialIcons from '../components/SocialIcons.tsx'
 import { DEFAULT_POSTER, DEFAULT_VIDEO } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { gsap, MOTION_OK, useGSAP } from '../motion/gsap.ts'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 
 export default function Home() {
-  usePageTitle()
+  usePageMeta(PAGES.home)
   const { home, contact } = useContent()
   const videoRef = useRef<HTMLVideoElement>(null)
   const heroRef = useRef<HTMLElement>(null)

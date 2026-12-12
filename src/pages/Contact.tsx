@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ScrollTrigger } from '../motion/gsap.ts'
 import PageHead from '../components/PageHead.tsx'
 import { useContent } from '../content/ContentContext.tsx'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 import SocialIcons from '../components/SocialIcons.tsx'
 
 type Fields = { name: string; email: string; message: string }
@@ -19,7 +20,7 @@ function validate(f: Fields) {
 }
 
 export default function Contact() {
-  usePageTitle('contact')
+  usePageMeta(PAGES.contact)
   const { contact } = useContent()
   const SOCIALS = contact.socials.filter((s) => s.href)
   const [fields, setFields] = useState<Fields>(EMPTY)

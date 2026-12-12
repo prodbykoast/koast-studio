@@ -2,12 +2,13 @@ import BeatGrid from '../beats/BeatGrid.tsx'
 import PageHead from '../components/PageHead.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 import { useEffect, useId, useState } from 'react'
 import { useCart } from '../cart/CartContext.tsx'
 
 export default function Beats() {
-  usePageTitle('beats')
+  usePageMeta(PAGES.beats)
   const { beats } = useContent()
   const STORE_URL = beatstarsUrl(beats.storeId)
   const { setStoreUrl } = useCart()

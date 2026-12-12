@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom'
 import PageHead from '../components/PageHead.tsx'
-import { usePageTitle } from '../usePageTitle.ts'
+import { usePageMeta } from '../usePageMeta.ts'
+import { PAGES } from '../seo.ts'
 
 export default function NotFound() {
-  usePageTitle('not found')
+  usePageMeta(PAGES.notFound)
   return (
     <div className="gutter page">
       <PageHead title="not found.">this page doesn't exist.</PageHead>
