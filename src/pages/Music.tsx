@@ -36,7 +36,7 @@ export default function Music() {
                 <VideoFacade id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} />
               ) : r.cover ? (
                 <span className="frame clean block aspect-square">
-                  <img src={r.cover} alt={`${r.artist} - ${r.title} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
+                  <img draggable={false} src={r.cover} alt={`${r.artist} - ${r.title} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
                 </span>
               ) : (
                 <div className="panel aspect-square w-full" aria-hidden="true" />
@@ -103,7 +103,7 @@ function ReleaseRow({ release: r, n }: { release: Release; n: number }) {
     <li className="border-b border-line py-3 last:border-b-0">
       <div className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-4">
         <span className="frame clean block size-14">
-          {r.cover ? <img src={r.cover} alt="" width={1080} height={1080} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : null}
+          {r.cover ? <img draggable={false} src={r.cover} alt="" width={1080} height={1080} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : null}
         </span>
         <div className="min-w-0">
           <h2 className="truncate text-lg leading-tight font-extrabold tracking-[-0.02em]">

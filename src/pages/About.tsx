@@ -39,7 +39,7 @@ export default function About() {
       <div className="grid gap-10 md:grid-cols-12 md:gap-8">
         <figure data-reveal className="md:col-span-5">
           <span className="frame clean block aspect-[4/5]">
-            <img src={about.photo.src} alt={about.photo.alt} width={1277} height={1920} className="h-full w-full object-cover" />
+            <img draggable={false} src={about.photo.src} alt={about.photo.alt} width={1277} height={1920} className="h-full w-full object-cover" />
           </span>
         </figure>
         <div className="md:col-span-6 md:col-start-7 md:self-end">
@@ -47,7 +47,7 @@ export default function About() {
             <p
               key={`${i}-${p.slice(0, 24)}`}
               data-reveal
-              className={i === 0 ? 'about-lead text-bone' : 'mt-6 text-mute'}
+              className={i === 0 ? 'selectable about-lead text-bone' : 'selectable mt-6 text-mute'}
               style={{ maxWidth: 'var(--measure)' }}
             >
               {p}
@@ -69,7 +69,7 @@ export default function About() {
               <li className={`proof ${stats.length ? 'md:border-l md:pl-8' : ''}`}>
                 <span className="sync-logos">
                   {sync.map((l) => (
-                    <img key={l.key} src={l.src} alt={l.alt} width={l.w} height={l.h} loading="lazy" style={{ ['--logo-scale' as string]: l.scale }} />
+                    <img draggable={false} key={l.key} src={l.src} alt={l.alt} width={l.w} height={l.h} loading="lazy" style={{ ['--logo-scale' as string]: l.scale }} />
                   ))}
                 </span>
                 <span className="t-label proof-label">sync featured on</span>

@@ -68,7 +68,7 @@ export default function Home() {
         className="absolute top-0 right-0 z-30"
         toggleClassName="mt-[calc(env(safe-area-inset-top)+8px)] mr-[calc(var(--gutter)-10px)]"
       />
-      <video
+      <video draggable={false}
         key={home.video}
         ref={videoRef}
         className="absolute inset-0 -z-10 h-full w-full bg-ink object-cover"
@@ -87,7 +87,7 @@ export default function Home() {
         {isDefault && <source src="/assets/koast-background.webm" type="video/webm" />}
       </video>
       {still && (
-        <img
+        <img draggable={false}
           key={still}
           src={still}
           alt=""
@@ -107,7 +107,7 @@ export default function Home() {
             the group read a hair left. Count the ® at half weight: axis 514.75, so nudge the image
             (528 - 514.75) / 1056 = 1.25% of its width onto the page axis the buttons share. */}
         <h1 data-enter className="w-[min(80vw,680px)]">
-          <img
+          <img draggable={false}
             src="/assets/koast.studio-logo.png"
             alt="koast.studio"
             width={1056}
@@ -116,12 +116,12 @@ export default function Home() {
             className="h-auto w-full translate-x-[1.25%]"
           />
         </h1>
-        <div data-enter className="relative z-20 mt-10 sm:mt-14">
+        <div data-enter className="relative z-20 mt-[calc(2.5rem-4px)] sm:mt-[calc(3.5rem-4px)]">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
         {/* home-socials balances the logo art's transparent top margin, so the visible group
             (logo ink to icons) has equal space above and below */}
-        <div data-enter className="home-socials mt-8">
+        <div data-enter className="home-socials mt-[calc(2rem+4px)]">
           <SocialIcons socials={socials} />
         </div>
       </div>

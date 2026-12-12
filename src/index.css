@@ -77,7 +77,37 @@
     line-height: 1.55;
     overflow-x: hidden;
   }
+  /* UI is chrome, not a document: no long-press select-all / copy callout on iOS. Real reading text
+     opts back in with .selectable; form fields are always selectable and editable. */
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  img,
+  video,
+  svg {
+    -webkit-user-drag: none;
+  }
+  input,
+  textarea,
+  select,
+  [contenteditable],
+  .selectable,
+  .selectable * {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+  /* chrome never paints a highlight, even if something forces a selection over it */
   ::selection {
+    background: transparent;
+  }
+  input::selection,
+  textarea::selection,
+  [contenteditable]::selection,
+  .selectable::selection,
+  .selectable ::selection {
     background: var(--color-bone);
     color: var(--color-ink);
   }

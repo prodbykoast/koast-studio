@@ -178,7 +178,7 @@ function FeaturedKit({ kit, n }: { kit: Kit; n: number }) {
 function CreditCover({ cover, kit }: { cover: string; kit: Kit | null }) {
   const [failed, setFailed] = useState(false)
   if (!cover || failed) return <KitCover src={kit?.cover ?? ''} lazy />
-  return <img src={cover} alt="" width={640} height={640} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+  return <img draggable={false} src={cover} alt="" width={640} height={640} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
 }
 
 /* Kit artwork. A dropped request (flaky mobile data) retries once with a cache-busting URL; if that
@@ -188,7 +188,7 @@ function KitCover({ src, lazy }: { src: string; lazy?: boolean }) {
   const [tries, setTries] = useState(0)
   if (!src || tries > 1) return <span aria-hidden="true" className="block h-full w-full bg-ink-3" data-cover-failed />
   return (
-    <img
+    <img draggable={false}
       src={tries ? `${src}${src.includes('?') ? '&' : '?'}r=1` : src}
       alt=""
       width={1200}

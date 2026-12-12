@@ -27,7 +27,7 @@ export default function VideoFacade({ id, cover, title }: { id: string; cover: s
       className="facade frame clean group block aspect-square w-full"
     >
       {cover ? (
-        <img src={cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
+        <img draggable={false} src={cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
       ) : null}
       <span className="absolute inset-0 grid place-items-center">
         <span className="play-btn" aria-hidden="true">

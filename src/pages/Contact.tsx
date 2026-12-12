@@ -83,7 +83,7 @@ export default function Contact() {
 
   return (
     <div className="gutter page">
-      <PageHead title="Let's Work.">
+      <PageHead title="Let's Work." selectable>
         for collaborations, custom production, mixing, licensing, placements, or any other inquiries, fill out the form below.
       </PageHead>
 

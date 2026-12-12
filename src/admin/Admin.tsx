@@ -46,7 +46,7 @@ export default function Admin() {
   }
 
   return (
-    <main className="gutter admin mx-auto min-h-dvh max-w-[64rem] pt-[calc(env(safe-area-inset-top)+clamp(32px,1rem+3vw,72px))] pb-24">
+    <main className="gutter admin selectable mx-auto min-h-dvh max-w-[64rem] pt-[calc(env(safe-area-inset-top)+clamp(32px,1rem+3vw,72px))] pb-24">
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div>
           <p className="t-label">koast.studio</p>

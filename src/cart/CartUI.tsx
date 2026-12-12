@@ -177,7 +177,7 @@ export function LicensePicker() {
               const offer = l.offerOnly || (l.exclusive && l.price == null)
               return (
                 <li key={l.id} className="grid min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b border-line py-3">
-                  <div className="min-w-0">
+                  <div className="selectable min-w-0">
                     <p className="font-bold text-bone lowercase">{l.title}</p>
                     <p className="t-small text-mute tabular-nums">{offer ? 'make an offer' : priceText(l.price)}</p>
                   </div>
