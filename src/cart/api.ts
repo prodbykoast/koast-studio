@@ -240,11 +240,61 @@ export async function getCart(): Promise<Cart> {
 const ADD = `mutation addItemToCartV3($contractId: String, $itemId: String!, $recommId: String) { addItem(contractId: $contractId, itemId: $itemId, recommId: $recommId) { ${CART} } }`
 const inCart = (c: Cart, itemId: string, contractId: string) => c.items.some((i) => i.itemId === itemId && i.contractId === contractId)
 
+// ---- cart init ----
+// A guest cart has to exist on BeatStars before it takes an add or a share: the first add of a
+// session failed with "Cart has yet to be initialized." (Cory's phone, Dec 12). BeatStars' own client
+// reads the cart on app start for this. We read it (getCartMini, same Uuid headers) on /beats load and
+// before the first add / remove / checkout, and once more, then retry, if BeatStars still says it's missing.
+
+let initialized = false
+let initializing: Promise<Cart> | null = null
+
+/** Read the cart once per page so BeatStars has it set up. Concurrent callers share one request. */
+export function ensureCart(force = false): Promise<Cart | null> {
+  if (initialized && !force) return Promise.resolve(null)
+  if (force) initializing = null
+  initializing ??= getCart().then(
+    (c) => {
+      initialized = true
+      return c
+    },
+    (e) => {
+      initializing = null
+      throw e
+    },
+  )
+  return initializing.catch((e) => {
+    console.warn('[koast cart] cart init failed', errorRef(e))
+    return null
+  })
+}
+
+const SUMMARY = 'query getCartSummary { cart { quantity sessionId groups { items { itemId contractId } } } }'
+/** Harder re-init after "not initialized": the mini read again plus the summary read BeatStars' own client starts with. */
+async function reinit() {
+  await Promise.allSettled([ensureCart(true), gql('getCartSummary', SUMMARY, {}, 'cart')])
+}
+
+export const notInitialized = (e: unknown) => e instanceof CartError && /(yet to be initiali[sz]ed|not (been )?initiali[sz]ed)/i.test(`${e.message} ${e.ref}`)
+
+/** Run a cart call after init; if BeatStars says the cart isn't initialized, re-init and retry once. */
+async function withCart<T>(label: string, call: () => Promise<T>): Promise<T> {
+  await ensureCart()
+  try {
+    return await call()
+  } catch (e) {
+    if (!notInitialized(e)) throw e
+    console.warn(`[koast cart] ${label}: cart not initialized, re-initializing and retrying once`)
+    await reinit()
+    return await call()
+  }
+}
+
 export async function addItem(itemId: string, contractId: string): Promise<Cart> {
   markUsed()
   const once = async () => toCart((await gql<{ addItem: RawCart }>('addItemToCartV3', ADD, { itemId, contractId }, 'addItem')).addItem)
   try {
-    return await once()
+    return await withCart('addItemToCartV3', once)
   } catch (first) {
     // The add can land even when the reply fails. Check the cart before calling it a failure.
     const now = await getCart().catch(() => null)
@@ -252,8 +302,9 @@ export async function addItem(itemId: string, contractId: string): Promise<Cart>
       console.warn('[koast cart] addItemToCartV3 errored but the item is in the cart', { itemId, contractId, ref: errorRef(first) })
       return now
     }
-    // One retry for a server hiccup (5xx, timeout, network), never for a GraphQL rejection.
-    if (first instanceof CartError && /^(5\d\d|timed out|network error)/.test(first.ref)) {
+    // One retry for a server hiccup (5xx, timeout, network), never for a GraphQL rejection
+    // (an "initialized" failure already had its one retry inside withCart).
+    if (first instanceof CartError && !notInitialized(first) && /^(5\d\d|timed out|network error)/.test(first.ref)) {
       return await once()
     }
     throw first
@@ -261,7 +312,7 @@ export async function addItem(itemId: string, contractId: string): Promise<Cart>
 }
 
 export async function removeItem(itemId: string): Promise<Cart> {
-  const d = await gql<{ removeItem: RawCart }>('removeItemFromCartV3', `mutation removeItemFromCartV3($itemId: String!) { removeItem(itemId: $itemId) { ${CART} } }`, { itemId }, 'removeItem')
+  const d = await withCart('removeItemFromCartV3', () => gql<{ removeItem: RawCart }>('removeItemFromCartV3', `mutation removeItemFromCartV3($itemId: String!) { removeItem(itemId: $itemId) { ${CART} } }`, { itemId }, 'removeItem'))
   return toCart(d.removeItem)
 }
 
@@ -284,10 +335,10 @@ export async function checkoutUrl(): Promise<string> {
   const share = () => gql<{ shareCart?: { fullUrl?: unknown; shortUrl?: unknown } }>('shareCartUrl', 'mutation shareCartUrl { shareCart { fullUrl shortUrl } }', {}, 'shareCart')
   let d
   try {
-    d = await share()
+    d = await withCart('shareCartUrl', share)
   } catch (e) {
     // one retry for a server hiccup, never for a GraphQL rejection
-    if (!(e instanceof CartError && /^(5\d\d|timed out|network error)/.test(e.ref))) throw e
+    if (!(e instanceof CartError && !notInitialized(e) && /^(5\d\d|timed out|network error)/.test(e.ref))) throw e
     d = await share()
   }
   const url = beatstarsUrl(d.shareCart?.fullUrl) ?? beatstarsUrl(d.shareCart?.shortUrl)

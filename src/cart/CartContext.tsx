@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { Beat } from '../beats/feed.ts'
-import { addItem, cartUsed, checkoutUrl, EMPTY_CART, getCart, removeItem, type Cart } from './api.ts'
+import { addItem, cartUsed, checkoutUrl, EMPTY_CART, ensureCart, getCart, removeItem, type Cart } from './api.ts'
 import { CartDrawer, LicensePicker } from './CartUI.tsx'
 
 type Ctx = {
@@ -40,13 +40,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [storeUrl, setStoreUrl] = useState('https://www.beatstars.com/koast')
   const { pathname } = useLocation()
 
-  // Sync the item count once, on /beats, and only for browsers that have used the cart before:
-  // a visitor who never adds anything never talks to BeatStars. A failure just leaves the count at 0.
+  // Initialise the BeatStars guest cart (a cart read, same Uuid) once per page load: on /beats, and on
+  // any page for a browser that has used the cart. Adds wait for it (ensureCart in api.ts), which
+  // stops the first-add "Cart has yet to be initialized." failure. Also syncs the item count.
   const [synced, setSynced] = useState(false)
   useEffect(() => {
-    if (synced || !pathname.startsWith('/beats') || !cartUsed()) return
+    if (synced || !(pathname.startsWith('/beats') || cartUsed())) return
     setSynced(true)
-    getCart().then(setCart, () => {})
+    ensureCart().then((c) => c && setCart(c))
   }, [pathname, synced])
 
   const add = useCallback(async (itemId: string, contractId: string) => {
@@ -64,7 +65,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     () => ({
       cart,
       picking,
-      pick: (b) => setPicking(b),
+      pick: (b) => {
+        setPicking(b)
+        void ensureCart() // warm: the cart is set up while the licenses load, before any add
+      },
       closePicker: () => setPicking(null),
       drawerOpen,
       openDrawer: () => {
