@@ -21,7 +21,8 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
   const bpm = beat.bpm ? `${Math.round(beat.bpm)} bpm` : null
   const price = priceOf(beat)
   const cart = useOptionalCart()
-  const buyClass = active ? 'btn-solid min-h-11 px-3.5 text-sm tabular-nums' : 'btn-line tabular-nums'
+  // price pills are always filled (cream, dark text); press inverts per the motion system
+  const buyClass = 'btn-solid min-h-11 px-3.5 text-sm tabular-nums'
 
   return (
     <div
