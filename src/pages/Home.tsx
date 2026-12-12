@@ -100,14 +100,14 @@ export default function Home() {
       )}
       <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
-      <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
+      <div className="home-group gutter flex flex-1 flex-col items-center justify-center text-center">
         {/* koast.studio-logo-hero.png is the logo trimmed to its ink (crop 38,37 to 1013,294 of the
             1056x332 original, whose ~11% transparent top/bottom margin made the logo-to-pill gap read
             bigger than it was). Same visible size as before: min(80vw,680px) * 975/1056.
             Optical centering: the "koast" letters span x 0-934 of the trim, the ® 935-975. Counting the ®
             at half weight puts the axis at 476.75 vs the image centre 487.5, so nudge (487.5 - 476.75) / 975
             = 1.1% of its width onto the axis the buttons share. */}
-        <h1 data-enter className="w-[min(73.86vw,627.8px)]">
+        <h1 data-enter className="w-(--logo-w)">
           <img draggable={false}
             src="/assets/koast.studio-logo-hero.png"
             alt="koast.studio"
@@ -122,10 +122,10 @@ export default function Home() {
         <div data-enter className="relative z-20 mt-[41px] sm:mt-[44px]">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
-        {/* -mb cancels the icons' tap padding under the glyphs, so the visible group (logo ink to
-            icon glyphs) is what gets centred */}
-        <div data-enter className="home-socials mt-[42px] -mb-[11px]">
-          <SocialIcons socials={socials} />
+        {/* icons justified flush with the logo's "koast.studio" line (see .home-socials). -mb cancels
+            the tap padding under the glyphs, so the visible group (logo ink to glyphs) is what's centred */}
+        <div data-enter className="home-socials mt-10 -mb-[13px]">
+          <SocialIcons socials={socials} justified />
         </div>
       </div>
     </section>

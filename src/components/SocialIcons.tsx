@@ -2,7 +2,7 @@
  * Instagram / TikTok / YouTube as their real marks, drawn in bone (the brand is monochrome:
  * no brand hues). Icon-only links carry an aria-label (web-design-guidelines).
  */
-import type { ReactElement } from 'react'
+import { cloneElement, type ReactElement, type SVGProps } from 'react'
 
 type Social = { label: string; href: string }
 
@@ -26,9 +26,45 @@ const ICONS: Record<string, ReactElement> = {
   ),
 }
 
-export default function SocialIcons({ socials, className = '' }: { socials: Social[]; className?: string }) {
+/* Same marks with viewBoxes trimmed to their ink (measured with getBBox, stroke included) and ~10%
+   smaller than the default set, so a glyph's visible edge is its box edge. Used where the row has
+   to line up with something exactly (home: flush with the logo's "koast.studio"). */
+const TIGHT: Record<string, { viewBox: string; w: number; h: number }> = {
+  instagram: { viewBox: '1.85 1.85 20.3 20.3', w: 18.3, h: 18.3 },
+  tiktok: { viewBox: '1.57 0 20.85 24', w: 18.8, h: 21.6 },
+  youtube: { viewBox: '0 3.6 24 16.8', w: 23.4, h: 16.4 },
+}
+const tight = (label: string) => {
+  const el = ICONS[label] as ReactElement<SVGProps<SVGSVGElement>>
+  const t = TIGHT[label]
+  return cloneElement(el, { viewBox: t.viewBox, width: t.w, height: t.h })
+}
+
+export default function SocialIcons({ socials, className = '', justified = false }: { socials: Social[]; className?: string; justified?: boolean }) {
   const known = socials.filter((s) => s.href && ICONS[s.label.toLowerCase()])
   if (!known.length) return null
+  if (justified) {
+    // three equal columns; the outer glyphs sit flush with the row's padded edges, the middle one
+    // centred, so glyph-to-glyph the row spans exactly its content width. Cells stay >= 44px wide.
+    const last = known.length - 1
+    return (
+      <ul className={`social-justified grid ${className}`} style={{ gridTemplateColumns: `repeat(${known.length}, minmax(0, 1fr))` }} aria-label="follow koast">
+        {known.map((s, i) => (
+          <li key={s.label} className="min-w-0">
+            <a
+              href={s.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={s.label.toLowerCase()}
+              className={`icon-btn flex h-12 w-full items-center text-bone ${i === 0 ? 'justify-start' : i === last ? 'justify-end' : 'justify-center'}`}
+            >
+              {tight(s.label.toLowerCase())}
+            </a>
+          </li>
+        ))}
+      </ul>
+    )
+  }
   return (
     <ul className={`flex items-center gap-2 ${className}`} aria-label="follow koast">
       {known.map((s) => (

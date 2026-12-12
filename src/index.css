@@ -520,6 +520,25 @@
   color: var(--color-bone);
 }
 
+/* home: logo width drives the socials row. In the trimmed logo (975 wide) the "koast.studio" line's
+   ink spans x 288-651, i.e. 37.23% of the logo, centred at 469.5. The logo image is nudged +1.1% of
+   its width, so that line's centre sits (469.5 - 487.5) / 975 + 1.1% = -0.746% of the logo width off
+   the page axis. The row is that width plus 18px of tap padding each side (cells stay >= 44px); the
+   first and last glyphs sit on the padding edge, so glyph to glyph it matches the text. */
+.home-group {
+  --logo-w: min(73.86vw, 627.8px);
+}
+.home-socials .social-justified {
+  width: calc(var(--logo-w) * 0.3723 + 36px);
+  translate: calc(var(--logo-w) * -0.00746) 0;
+}
+.home-socials .social-justified li:first-child a {
+  padding-left: 18px;
+}
+.home-socials .social-justified li:last-child a {
+  padding-right: 18px;
+}
+
 /* icon-only buttons (hamburger, socials): micro tier, 120ms press */
 .icon-btn {
   border-radius: 999px;
