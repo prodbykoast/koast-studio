@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { DESTINATIONS } from '../links.ts'
+import { usingKeyboard } from '../motion/inputModality.ts'
 
 const REDUCED = '(prefers-reduced-motion: reduce)'
 const MAX_ROW = 600
@@ -52,7 +53,9 @@ export default function EnterMenu({ label }: { label: string }) {
   // mounted at the button's width; stretch on the next frame so the transition runs
   useLayoutEffect(() => {
     if (phase !== 'open') return
-    itemRefs.current[startAt.current]?.focus({ preventScroll: true })
+    // keyboard: onto the first (or last) destination. touch/mouse: the row itself, no ring
+    const target = usingKeyboard() ? itemRefs.current[startAt.current] : document.getElementById('enter-split')
+    target?.focus({ preventScroll: true })
     if (stretched) return
     wrapRef.current?.getBoundingClientRect()
     const id = requestAnimationFrame(() => setStretched(true))
@@ -157,7 +160,7 @@ export default function EnterMenu({ label }: { label: string }) {
           <span aria-hidden="true" className="enter-pill-label">
             {label}
           </span>
-          <ul id="enter-split" role="menu" aria-label="enter" onKeyDown={onMenuKey} className="enter-split">
+          <ul id="enter-split" role="menu" aria-label="enter" tabIndex={-1} onKeyDown={onMenuKey} className="enter-split outline-none">
             {DESTINATIONS.map((d, i) => (
               <li key={d.to} role="none" className="min-w-0">
                 <Link

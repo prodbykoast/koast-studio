@@ -85,6 +85,11 @@
     outline: 1px solid var(--color-bone);
     outline-offset: 3px;
   }
+  /* rings are for keyboard users only (see src/motion/inputModality.ts): no outline from a tap,
+     a click, or focus moved by code after one */
+  html:not([data-input="keyboard"]) :focus-visible {
+    outline: none !important;
+  }
   img,
   video {
     display: block;

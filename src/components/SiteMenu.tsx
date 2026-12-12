@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { NavLink, useLocation } from 'react-router-dom'
 import { NAV } from '../links.ts'
+import { usingKeyboard } from '../motion/inputModality.ts'
 import Logo from './Logo.tsx'
 
 /**
@@ -85,7 +86,8 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
   }, [mounted, close])
 
   useEffect(() => {
-    if (shown) firstLinkRef.current?.focus({ preventScroll: true })
+    // keyboard: straight to the first link. touch/mouse: the menu itself (no ring), so nothing looks selected
+    if (shown) (usingKeyboard() ? firstLinkRef.current : sheetRef.current)?.focus({ preventScroll: true })
   }, [shown])
 
   // unmount once the close animation has finished (the timer covers a skipped transitionend)
@@ -119,8 +121,9 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
             role="dialog"
             aria-modal="true"
             aria-label="menu"
+            tabIndex={-1}
             data-shown={shown || undefined}
-            className="menu-sheet fixed inset-0 z-[100] flex flex-col overscroll-contain bg-ink"
+            className="menu-sheet fixed inset-0 z-[100] flex flex-col overscroll-contain bg-ink outline-none"
             style={{ clipPath: clip, WebkitClipPath: clip, paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
             onTransitionEnd={(e) => e.target === e.currentTarget && !shown && setMounted(false)}
           >
