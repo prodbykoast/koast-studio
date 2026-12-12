@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import EnterMenu from '../components/EnterMenu.tsx'
 import SiteMenu from '../components/SiteMenu.tsx'
 import SocialIcons from '../components/SocialIcons.tsx'
@@ -13,6 +13,9 @@ export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   const isDefault = home.video === DEFAULT_VIDEO
+  // The still covers the video until frames actually move. If autoplay is blocked (iOS Low Power
+  // Mode, data saver) it simply stays: a clean still hero, never a play button.
+  const [playing, setPlaying] = useState(false)
 
   // React sets `muted` as a property, not an attribute; some browsers (iOS Safari, strict
   // autoplay policies) then refuse autoplay. Force muted + kick playback explicitly.
@@ -22,12 +25,19 @@ export default function Home() {
     v.muted = true
     v.defaultMuted = true
     v.setAttribute('muted', '')
+    setPlaying(false)
+    const onPlaying = () => setPlaying(true)
+    v.addEventListener('playing', onPlaying)
+    if (!v.paused && v.currentTime > 0) setPlaying(true)
     const play = () => {
       v.play().catch(() => {})
     }
     if (v.readyState >= 2) play()
     else v.addEventListener('canplay', play, { once: true })
-    return () => v.removeEventListener('canplay', play)
+    return () => {
+      v.removeEventListener('canplay', play)
+      v.removeEventListener('playing', onPlaying)
+    }
   }, [home.video])
 
   // Hero entrance: logo, label, actions rise in on ease-out-quint. Reduced motion: no animation.
@@ -64,13 +74,26 @@ export default function Home() {
         loop
         playsInline
         preload="auto"
-        poster={isDefault ? DEFAULT_POSTER : undefined}
+        disablePictureInPicture
+        disableRemotePlayback
+        tabIndex={-1}
         aria-hidden="true"
       >
         <source src={home.video} type="video/mp4" />
         {/* Default video also ships as VP9 WebM: picked only by browsers that can't play H.264 mp4. */}
         {isDefault && <source src="/assets/koast-background.webm" type="video/webm" />}
       </video>
+      {isDefault && (
+        <img
+          src={DEFAULT_POSTER}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          fetchPriority="high"
+          data-hero-still={playing ? 'hidden' : 'shown'}
+          className={`hero-still absolute inset-0 -z-10 h-full w-full object-cover ${playing ? 'opacity-0' : 'opacity-100'}`}
+        />
+      )}
       <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">

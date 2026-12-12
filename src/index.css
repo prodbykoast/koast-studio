@@ -817,3 +817,37 @@ textarea.field-line {
     transform: none !important;
   }
 }
+
+/* Never show the browser's own video UI on the decorative hero (or any control-less video):
+   iOS Safari draws a grey start-playback button when autoplay is blocked (Low Power Mode). */
+/* one rule per pseudo-element: an engine that doesn't know one would drop a whole selector list */
+video:not([controls])::-webkit-media-controls {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+}
+video:not([controls])::-webkit-media-controls-panel {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+}
+video:not([controls])::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+}
+video:not([controls])::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+}
+/* hero still: covers the video until it is actually playing, then fades out */
+.hero-still {
+  pointer-events: none;
+  transition: opacity 500ms var(--ease-out-quint);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-still {
+    transition-duration: 1ms;
+  }
+}
