@@ -1,13 +1,10 @@
-import { NavLink, useLocation } from 'react-router-dom'
+import { NavLink } from 'react-router-dom'
 import { NAV } from '../links.ts'
 import { useContent } from '../content/ContentContext.tsx'
 
 export default function Footer() {
-  const { settings, about } = useContent()
-  const { pathname } = useLocation()
+  const { settings } = useContent()
   const SOCIALS = settings.footerSocials.filter((s) => s.show && s.href)
-  // photo credit lives here, not as a caption under the photo (one footer line)
-  const credit = pathname === '/about' && about.photo.caption ? about.photo.caption : null
 
   return (
     <footer
@@ -42,7 +39,6 @@ export default function Footer() {
       </div>
       <div className="t-small mt-14 flex flex-wrap justify-between gap-x-6 gap-y-2 border-t border-line pt-6 text-dim lowercase">
         <p>© {new Date().getFullYear()} koast.studio</p>
-        {credit && <p>{credit}</p>}
       </div>
     </footer>
   )

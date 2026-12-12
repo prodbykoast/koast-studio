@@ -38,8 +38,9 @@ export default function About() {
 
       <div className="grid gap-10 md:grid-cols-12 md:gap-8">
         <figure data-reveal className="md:col-span-5">
-          <span className="frame clean block aspect-[4/5]">
+          <span className="frame clean relative block aspect-[4/5]">
             <img draggable={false} src={about.photo.src} alt={about.photo.alt} width={1277} height={1920} className="h-full w-full object-cover" />
+            {about.photo.caption.trim() && <PhotoCredit text={about.photo.caption.trim()} />}
           </span>
         </figure>
         <div className="md:col-span-6 md:col-start-7 md:self-end">
@@ -111,5 +112,29 @@ export default function About() {
         </Link>
       </section>
     </div>
+  )
+}
+
+/** Credit sits on the photo's bottom edge; any @handle links to that Instagram. */
+function PhotoCredit({ text }: { text: string }) {
+  const parts = text.split(/(@[A-Za-z0-9._]+)/)
+  return (
+    <span className="photo-credit t-small lowercase">
+      {parts.map((part, i) =>
+        /^@[A-Za-z0-9._]+$/.test(part) ? (
+          <a
+            key={i}
+            href={`https://instagram.com/${part.slice(1)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${part} on instagram (opens in a new tab)`}
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </span>
   )
 }

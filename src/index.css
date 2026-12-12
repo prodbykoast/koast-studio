@@ -302,6 +302,25 @@
   .frame img {
     transition: transform 400ms var(--ease-out-quint);
   }
+  /* photo credit on the image's bottom edge: a soft ink fade keeps it readable on any photo */
+  .photo-credit {
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: 2.5rem 0.875rem 0.375rem;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.55), transparent);
+    color: color-mix(in srgb, var(--color-bone) 78%, transparent);
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+    pointer-events: none;
+  }
+  .photo-credit a {
+    display: inline-block;
+    padding-block: 0.6rem; /* tap height without a visible box */
+    color: var(--color-bone);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--color-bone) 40%, transparent);
+    text-underline-offset: 3px;
+    pointer-events: auto;
+  }
 
   /* round only for play buttons */
   .play-btn {

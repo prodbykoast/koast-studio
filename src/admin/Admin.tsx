@@ -673,7 +673,7 @@ function AboutEditor({ value, onChange }: { value: SiteContent['about']; onChang
         <Upload label="photo" kind="image" value={value.photo.src} onChange={(src) => onChange({ ...value, photo: { ...value.photo, src } })} hint="portrait, 4:5." />
         <Pair>
           <Field label="photo description (for screen readers)" value={value.photo.alt} onChange={(alt) => onChange({ ...value, photo: { ...value.photo, alt } })} />
-          <Field label="photo credit (footer)" value={value.photo.caption} onChange={(caption) => onChange({ ...value, photo: { ...value.photo, caption } })} />
+          <Field label="photo credit (on the photo)" value={value.photo.caption} onChange={(caption) => onChange({ ...value, photo: { ...value.photo, caption } })} />
         </Pair>
       </Group>
       <Group title="stats" hint="big number + what it means. biggest first.">
