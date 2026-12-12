@@ -1,3 +1,4 @@
+import { playUrl } from './audio.ts'
 import { Link } from 'react-router-dom'
 import Artwork from './Artwork.tsx'
 import type { Beat } from './feed.ts'
@@ -23,38 +24,58 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
   const price = priceOf(beat)
   const cart = useOptionalCart()
   // price pills are always filled (cream, dark text); press inverts per the motion system
-  const buyClass = 'btn-solid min-h-11 px-3.5 text-sm tabular-nums'
+  const buyClass = 'btn-solid relative z-[38] min-h-11 px-3.5 text-sm tabular-nums'
 
   return (
     <div
       data-active={active || undefined}
       data-playing={isPlaying || undefined}
-      className="beat-row grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line py-3 sm:grid-cols-[64px_minmax(0,1fr)_auto] sm:gap-x-4 lg:grid-cols-[28px_56px_minmax(0,2.4fr)_64px_84px_minmax(0,1.4fr)_minmax(0,2fr)_auto] lg:gap-x-5"
+      className="beat-row relative grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line py-3 sm:grid-cols-[64px_minmax(0,1fr)_auto] sm:gap-x-4 lg:grid-cols-[28px_56px_minmax(0,2.4fr)_64px_84px_minmax(0,1.4fr)_minmax(0,2fr)_auto] lg:gap-x-5"
     >
       <span className="hidden text-sm text-dim tabular-nums lg:block">{String(index + 1).padStart(2, '0')}</span>
 
-      <button
-        type="button"
-        onClick={() => toggle(beat)}
-        aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
-        aria-pressed={isPlaying}
-        className="facade group relative block aspect-square w-full"
-      >
-        <Artwork src={beat.artwork} className="h-full w-full" />
-        <span
-          className={`clean absolute inset-0 grid place-items-center rounded-[6px] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`}
+      {href ? (
+        // cover is part of the card link (below); only the disc plays
+        <div className="facade group relative block aspect-square w-full">
+          <Artwork src={beat.artwork} className="h-full w-full" />
+          <span className={`clean pointer-events-none absolute inset-0 rounded-[6px] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`} />
+          <button
+            type="button"
+            onClick={() => toggle(beat)}
+            aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
+            aria-pressed={isPlaying}
+            className="row-play absolute top-1/2 left-1/2 z-[38] grid h-11 w-11 -translate-x-1/2 -translate-y-1/2 place-items-center"
+          >
+            <span className="play-btn play-btn--sm">
+              <PlayGlyph playing={isPlaying} size={11} />
+            </span>
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => toggle(beat)}
+          aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
+          aria-pressed={isPlaying}
+          className="facade group relative block aspect-square w-full"
         >
-          <span className="play-btn play-btn--sm">
-            <PlayGlyph playing={isPlaying} size={11} />
+          <Artwork src={beat.artwork} className="h-full w-full" />
+          <span
+            className={`clean absolute inset-0 grid place-items-center rounded-[6px] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`}
+          >
+            <span className="play-btn play-btn--sm">
+              <PlayGlyph playing={isPlaying} size={11} />
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+      )}
 
       <div className="min-w-0">
         <p className="truncate text-base leading-tight font-bold tracking-[-0.01em] text-bone" title={beat.title}>
-          {/* the name opens the beat's own page; play and buy stay right here in the row */}
+          {/* the card opens the beat's own page (the link stretches over the row); play, tags,
+              the waveform and buy sit above it and stay right here */}
           {href ? (
-            <Link to={href} className="beat-link">
+            <Link to={href} className="beat-link card-link" data-testid="card-link">
               {name}
             </Link>
           ) : (
@@ -66,7 +87,7 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
           {[bpm, beat.key].filter(Boolean).join(' · ') || ' '}
         </p>
         {beat.tags.length > 0 && (
-          <ul className="chip-group mt-2 flex gap-1.5 overflow-hidden lg:hidden" aria-label={`tags for ${name}`}>
+          <ul className="chip-group relative z-[38] mt-2 flex w-fit max-w-full gap-1.5 overflow-hidden lg:hidden" aria-label={`tags for ${name}`}>
             {beat.tags.slice(0, 2).map((t) => (
               <li key={t} className="min-w-0 shrink">
                 <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
@@ -78,15 +99,15 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
 
       <span className="t-small hidden text-mute tabular-nums lg:block">{bpm ?? ''}</span>
       <span className="t-small hidden text-mute lg:block">{beat.key ?? ''}</span>
-      <ul className="chip-group hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
+      <ul className="chip-group relative z-[38] hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
         {beat.tags.slice(0, 2).map((t) => (
           <li key={t} className="min-w-0">
             <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
           </li>
         ))}
       </ul>
-      <div className="hidden lg:block">
-        <Waveform src={beat.preview} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r)} className="h-9" />
+      <div className="relative z-[38] hidden lg:block">
+        <Waveform src={playUrl(beat)} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r)} className="h-9" />
       </div>
 
       {cart ? (

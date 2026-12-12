@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { DEFAULTS } from './src/content/defaults.ts'
 import { fetchBeats, type Beat } from './src/beats/feed.ts'
-import { slugMap } from './src/beats/catalog.ts'
+import { related, slugMap } from './src/beats/catalog.ts'
 import { beatGraph, beatMeta, kitGraph, kitMeta, musicGraph, PAGES, SITE, type PageMeta } from './src/seo.ts'
 import { embedBeat, renderHead } from './src/seoHtml.ts'
 
@@ -64,7 +64,7 @@ function seo(): Plugin {
             file: `beats/${slug}.html`,
             page: beatMeta(b, slug),
             graphs: [beatGraph(b, slug)],
-            extra: embedBeat({ slug, beat: b }),
+            extra: embedBeat({ slug, beat: b, related: related(b, beats, 5).map((r) => ({ slug: slugs.get(r.id), beat: r })) }),
             lastmod: b.released ? new Date(b.released > 1e12 ? b.released : b.released * 1000).toISOString().slice(0, 10) : undefined,
           }
         }),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { playUrls } from '../audio.ts'
 import type { Beat } from '../feed.ts'
 import PlayGlyph from '../PlayGlyph.tsx'
 import { usePlayer } from '../player.tsx'
@@ -17,7 +18,9 @@ const WAVE = 64
 export type DeckApi = { toggle: () => void; playing: boolean }
 
 export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: string; onApi?: (api: DeckApi) => void }) {
-  const engine = useMemo(() => new LoopEngine(beat.preview), [beat.preview])
+  // keyed on the strings: the beat object is swapped when the catalog lands; the audio must not be
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const engine = useMemo(() => new LoopEngine(playUrls(beat)), [beat.id, beat.preview])
   const [info, setInfo] = useState<LoopInfo | null>(null)
   const [len, setLen] = useState<Len>('off')
   const [start, setStart] = useState(0) // first bar of the section

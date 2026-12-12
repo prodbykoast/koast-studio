@@ -1,7 +1,7 @@
 // GET /beats/<slug>: the beat's page with its own title, description, canonical, OG/Twitter tags and
 // JSON-LD in the HTML, from the live catalog, so crawlers and link previews see it without JS and a
 // new upload has a page the moment it is in the feed. The body is the normal app (built /beats page).
-import { findBySlug, slugMap } from '../../src/beats/catalog'
+import { findBySlug, related, slugMap } from '../../src/beats/catalog'
 import { beatGraph, beatMeta, PAGES } from '../../src/seo'
 import { embedBeat, renderHead } from '../../src/seoHtml'
 import { getCatalog } from '../_lib/catalog'
@@ -30,9 +30,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params, w
     const { beats, source } = await getCatalog(env, waitUntil, url.origin)
     const beat = findBySlug(beats, slug)
     if (!beat) return html(renderHead(template, { ...PAGES.notFound, path: url.pathname }), 404, source)
-    const canonical = slugMap(beats).get(beat.id)!
+    const slugs = slugMap(beats)
+    const canonical = slugs.get(beat.id)!
     if (canonical !== slug) return Response.redirect(new URL(`/beats/${canonical}`, url.origin).toString(), 301)
-    return html(renderHead(template, beatMeta(beat, canonical), { graphs: [beatGraph(beat, canonical)], extra: embedBeat({ slug: canonical, beat }) }), 200, source)
+    return html(renderHead(template, beatMeta(beat, canonical), { graphs: [beatGraph(beat, canonical)], extra: embedBeat({ slug: canonical, beat, related: related(beat, beats, 5).map((r) => ({ slug: slugs.get(r.id), beat: r })) }) }), 200, source)
   } catch (e) {
     // no catalog at all: hand over the built page (prerendered at deploy) or the app shell
     console.warn('[beats/slug] catalog unavailable', e)

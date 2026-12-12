@@ -1,3 +1,4 @@
+import { playUrl } from './audio.ts'
 import { useEffect, useRef } from 'react'
 import Artwork from './Artwork.tsx'
 import { priceOf, splitTitle } from './format.ts'
@@ -60,7 +61,7 @@ export default function NowPlaying({ storeUrl }: { storeUrl: string }) {
           {sub && <p className="t-small truncate text-dim">{sub}</p>}
         </div>
         <div className="col-span-3 row-start-2 md:col-span-1 md:col-start-3 md:row-start-1">
-          <Waveform src={beat.preview} title={name} peaks={beat.peaks} active progress={progress} onSeek={(r) => seek(beat, r)} className="h-8 md:h-10" />
+          <Waveform src={playUrl(beat)} title={name} peaks={beat.peaks} active progress={progress} onSeek={(r) => seek(beat, r)} className="h-8 md:h-10" />
         </div>
         <div className="flex items-center gap-2 md:col-start-4">
           <button

@@ -21,12 +21,16 @@ import NotFound from './NotFound.tsx'
 
 const tagHref = (t: string) => `/beats?${toParams({ ...EMPTY, tag: [t] })}`
 
-/** Beat data the server (functions/beats/[slug].ts) or the prerendered page put in <head>. */
-function embedded(slug: string): Beat | null {
+type Embedded = { beat: Beat; related: { slug: string; beat: Beat }[] }
+
+/** Beat data (and its related beats) the server or the prerendered page put in <head>. */
+function embedded(slug: string): Embedded | null {
   try {
     const el = document.getElementById('koast-beat')
-    const data = el ? (JSON.parse(el.textContent ?? 'null') as { slug?: string; beat?: Beat } | null) : null
-    return data?.slug === slug && data.beat?.id ? cleanBeat(data.beat) : null
+    const data = el ? (JSON.parse(el.textContent ?? 'null') as { slug?: string; beat?: Beat; related?: { slug?: string; beat?: Beat }[] } | null) : null
+    if (data?.slug !== slug || !data.beat?.id) return null
+    const rel = (data.related ?? []).filter((r): r is { slug: string; beat: Beat } => !!r?.slug && !!r.beat?.id).map((r) => ({ slug: r.slug, beat: cleanBeat(r.beat) }))
+    return { beat: cleanBeat(data.beat), related: rel }
   } catch {
     return null
   }
@@ -43,9 +47,14 @@ export default function BeatPage() {
   const cat = useCatalog()
   const all = useMemo(() => (cat.status === 'ready' ? cat.catalog.beats : []), [cat])
   const first = useMemo(() => embedded(slug), [slug])
-  const beat = useMemo(() => findBySlug(all, slug) ?? first, [all, slug, first])
-  const slugs = useMemo(() => slugMap(all), [all])
-  const more = useMemo(() => (beat && all.length ? related(beat, all, 5) : []), [beat, all])
+  const beat = useMemo(() => findBySlug(all, slug) ?? first?.beat ?? null, [all, slug, first])
+  // related: from the full catalog once it's here; until then (or if it never loads) the server's list
+  const slugs = useMemo(() => {
+    const m = slugMap(all)
+    for (const r of first?.related ?? []) if (!m.has(r.beat.id)) m.set(r.beat.id, r.slug)
+    return m
+  }, [all, first])
+  const more = useMemo(() => (beat && all.length ? related(beat, all, 5) : (first?.related ?? []).map((r) => r.beat)), [beat, all, first])
 
   usePageMeta(beat ? beatMeta(beat, slug) : cat.status === 'loading' ? null : PAGES.notFound)
 

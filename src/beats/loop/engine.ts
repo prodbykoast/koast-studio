@@ -20,6 +20,10 @@ export type Region = [number, number]
 type Seg = { when: number; from: number; loop: Region | null }
 type Nav = Navigator & { audioSession?: { type: string } }
 
+// 50ms of silence. On iOS without navigator.audioSession, playing any media element inside the tap
+// moves the page into the "playback" audio category, so Web Audio isn't muted by the ringer switch.
+const SILENCE = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//NwwAAAAAAAAAAAAEluZm8AAAAPAAAABAAAAR8Aubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm50dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0ejo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6Oj/////////////////////////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQCcQAAAAAAAAEfOUAvBwAAAAAAAAAAAAAAAAD/8xDEAAAAA0gAAAAATEFNRTMuMTAwVVVVVf/zEsQNAAADSAAAAABVVVVVVVVVVVVVVVVVVf/zEMQbAAADSAAAAABVVVVVVVVVVVVVVVVV//MQxCgAAANIAAAAAFVVVVVVVVVVVVVVVVU='
+
 export class LoopEngine {
   private ctx: AudioContext | null = null
   private buffer: AudioBuffer | null = null
@@ -30,34 +34,54 @@ export class LoopEngine {
   private next: Seg | null = null // a jump scheduled on the audio clock
   private paused = 0 // position while stopped, samples
   private elLoop = false
+  private unlocked = false
   info: LoopInfo | null = null
   playing = false
   /** called when a play-through reaches the end */
   onEnd: (() => void) | null = null
 
-  constructor(private url: string) {}
+  private url: string
+  constructor(private urls: string[]) {
+    this.url = urls[0] ?? ''
+  }
 
   /** Fetch + decode + measure the bar grid. Safe to call before any user gesture. */
   async load(bpm: number | null, signal?: AbortSignal): Promise<LoopInfo> {
-    try {
-      const res = await fetch(this.url, { mode: 'cors', signal })
-      if (!res.ok) throw new Error(`preview ${res.status}`)
-      const data = await res.arrayBuffer()
-      this.buffer = await this.context().decodeAudioData(data)
-      const chans = Array.from({ length: this.buffer.numberOfChannels }, (_, i) => this.buffer!.getChannelData(i))
-      const grid = analyze(chans, this.buffer.sampleRate, bpm)
-      this.info = { mode: 'buffer', grid, duration: this.buffer.duration }
-    } catch (e) {
-      if (signal?.aborted) throw e
-      this.info = { mode: 'element', reason: e instanceof Error ? e.message : 'preview unavailable' }
+    let why = 'preview unavailable'
+    for (const url of this.urls) {
+      try {
+        const res = await fetch(url, { mode: 'cors', signal })
+        if (!res.ok) throw new Error(`preview ${res.status}`)
+        const data = await res.arrayBuffer()
+        this.buffer = await this.decode(data)
+        this.url = url
+        const chans = Array.from({ length: this.buffer.numberOfChannels }, (_, i) => this.buffer!.getChannelData(i))
+        const grid = analyze(chans, this.buffer.sampleRate, bpm)
+        this.info = { mode: 'buffer', grid, duration: this.buffer.duration }
+        return this.info
+      } catch (e) {
+        if (signal?.aborted) throw e
+        why = e instanceof Error ? e.message : why
+      }
     }
+    this.url = this.urls[0] ?? ''
+    this.info = { mode: 'element', reason: why }
     return this.info
+  }
+
+  /** decodeAudioData, promise or (old WebKit) callback form */
+  private decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    const ctx = this.context()
+    return new Promise((resolve, reject) => {
+      const p = ctx.decodeAudioData(data, resolve, reject) as Promise<AudioBuffer> | undefined
+      p?.then(resolve, reject)
+    })
   }
 
   private context() {
     if (!this.ctx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      this.ctx = new Ctx({ latencyHint: 'playback' })
+      this.ctx = new Ctx()
     }
     return this.ctx
   }
@@ -67,6 +91,12 @@ export class LoopEngine {
     if (this.info?.mode === 'element') return
     const nav = navigator as Nav // play through the ringer switch, like any media
     if (nav.audioSession) nav.audioSession.type = 'playback'
+    else if (!this.unlocked && /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) {
+      const a = new Audio(SILENCE)
+      a.setAttribute('playsinline', '')
+      void a.play().catch(() => {})
+    }
+    this.unlocked = true
     const ctx = this.context()
     if (ctx.state !== 'running') void ctx.resume()
   }
@@ -153,7 +183,9 @@ export class LoopEngine {
     if (!this.ctx || !this.buffer) return
     const nav = navigator as Nav // iOS: play through the ringer switch, like any media
     if (nav.audioSession) nav.audioSession.type = 'playback'
-    if (this.ctx.state !== 'running') await this.ctx.resume()
+    // iOS can leave resume() pending ("interrupted" after a call): don't wait on it forever; a source
+    // scheduled on a suspended context simply starts when the context runs
+    if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 250))])
     this.kill()
     if (loop && (from < loop[0] || from >= loop[1])) from = loop[0]
     if (from >= this.buffer.length - 1) from = 0
@@ -272,6 +304,7 @@ export class LoopEngine {
   private async playElement(from: number, loop: boolean) {
     if (!this.el) {
       this.el = Object.assign(new Audio(this.url), { preload: 'auto' })
+      this.el.setAttribute('playsinline', '')
       this.el.addEventListener('ended', () => {
         this.playing = false
         this.paused = 0

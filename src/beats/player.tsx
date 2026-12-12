@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { playUrls } from './audio.ts'
 import type { Beat } from './feed.ts'
 
 // One shared <audio> for the whole grid: starting a beat stops the previous one.
@@ -44,6 +45,17 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
       setPlaying(false)
       cancelAnimationFrame(raf)
     }
+    // our preview route failed (not deployed, upstream down): the BeatStars URL, once
+    const onError = () => {
+      const next = a.dataset.fallback
+      if (next && a.src !== next) {
+        a.dataset.fallback = ''
+        a.src = next
+        a.play().catch(() => setPlaying(false))
+        return
+      }
+      onPause()
+    }
     const onEnded = () => {
       setPlaying(false)
       setProgress(0)
@@ -52,7 +64,7 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
     a.addEventListener('play', onPlay)
     a.addEventListener('pause', onPause)
     a.addEventListener('ended', onEnded)
-    a.addEventListener('error', onPause)
+    a.addEventListener('error', onError)
     return () => {
       cancelAnimationFrame(raf)
       a.pause()
@@ -60,7 +72,7 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
       a.removeEventListener('play', onPlay)
       a.removeEventListener('pause', onPause)
       a.removeEventListener('ended', onEnded)
-      a.removeEventListener('error', onPause)
+      a.removeEventListener('error', onError)
       audioRef.current = null
     }
   }, [])
@@ -70,7 +82,9 @@ export function BeatPlayerProvider({ children }: { children: ReactNode }) {
       const a = audioRef.current
       if (!a) return null
       if (current !== next.id) {
-        a.src = next.preview
+        const [first, second] = playUrls(next)
+        a.dataset.fallback = second ?? ''
+        a.src = first
         setBeat(next)
         setProgress(0)
       }

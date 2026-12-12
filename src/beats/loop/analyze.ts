@@ -65,35 +65,47 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   const frames = Math.floor((n - WIN) / HOP)
   if (frames < 16) return { ...base, reason: 'preview too short' }
 
-  // broadband transient energy: first difference (favours attacks), windowed
-  const diff = new Float32Array(n)
-  for (let i = 1; i < n; i++) diff[i] = Math.abs(mono[i] - mono[i - 1])
-  // low band (< ~120 Hz): kick and 808, two one-pole lowpasses
-  const low = new Float32Array(n)
-  {
-    const k = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
-    let a = 0, b = 0
-    for (let i = 0; i < n; i++) {
-      a += k * (mono[i] - a)
-      b += k * (a - b)
-      low[i] = Math.abs(b)
-    }
-  }
+  // per frame: broadband transient energy (first difference, favours attacks), low band (< ~120 Hz:
+  // kick and 808, two one-pole lowpasses) and power. Streamed: no full-length scratch arrays.
   const env = new Float32Array(frames)
   const lowEnv = new Float32Array(frames)
   const pow = new Float32Array(frames)
-  for (let f = 0; f < frames; f++) {
+  {
+    const lk = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
+    let la = 0, lb = 0, prev = 0
     let s = 0, l = 0, r = 0
-    const o = f * HOP
-    for (let j = 0; j < WIN; j++) {
-      s += diff[o + j]
-      l += low[o + j]
-      r += mono[o + j] * mono[o + j]
+    // frames overlap (WIN = 4 * HOP): accumulate per hop, then sum 4 hops
+    const hops = Math.floor(n / HOP)
+    const hs = new Float32Array(hops), hl = new Float32Array(hops), hr = new Float32Array(hops)
+    for (let h = 0; h < hops; h++) {
+      s = l = r = 0
+      for (let i = h * HOP; i < (h + 1) * HOP; i++) {
+        const x = mono[i]
+        s += Math.abs(x - prev)
+        prev = x
+        la += lk * (x - la)
+        lb += lk * (la - lb)
+        l += Math.abs(lb)
+        r += x * x
+      }
+      hs[h] = s
+      hl[h] = l
+      hr[h] = r
     }
-    env[f] = s
-    lowEnv[f] = l
-    pow[f] = r
+    const per = WIN / HOP
+    for (let f = 0; f < frames; f++) {
+      let a = 0, b = 0, c = 0
+      for (let j = 0; j < per; j++) {
+        a += hs[f + j]
+        b += hl[f + j]
+        c += hr[f + j]
+      }
+      env[f] = a
+      lowEnv[f] = b
+      pow[f] = c
+    }
   }
+  const diffAt = (i: number) => (i > 0 ? Math.abs(mono[i] - mono[i - 1]) : 0)
   // onset strength: energy jump over the previous ~6ms, relative to the track's average
   const rise = (e: Float32Array) => {
     let mean = 0
@@ -143,20 +155,20 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     const from = Math.max(ms(10) + 1, f * HOP - WIN)
     const to = Math.min(n - ms(5) - 1, f * HOP + WIN * 2)
     let peak = 0
-    for (let i = from; i < to; i++) peak = Math.max(peak, diff[i])
+    for (let i = from; i < to; i++) peak = Math.max(peak, diffAt(i))
     if (peak <= 0) return null
     let at = -1
     for (let i = from; i < to; i++)
-      if (diff[i] >= peak * 0.3) {
+      if (diffAt(i) >= peak * 0.3) {
         at = i
         break
       }
     if (at <= from) return null
     let before = 0
-    for (let i = at - ms(10); i < at; i++) before += diff[i]
+    for (let i = at - ms(10); i < at; i++) before += diffAt(i)
     before /= ms(10)
     let after = 0
-    for (let i = at; i < at + ms(5); i++) after += diff[i]
+    for (let i = at; i < at + ms(5); i++) after += diffAt(i)
     after /= ms(5)
     return after >= 4 * (before + 1e-9) ? at : null
   }
@@ -192,10 +204,13 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   let b = best.beat
   let use = pts
   let residualMs = Infinity
+  let slopeErr = Infinity
   if (pts.length >= 2) {
     ;({ a, b } = fit(pts))
-    // hits off the line (flams, swung hats, a tag) out, refit
-    for (const tol of [ms(3), ms(1)]) {
+    // hits off the line (flams, swing, a tag) out, refit. Kick, clap and hat samples never attack on
+    // the same sample, so the line is fitted loosely; its slope (the tempo) is still exact to a
+    // fraction of a sample per bar over a few hundred beats.
+    for (const tol of [ms(8), ms(4)]) {
       const keep = pts.filter(([k, p]) => Math.abs(p - (a + b * k)) <= tol)
       if (keep.length < 2) break
       use = keep
@@ -203,6 +218,20 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     }
     const r = Math.sqrt(use.reduce((s, [k, p]) => s + (p - (a + b * k)) ** 2, 0) / use.length)
     residualMs = (r / sampleRate) * 1000
+    // standard error of the beat length
+    const km = use.reduce((s, [k]) => s + k, 0) / use.length
+    const sxx = use.reduce((s, [k]) => s + (k - km) ** 2, 0)
+    slopeErr = use.length > 2 && sxx > 0 ? r / Math.sqrt(sxx) : Infinity
+  }
+  // a DAW tempo: the feed's bpm is exact if the measurement agrees with it to within its own error
+  // (or 0.05%); then use it, it's more precise than any measurement. A rounded feed bpm (151.7 -> 152)
+  // won't agree, and the measured tempo stands.
+  const tempoOk = Math.abs(b / beat0 - 1) < 0.003
+  if (tempoOk && (Math.abs(b - beat0) <= Math.max(3 * slopeErr, beat0 * 0.0005))) {
+    const km = use.length ? use.reduce((s, [k]) => s + k, 0) / use.length : 0
+    const pm = use.length ? use.reduce((s, [, p]) => s + p, 0) / use.length : a
+    b = beat0
+    a = pm - b * km
   }
   const beatPos = (k: number) => a + b * k
 
@@ -249,7 +278,21 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   // ---- 3. bar 1 = the first downbeat of the music (a pickup of up to a beat may come before) ----
   let k1 = phase - 4 * Math.ceil((phase + 1) / 4) // a downbeat before the grid start
   while (beatPos(k1) < beatPos(musicK) - b * 1.01 || beatPos(k1) < contentStart - ms(30)) k1 += 4
-  const t0 = beatPos(k1)
+  // the line runs through every instrument's attack; bar 1 sits on the kick: median offset of the
+  // low-end attacks on downbeats, then 2ms earlier so a loop never clips the front of the kick
+  const offs: number[] = []
+  for (let k = k1; k < beats; k += 4) {
+    const want = beatPos(k)
+    const fa = Math.max(4, Math.floor((want - ms(12)) / HOP)), fb = Math.min(frames - 1, Math.ceil((want + ms(12)) / HOP))
+    let bf = -1
+    for (let f = fa; f <= fb; f++) if (lowOnset[f] > 0.5 && (bf < 0 || lowOnset[f] > lowOnset[bf])) bf = f
+    if (bf < 0) continue
+    const p = attack(bf)
+    if (p !== null && Math.abs(p - want) <= ms(12)) offs.push(p - want)
+  }
+  offs.sort((x, y) => x - y)
+  const kickOff = offs.length >= 4 ? offs[Math.floor(offs.length / 2)] : 0
+  const t0 = Math.max(0, beatPos(k1) + kickOff - ms(2))
   const bar = 4 * b
   const bars = Math.max(0, Math.floor((contentEnd - t0) / bar))
 
@@ -259,9 +302,12 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   const loud = [...barLevel].sort((x, y) => x - y)[Math.floor(barLevel.length * 0.75)] ?? 0
   const drop = Math.max(0, barLevel.findIndex((v) => v >= loud * 0.7))
 
-  const enough = use.length >= Math.max(8, Math.ceil(beats * 0.2))
-  const tempoOk = Math.abs(b / beat0 - 1) < 0.002
-  const verified = enough && tempoOk && residualMs <= 0.5 && bars >= 4
+  const enough = use.length >= Math.max(8, Math.ceil(beats * 0.12))
+  // seamless means the loop length is whole bars of the real tempo: the bar length must be known to
+  // well under a millisecond over 16 bars
+  const precise = slopeErr * 4 * 16 <= ms(1) || b === beat0
+  const onGrid = residualMs <= 4
+  const verified = enough && tempoOk && precise && onGrid && bars >= 4
   const reason = verified
     ? null
     : bars < 4

@@ -1337,3 +1337,23 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   flex-shrink: 0;
   transition: color 200ms var(--ease-hover);
 }
+/* grid cards: the beat name's link covers the whole row (cover, name, details), above the art
+   (.clean is 36); play, tags, the waveform and buy are lifted above it (38) */
+.card-link::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 37;
+}
+.beat-row:has(.card-link) {
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .beat-row:has(.card-link:hover) .beat-link {
+    background-size: 100% 1px;
+  }
+  .beat-row:has(.card-link:hover) .frame img,
+  .beat-row:has(.card-link:hover) .facade img {
+    transform: scale(1.025);
+  }
+}
