@@ -16,9 +16,9 @@ const TIMEOUT_MS = 12_000
 export type Money = { amount: number; currency: string }
 export type License = { id: string; title: string; price: number | null; offerOnly: boolean; exclusive: boolean; inCart: boolean }
 export type CartItem = { itemId: string; contractId: string; title: string; artwork: string; price: Money | null; salePrice: Money | null; free: boolean }
-export type Cart = { quantity: number; items: CartItem[]; gross: Money | null; discount: Money | null; net: Money | null; message: string }
+export type Cart = { quantity: number; items: CartItem[]; gross: Money | null; discount: Money | null; serviceFee: Money | null; tax: Money | null; net: Money | null; message: string }
 
-export const EMPTY_CART: Cart = { quantity: 0, items: [], gross: null, discount: null, net: null, message: '' }
+export const EMPTY_CART: Cart = { quantity: 0, items: [], gross: null, discount: null, serviceFee: null, tax: null, net: null, message: '' }
 
 function uuid(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -64,11 +64,39 @@ function markUsed() {
   }
 }
 
-export class CartError extends Error {}
+/** What went wrong, kept short enough to read off a phone screenshot ("ref: 500 · ITEM_NOT_FOUND"). */
+export class CartError extends Error {
+  constructor(
+    message: string,
+    readonly ref = message,
+  ) {
+    super(message)
+  }
+}
 
-async function gql<T>(operationName: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
+type GqlError = { message?: string; path?: unknown; extensions?: { code?: unknown; errorCode?: unknown; statusCode?: unknown; [k: string]: unknown } }
+
+// Logged to the browser console on every failure, so Safari's Web Inspector (or a screenshot of the
+// ref line in the UI) shows exactly what BeatStars said.
+function logFailure(operationName: string, variables: Record<string, unknown>, info: Record<string, unknown>) {
+  console.warn(`[koast cart] ${operationName} failed`, { variables, guest: guestId(), ...info })
+}
+
+function refOf(status: number | null, errors: GqlError[] | undefined, fallback: string): string {
+  const e = errors?.[0]
+  const code = e?.extensions?.errorCode ?? e?.extensions?.code
+  const parts = [status && status !== 200 ? String(status) : '', code ? String(code) : '', e?.message ? String(e.message).slice(0, 80) : '']
+  return parts.filter(Boolean).join(' · ') || fallback
+}
+
+/**
+ * One GraphQL call. `key` is the root field we need: if BeatStars returns it alongside errors
+ * (a partial result, e.g. one nested field failed), the call still counts as done and the errors are logged.
+ */
+async function gql<T>(operationName: string, query: string, variables: Record<string, unknown> = {}, key?: string): Promise<T> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  let status: number | null = null
   try {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
@@ -76,16 +104,37 @@ async function gql<T>(operationName: string, query: string, variables: Record<st
       headers: { 'Content-Type': 'application/json', App: APP, Version: VERSION, Uuid: guestId(), 'bst-session-id': tabId() },
       body: JSON.stringify({ operationName, variables, query }),
     })
-    if (!res.ok) throw new CartError(`beatstars ${res.status}`)
-    const data = (await res.json()) as { data?: T; errors?: { message?: string }[] }
-    if (data.errors?.length || !data.data) throw new CartError(data.errors?.[0]?.message ?? 'no data')
-    return data.data
+    status = res.status
+    const text = await res.text()
+    let body: { data?: Record<string, unknown> | null; errors?: GqlError[] } | null = null
+    try {
+      body = JSON.parse(text)
+    } catch {
+      // not JSON (a gateway or firewall page)
+    }
+    const errors = body?.errors?.length ? body.errors : undefined
+    const data = body?.data ?? null
+    const have = data && (key ? data[key] != null : true)
+    if (res.ok && have && !errors) return data as T
+    if (res.ok && have && errors) {
+      logFailure(operationName, variables, { status, partial: true, errors })
+      return data as T
+    }
+    const ref = refOf(status, errors, `http ${status}`)
+    logFailure(operationName, variables, { status, errors, body: body ?? text.slice(0, 500), requestId: res.headers.get('x-request-id') ?? res.headers.get('x-amzn-requestid') })
+    throw new CartError(errors?.[0]?.message ?? `beatstars ${status}`, ref)
   } catch (e) {
-    throw e instanceof CartError ? e : new CartError(ctrl.signal.aborted ? 'timed out' : 'network error')
+    if (e instanceof CartError) throw e
+    const ref = ctrl.signal.aborted ? 'timed out' : `network error${e instanceof Error && e.message ? ` · ${e.message}` : ''}`
+    logFailure(operationName, variables, { status, error: String(e) })
+    throw new CartError(ref, ref)
   } finally {
     clearTimeout(timer)
   }
 }
+
+/** The short ref to show under an error message. */
+export const errorRef = (e: unknown) => (e instanceof CartError ? e.ref : e instanceof Error ? e.message : String(e))
 
 // ---- licenses (live, per beat) ----
 
@@ -99,7 +148,7 @@ const LICENSES = `query GetLicensesFromTrack($id: String!) {
 
 /** That beat's licenses as BeatStars has them right now: only what exists, with live prices. */
 export async function fetchLicenses(trackId: string): Promise<{ itemId: string; licenses: License[] }> {
-  const d = await gql<{ track?: { id?: string; attachedContracts?: { content?: RawContract[] } } }>('GetLicensesFromTrack', LICENSES, { id: trackId })
+  const d = await gql<{ track?: { id?: string; attachedContracts?: { content?: RawContract[] } } }>('GetLicensesFromTrack', LICENSES, { id: trackId }, 'track')
   const t = d.track
   if (!t?.id) throw new CartError('beat not found')
   const licenses = (t.attachedContracts?.content ?? [])
@@ -144,7 +193,7 @@ export function licenseTitle(contractId: string): string {
 // ---- cart ----
 
 const MONEY = '{ amount currency }'
-const CART = `quantity gross ${MONEY} discount ${MONEY} net ${MONEY}
+const CART = `quantity gross ${MONEY} discount ${MONEY} serviceFee ${MONEY} tax ${MONEY} net ${MONEY}
   event { message bulkDiscountRecommendation { message } }
   groups { items { itemId contractId free price ${MONEY} salePrice ${MONEY} details { title artwork { sizes { small } } } } }`
 
@@ -153,6 +202,8 @@ type RawCart = {
   quantity?: unknown
   gross?: RawMoney
   discount?: RawMoney
+  serviceFee?: RawMoney
+  tax?: RawMoney
   net?: RawMoney
   event?: { message?: unknown; bulkDiscountRecommendation?: { message?: unknown } | null } | null
   groups?: { items?: { itemId?: unknown; contractId?: unknown; free?: unknown; price?: RawMoney; salePrice?: RawMoney; details?: { title?: unknown; artwork?: { sizes?: { small?: unknown } } } }[] }[]
@@ -178,35 +229,73 @@ function toCart(raw: RawCart): Cart {
   )
   const q = Number(raw.quantity)
   const message = String(raw.event?.bulkDiscountRecommendation?.message ?? '').trim()
-  return { quantity: Number.isFinite(q) ? q : items.length, items, gross: money(raw.gross), discount: money(raw.discount), net: money(raw.net), message }
+  return { quantity: Number.isFinite(q) ? q : items.length, items, gross: money(raw.gross), discount: money(raw.discount), serviceFee: money(raw.serviceFee), tax: money(raw.tax), net: money(raw.net), message }
 }
 
 export async function getCart(): Promise<Cart> {
-  const d = await gql<{ cart: RawCart }>('getCartMini', `query getCartMini { cart { ${CART} } }`)
+  const d = await gql<{ cart: RawCart }>('getCartMini', `query getCartMini { cart { ${CART} } }`, {}, 'cart')
   return toCart(d.cart)
 }
 
+const ADD = `mutation addItemToCartV3($contractId: String, $itemId: String!, $recommId: String) { addItem(contractId: $contractId, itemId: $itemId, recommId: $recommId) { ${CART} } }`
+const inCart = (c: Cart, itemId: string, contractId: string) => c.items.some((i) => i.itemId === itemId && i.contractId === contractId)
+
 export async function addItem(itemId: string, contractId: string): Promise<Cart> {
   markUsed()
-  const d = await gql<{ addItem: RawCart }>(
-    'addItemToCartV3',
-    `mutation addItemToCartV3($contractId: String, $itemId: String!, $recommId: String) { addItem(contractId: $contractId, itemId: $itemId, recommId: $recommId) { ${CART} } }`,
-    { itemId, contractId },
-  )
-  return toCart(d.addItem)
+  const once = async () => toCart((await gql<{ addItem: RawCart }>('addItemToCartV3', ADD, { itemId, contractId }, 'addItem')).addItem)
+  try {
+    return await once()
+  } catch (first) {
+    // The add can land even when the reply fails. Check the cart before calling it a failure.
+    const now = await getCart().catch(() => null)
+    if (now && inCart(now, itemId, contractId)) {
+      console.warn('[koast cart] addItemToCartV3 errored but the item is in the cart', { itemId, contractId, ref: errorRef(first) })
+      return now
+    }
+    // One retry for a server hiccup (5xx, timeout, network), never for a GraphQL rejection.
+    if (first instanceof CartError && /^(5\d\d|timed out|network error)/.test(first.ref)) {
+      return await once()
+    }
+    throw first
+  }
 }
 
 export async function removeItem(itemId: string): Promise<Cart> {
-  const d = await gql<{ removeItem: RawCart }>('removeItemFromCartV3', `mutation removeItemFromCartV3($itemId: String!) { removeItem(itemId: $itemId) { ${CART} } }`, { itemId })
+  const d = await gql<{ removeItem: RawCart }>('removeItemFromCartV3', `mutation removeItemFromCartV3($itemId: String!) { removeItem(itemId: $itemId) { ${CART} } }`, { itemId }, 'removeItem')
   return toCart(d.removeItem)
 }
 
-/** BeatStars checkout URL for this guest cart. */
+// Only ever send the visitor to BeatStars (beatstars.com or its bsta.rs short links). A URL that comes
+// back without a scheme ("www.beatstars.com/...", "bsta.rs/...") is read as https.
+function beatstarsUrl(raw: unknown): string | null {
+  const v = typeof raw === 'string' ? raw.trim() : ''
+  if (!v) return null
+  const withScheme = /^https?:\/\//i.test(v) ? v.replace(/^http:/i, 'https:') : v.startsWith('//') ? `https:${v}` : `https://${v}`
+  try {
+    const u = new URL(withScheme)
+    return /(^|\.)(beatstars\.com|bsta\.rs)$/i.test(u.hostname) ? u.href : null
+  } catch {
+    return null
+  }
+}
+
+/** BeatStars checkout URL for this guest cart (same Uuid as the adds, so it's the same cart). */
 export async function checkoutUrl(): Promise<string> {
-  const d = await gql<{ shareCart?: { fullUrl?: unknown; shortUrl?: unknown } }>('shareCartUrl', 'mutation shareCartUrl { shareCart { fullUrl shortUrl } }')
-  const url = String(d.shareCart?.fullUrl ?? d.shareCart?.shortUrl ?? '')
-  // only ever send the visitor to BeatStars (beatstars.com or its bsta.rs short links)
-  if (!/^https:\/\/([a-z0-9-]+\.)*(beatstars\.com|bsta\.rs)(\/|$)/i.test(url)) throw new CartError('no checkout url')
+  const share = () => gql<{ shareCart?: { fullUrl?: unknown; shortUrl?: unknown } }>('shareCartUrl', 'mutation shareCartUrl { shareCart { fullUrl shortUrl } }', {}, 'shareCart')
+  let d
+  try {
+    d = await share()
+  } catch (e) {
+    // one retry for a server hiccup, never for a GraphQL rejection
+    if (!(e instanceof CartError && /^(5\d\d|timed out|network error)/.test(e.ref))) throw e
+    d = await share()
+  }
+  const url = beatstarsUrl(d.shareCart?.fullUrl) ?? beatstarsUrl(d.shareCart?.shortUrl)
+  if (!url) {
+    console.warn('[koast cart] shareCart returned no usable beatstars url', d.shareCart)
+    const got = String(d.shareCart?.fullUrl ?? d.shareCart?.shortUrl ?? 'empty').slice(0, 60)
+    throw new CartError('no checkout url', `no checkout url · ${got}`)
+  }
   return url
 }
 

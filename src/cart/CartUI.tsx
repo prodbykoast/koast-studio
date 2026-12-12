@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Artwork from '../beats/Artwork.tsx'
 import { splitTitle } from '../beats/format.ts'
-import { fetchLicenses, formatMoney, licenseTitle, type CartItem, type License } from './api.ts'
+import { errorRef, fetchLicenses, formatMoney, licenseTitle, type CartItem, type License } from './api.ts'
 import { useCart } from './CartContext.tsx'
 
 /* Bottom sheet on phones, right-hand drawer on desktop: the same shell (and motion) as the filters. */
@@ -67,28 +67,31 @@ function Sheet({ open, onClose, title, children, footer }: { open: boolean; onCl
   )
 }
 
+/** What BeatStars said, small and readable in a phone screenshot. */
+const Ref = ({ value }: { value: string }) => <p className="t-small mt-3 break-words text-dim">ref: {value}</p>
+
 const priceText = (n: number | null) => (n == null ? '' : `$${n.toFixed(2)}`)
 
 /* ---- license picker: that beat's real licenses, fetched live when it opens ---- */
 
-type PickState = { status: 'loading' } | { status: 'ready'; itemId: string; licenses: License[] } | { status: 'failed' }
+type PickState = { status: 'loading' } | { status: 'ready'; itemId: string; licenses: License[] } | { status: 'failed'; ref: string }
 
 export function LicensePicker() {
   const { picking: beat, closePicker, add, cart, openDrawer, storeUrl } = useCart()
   const [state, setState] = useState<PickState>({ status: 'loading' })
   const [busy, setBusy] = useState<string | null>(null)
-  const [addErr, setAddErr] = useState(false)
+  const [addErr, setAddErr] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!beat) return
     let alive = true
     setState({ status: 'loading' })
-    setAddErr(false)
+    setAddErr(null)
     setBusy(null)
     fetchLicenses(beat.id).then(
-      (r) => alive && setState(r.licenses.length ? { status: 'ready', ...r } : { status: 'failed' }),
-      () => alive && setState({ status: 'failed' }),
+      (r) => alive && setState(r.licenses.length ? { status: 'ready', ...r } : { status: 'failed', ref: 'no licenses' }),
+      (e) => alive && setState({ status: 'failed', ref: errorRef(e) }),
     )
     return () => {
       alive = false
@@ -102,13 +105,13 @@ export function LicensePicker() {
 
   const choose = async (itemId: string, l: License) => {
     setBusy(l.id)
-    setAddErr(false)
+    setAddErr(null)
     try {
       await add(itemId, l.id)
       closePicker()
       openDrawer()
-    } catch {
-      setAddErr(true)
+    } catch (e) {
+      setAddErr(errorRef(e))
       setBusy(null)
     }
   }
@@ -156,6 +159,7 @@ export function LicensePicker() {
           <button type="button" onClick={() => setAttempt((n) => n + 1)} className="btn-line mt-3 w-full">
             try again
           </button>
+          <Ref value={state.ref} />
         </div>
       )}
 
@@ -199,6 +203,7 @@ export function LicensePicker() {
               <p className="text-bone lowercase">couldn't add it to the cart.</p>
               <p className="t-small mt-1 text-mute lowercase">try again, or buy it straight on beatstars.</p>
               {fallback}
+              <Ref value={addErr} />
             </div>
           )}
         </>
@@ -212,7 +217,7 @@ export function LicensePicker() {
 export function CartDrawer() {
   const { cart, drawerOpen, closeDrawer, remove, checkout, storeUrl } = useCart()
   const [removing, setRemoving] = useState<string | null>(null)
-  const [err, setErr] = useState<'remove' | 'checkout' | null>(null)
+  const [err, setErr] = useState<{ kind: 'remove' | 'checkout'; ref: string } | null>(null)
   const [going, setGoing] = useState(false)
 
   useEffect(() => {
@@ -230,8 +235,8 @@ export function CartDrawer() {
     setErr(null)
     try {
       await remove(item.itemId)
-    } catch {
-      setErr('remove')
+    } catch (e) {
+      setErr({ kind: 'remove', ref: errorRef(e) })
     } finally {
       setRemoving(null)
     }
@@ -241,8 +246,8 @@ export function CartDrawer() {
     setErr(null)
     try {
       await checkout()
-    } catch {
-      setErr('checkout')
+    } catch (e) {
+      setErr({ kind: 'checkout', ref: errorRef(e) })
       setGoing(false)
     }
   }
@@ -266,6 +271,19 @@ export function CartDrawer() {
                 <span>−{formatMoney(discount)}</span>
               </p>
             )}
+            {(
+              [
+                ['service fee', cart.serviceFee],
+                ['tax', cart.tax],
+              ] as const
+            ).map(([label, m]) =>
+              m && m.amount > 0 ? (
+                <p key={label} className="flex justify-between text-mute lowercase tabular-nums">
+                  <span>{label}</span>
+                  <span>{formatMoney(m)}</span>
+                </p>
+              ) : null,
+            )}
             <p className="flex justify-between text-lg font-bold text-bone lowercase tabular-nums">
               <span>total</span>
               <span>{formatMoney(cart.net)}</span>
@@ -273,13 +291,16 @@ export function CartDrawer() {
             <button type="button" onClick={onCheckout} disabled={going} className="btn-solid w-full" data-autofocus>
               {going ? 'opening checkout…' : 'checkout'}
             </button>
-            {err === 'checkout' ? (
-              <p role="alert" className="t-small text-bone lowercase">
-                couldn't open checkout. try again, or{' '}
-                <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="link-quiet underline">
-                  buy on beatstars ↗
-                </a>
-              </p>
+            {err?.kind === 'checkout' ? (
+              <div role="alert">
+                <p className="t-small text-bone lowercase">
+                  couldn't open checkout. try again, or{' '}
+                  <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="link-quiet underline">
+                    buy on beatstars ↗
+                  </a>
+                </p>
+                <Ref value={err.ref} />
+              </div>
             ) : (
               <p className="t-small text-dim lowercase">secure checkout on beatstars. coupon codes go in there.</p>
             )}
@@ -302,10 +323,11 @@ export function CartDrawer() {
               <CartRow key={`${item.itemId}-${item.contractId}`} item={item} busy={removing === item.itemId} disabled={removing !== null} onRemove={() => onRemove(item)} />
             ))}
           </ul>
-          {err === 'remove' && (
-            <p role="alert" className="t-small mt-4 text-bone lowercase">
-              couldn't remove it. try again.
-            </p>
+          {err?.kind === 'remove' && (
+            <div role="alert" className="mt-4">
+              <p className="t-small text-bone lowercase">couldn't remove it. try again.</p>
+              <Ref value={err.ref} />
+            </div>
           )}
         </>
       )}
