@@ -109,6 +109,14 @@
   .section {
     margin-top: var(--space-section);
   }
+  /* pages that end on a short list: less dead air under it */
+  .page--tight {
+    padding-bottom: clamp(48px, 2rem + 3vw, 96px);
+  }
+  /* sounds heard on: a credits band, closer to the collection than a full section */
+  .heard {
+    margin-top: clamp(48px, 2rem + 3vw, 96px);
+  }
 
   /* type scale: display 800, headline 700, title 700, lead/body 400, small, label */
   .t-display {
@@ -274,6 +282,11 @@
   .play-btn--sm {
     width: 28px;
     height: 28px;
+  }
+  /* row players (music on phones, sounds heard on): a 36px disc inside a 44px tap target */
+  .play-btn--row {
+    width: 36px;
+    height: 36px;
   }
   .facade:active .play-btn {
     transform: scale(0.94);
@@ -750,6 +763,10 @@ textarea.field-line {
   background-size: 220px 220px;
   mix-blend-mode: screen;
   animation: grain 0.6s steps(3) infinite;
+}
+/* inner pages (beats, sounds, music, about, contact): same pattern, lighter. home keeps .42. */
+.grain--soft {
+  opacity: 0.26;
 }
 
 @keyframes fade-in {

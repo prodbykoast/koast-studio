@@ -3,6 +3,8 @@ import VideoFacade from '../components/VideoFacade.tsx'
 import { APPLE_MUSIC_PLAYLIST_URL, appleMusicEmbed, youtubeId } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
+import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
+import { useId, useState } from 'react'
 
 const PLAYLIST_NAME = 'dive into koast: the producers'
 
@@ -16,9 +18,17 @@ export default function Music() {
   return (
     <div className="page">
       <div className="gutter">
-        <PageHead title="music.">selected productions and recent work.</PageHead>
+        <PageHead title="music.">koast's selected</PageHead>
 
-        <ol className="grid gap-x-4 gap-y-12 sm:grid-cols-2 lg:grid-cols-3 lg:gap-x-6">
+        {/* phones: compact rows (small cover, title / artist, play), like the beat rows */}
+        <ol className="border-t border-line md:hidden">
+          {RELEASES.map((r, i) => (
+            <ReleaseRow key={`${i}-${r.url}`} release={r} n={i + 1} />
+          ))}
+        </ol>
+
+        {/* tablet + desktop: the cover grid */}
+        <ol className="hidden gap-x-4 gap-y-12 md:grid md:grid-cols-2 lg:grid-cols-3 lg:gap-x-6">
           {RELEASES.map((r, i) => (
             <li key={`${i}-${r.url}`} data-reveal>
               {r.id ? (
@@ -79,5 +89,41 @@ export default function Music() {
         </a>
       </div>
     </div>
+  )
+}
+
+type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined }
+
+function ReleaseRow({ release: r, n }: { release: Release; n: number }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const label = `${r.artist} - ${r.title}`
+  return (
+    <li className="border-b border-line py-3">
+      <div className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-4">
+        <span className="frame clean block size-14">
+          {r.cover ? <img src={r.cover} alt="" width={1080} height={1080} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : null}
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-lg leading-tight font-extrabold tracking-[-0.02em]">
+            <span className="t-small mr-2 font-normal text-dim tabular-nums">{String(n).padStart(2, '0')}</span>
+            {r.title}
+          </h2>
+          <p className="t-small mt-0.5 truncate text-mute">{r.artist}</p>
+        </div>
+        {r.id ? (
+          <PlayDisc open={open} label={label} onClick={() => setOpen((v) => !v)} controls={id} />
+        ) : (
+          <a href={r.url} target="_blank" rel="noopener noreferrer" className="link-quiet t-small">
+            open ↗
+          </a>
+        )}
+      </div>
+      {r.id && open && (
+        <div className="mt-3">
+          <VideoFrame id={id} videoId={r.id} title={label} />
+        </div>
+      )}
+    </li>
   )
 }

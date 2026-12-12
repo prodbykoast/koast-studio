@@ -1,12 +1,14 @@
 import { useId, useState } from 'react'
 import PageHead from '../components/PageHead.tsx'
-import { KITS, type Kit } from '../content/sounds.ts'
+import { KITS, PLACEMENT_VIDEOS, type Kit } from '../content/sounds.ts'
+import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
 
 /*
  * /sounds, modelled on the pack-shop pattern (featured pack, browse tiles, the collection,
  * heard on) in koast ink / bone. Copy is verbatim from content/sounds.ts; only labels are derived.
- * No preview players: there is no kit preview audio to play, so none is faked. No cart: the
+ * No kit preview players: there is no kit preview audio, so none is faked. The only players are the
+ * verified YouTube videos on the "sounds heard on" rows. No cart: the
  * BeatStars cart could not be verified, so every kit links to its own BeatStars page.
  */
 
@@ -25,7 +27,7 @@ export default function Sounds() {
   const heardOn = KITS.flatMap((k) =>
     k.placements.map((p) => {
       const [artist, track] = p.split(' - ')
-      return { artist, track: track ?? p, kit: nameOf(k) }
+      return { artist, track: track ?? p, kit: k, video: PLACEMENT_VIDEOS[p] }
     }),
   )
 
@@ -35,7 +37,7 @@ export default function Sounds() {
   }
 
   return (
-    <div className="gutter page">
+    <div className="gutter page page--tight">
       <PageHead title="sounds." aside={<p className="t-label md:text-right">drum kits · instant download</p>} />
 
       {/* featured pack: compact card. phone: small cover beside the name, details below.
@@ -45,11 +47,11 @@ export default function Sounds() {
         data-reveal
         className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-x-4 gap-y-5 border-t border-line pt-6 sm:grid-cols-[148px_minmax(0,1fr)] sm:gap-x-6 md:grid-cols-12 md:items-stretch md:gap-x-8 md:pt-8"
       >
-        <a href={featured.href} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true" className="block md:col-span-3">
-          <span className="frame clean block aspect-square w-full">
-            <KitCover kit={featured} />
-          </span>
-        </a>
+        {/* same markup as the collection thumbs that do load on iPhone: a plain frame + a lazy,
+            async-decoded img (no aria-hidden link wrapper, no eager decode inside the reveal). */}
+        <span className="frame clean block aspect-square w-full md:col-span-3">
+          <KitCover kit={featured} lazy />
+        </span>
         <div className="min-w-0 md:col-span-5 md:flex md:flex-col md:justify-center">
           <p className="t-label">featured · {kindOf(featured).replace(/s$/, '')}</p>
           <h2 id="featured-title" className="kit-display kit-display--compact mt-2">
@@ -124,21 +126,15 @@ export default function Sounds() {
         </ul>
       </section>
 
-      {/* heard on */}
+      {/* sounds heard on: real records made with these kits. kit cover + name on every row, a player where a verified video exists */}
       {heardOn.length > 0 && (
-        <section aria-labelledby="heard-title" className="section">
+        <section aria-labelledby="heard-title" className="heard">
           <h2 id="heard-title" className="t-label">
-            heard on
+            sounds heard on
           </h2>
-          <ul data-reveal className="mt-5 grid border-t border-line sm:grid-cols-2">
+          <ul data-reveal className="mt-4 grid border-t border-line md:grid-cols-2 md:gap-x-10">
             {heardOn.map((h) => (
-              <li key={`${h.artist}-${h.track}`} className="flex items-baseline justify-between gap-4 border-b border-line py-4 sm:odd:pr-8">
-                <span className="min-w-0">
-                  <span className="block truncate font-bold text-bone">{h.track}</span>
-                  <span className="t-small block truncate text-mute">{h.artist}</span>
-                </span>
-                <span className="t-label shrink-0">{h.kit}</span>
-              </li>
+              <HeardRow key={`${h.artist}-${h.track}`} {...h} />
             ))}
           </ul>
         </section>
@@ -222,6 +218,31 @@ function KitRow({ kit }: { kit: Kit }) {
               </>
             )}
           </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+function HeardRow({ artist, track, kit, video }: { artist: string; track: string; kit: Kit; video?: string }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <li className="border-b border-line py-4">
+      <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-4 sm:grid-cols-[56px_minmax(0,1fr)_auto]">
+        <span className="frame clean block size-12 sm:size-14">
+          <KitCover kit={kit} lazy />
+        </span>
+        <div className="min-w-0">
+          <p className="t-label truncate">{nameOf(kit)} sounds</p>
+          <p className="mt-1 truncate text-lg leading-tight font-extrabold tracking-[-0.02em]">{track}</p>
+          <p className="t-small truncate text-mute">{artist}</p>
+        </div>
+        {video ? <PlayDisc open={open} label={`${artist} - ${track}`} onClick={() => setOpen((v) => !v)} controls={id} /> : <span aria-hidden="true" className="size-11" />}
+      </div>
+      {video && open && (
+        <div className="mt-4">
+          <VideoFrame id={id} videoId={video} title={`${artist} - ${track}`} />
         </div>
       )}
     </li>

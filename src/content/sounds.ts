@@ -50,3 +50,14 @@ export const KITS: Kit[] = [
     placements: ['Drelue - Risky', 'E-40 - Conmackulations (Remix)'],
   },
 ]
+
+// YouTube videos for the "sounds heard on" rows, keyed by the placement string above.
+// Only IDs whose public listing shows the matching title + artist are here:
+//   iThALvplXLU  "Smokepurpp - All Figured Out Ft. Lil Pump"
+//   4jrJ-ry1-uE  "E-40 x Koast - CONMACKULATIONS (NBA 2K25 Winning ...)"
+// Drelue's Risky and Roulette (City of Angels, 2026) have no verified video or Spotify track yet,
+// so those rows get no player rather than a guessed one.
+export const PLACEMENT_VIDEOS: Record<string, string> = {
+  'Lil Pump x Smokepurpp - All Figured Out': 'iThALvplXLU',
+  'E-40 - Conmackulations (Remix)': '4jrJ-ry1-uE',
+}
