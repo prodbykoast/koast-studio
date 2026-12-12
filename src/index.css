@@ -446,6 +446,12 @@
   font-size: clamp(2rem, 1.2rem + 2.8vw, 4rem);
   line-height: 0.9;
 }
+/* both featured packs: big, but sized to share the page */
+.kit-display--feat {
+  font-size: clamp(1.75rem, 0.5rem + 6.2vw, 6rem); /* "waveworld" fits on one line beside the cover at 360 */
+  line-height: 0.88;
+  overflow-wrap: normal;
+}
 .tile {
   position: relative;
   display: flex;
