@@ -101,27 +101,30 @@ export default function Home() {
       <div className="absolute inset-0 -z-10 bg-ink/72" aria-hidden="true" />
 
       <div className="gutter flex flex-1 flex-col items-center justify-center text-center">
-        {/* optical centering, measured from the PNG (1056 wide, centre 528): the "koast" letters ink
-            spans x 38-972 (centre 505), the ® 973-1011, so letters + ® span 38-1011 (centre 524.5).
-            Centring the letters alone (2.1%) left the ® hanging past the right edge of the buttons and
-            the group read a hair left. Count the ® at half weight: axis 514.75, so nudge the image
-            (528 - 514.75) / 1056 = 1.25% of its width onto the page axis the buttons share. */}
-        <h1 data-enter className="w-[min(80vw,680px)]">
+        {/* koast.studio-logo-hero.png is the logo trimmed to its ink (crop 38,37 to 1013,294 of the
+            1056x332 original, whose ~11% transparent top/bottom margin made the logo-to-pill gap read
+            bigger than it was). Same visible size as before: min(80vw,680px) * 975/1056.
+            Optical centering: the "koast" letters span x 0-934 of the trim, the ® 935-975. Counting the ®
+            at half weight puts the axis at 476.75 vs the image centre 487.5, so nudge (487.5 - 476.75) / 975
+            = 1.1% of its width onto the axis the buttons share. */}
+        <h1 data-enter className="w-[min(73.86vw,627.8px)]">
           <img draggable={false}
-            src="/assets/koast.studio-logo.png"
+            src="/assets/koast.studio-logo-hero.png"
             alt="koast.studio"
-            width={1056}
-            height={332}
+            width={975}
+            height={257}
             fetchPriority="high"
-            className="h-auto w-full translate-x-[1.25%]"
+            className="h-auto w-full translate-x-[1.1%]"
           />
         </h1>
-        <div data-enter className="relative z-20 mt-[calc(2.5rem-4px)] sm:mt-[calc(3.5rem-4px)]">
+        {/* the solid pill is the heaviest thing in the group, so it sits a little above the true
+            midpoint between logo ink and icons (41px over it at 390, 44px at desktop, 53px under) to read as centred */}
+        <div data-enter className="relative z-20 mt-[41px] sm:mt-[44px]">
           <EnterMenu label={home.enterLabel || 'enter'} />
         </div>
-        {/* home-socials balances the logo art's transparent top margin, so the visible group
-            (logo ink to icons) has equal space above and below */}
-        <div data-enter className="home-socials mt-[calc(2rem+4px)]">
+        {/* -mb cancels the icons' tap padding under the glyphs, so the visible group (logo ink to
+            icon glyphs) is what gets centred */}
+        <div data-enter className="home-socials mt-[42px] -mb-[11px]">
           <SocialIcons socials={socials} />
         </div>
       </div>

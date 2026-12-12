@@ -383,9 +383,6 @@
 }
 /* the logo PNG carries 37/1056 of its width as transparent space above the ink; the icon row only
    ~10px of tap padding below the icons. Add the difference under the icons so the group centres optically. */
-.home-socials {
-  margin-bottom: max(0px, calc(min(80vw, 680px) * 37 / 1056 - 10px));
-}
 
 /* enter -> destinations: one white pill, laid absolutely over the button on the same centre axis
    (no layout shift), stretches from the button's width to the row's (width set inline).
