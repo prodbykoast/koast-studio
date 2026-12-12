@@ -67,6 +67,7 @@ export default function NowPlaying({ storeUrl }: { storeUrl: string }) {
             type="button"
             onClick={() => toggle(beat)}
             aria-label={`${playing ? 'pause' : 'play'} ${name}`}
+            aria-pressed={playing}
             className="facade grid size-11 place-items-center"
           >
             <span className="play-btn size-11">

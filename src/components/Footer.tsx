@@ -17,7 +17,7 @@ export default function Footer() {
       <div className="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-12">
         <nav aria-label="footer" className="md:col-span-2 md:col-start-8">
           <p className="t-label">pages</p>
-          <ul className="mt-4 space-y-2">
+          <ul className="fade-group mt-4 space-y-2">
             {NAV.map((item) => (
               <li key={item.to}>
                 <NavLink to={item.to} end className="link-quiet text-mute">
@@ -29,7 +29,7 @@ export default function Footer() {
         </nav>
         <div className="md:col-span-2 md:col-start-11">
           <p className="t-label">follow</p>
-          <ul className="mt-4 space-y-2">
+          <ul className="fade-group mt-4 space-y-2">
             {SOCIALS.map((s) => (
               <li key={s.label}>
                 <a href={s.href} target="_blank" rel="noopener noreferrer" className="link-quiet text-mute">

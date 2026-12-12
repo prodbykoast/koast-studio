@@ -26,6 +26,7 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
   return (
     <div
       data-active={active || undefined}
+      data-playing={isPlaying || undefined}
       className="beat-row grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line py-3 sm:grid-cols-[64px_minmax(0,1fr)_auto] sm:gap-x-4 lg:grid-cols-[28px_56px_minmax(0,2.4fr)_64px_84px_minmax(0,1.4fr)_minmax(0,2fr)_auto] lg:gap-x-5"
     >
       <span className="hidden text-sm text-dim tabular-nums lg:block">{String(index + 1).padStart(2, '0')}</span>
@@ -56,7 +57,7 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
           {[bpm, beat.key].filter(Boolean).join(' · ') || ' '}
         </p>
         {beat.tags.length > 0 && (
-          <ul className="mt-2 flex gap-1.5 overflow-hidden lg:hidden" aria-label={`tags for ${name}`}>
+          <ul className="chip-group mt-2 flex gap-1.5 overflow-hidden lg:hidden" aria-label={`tags for ${name}`}>
             {beat.tags.slice(0, 2).map((t) => (
               <li key={t} className="min-w-0 shrink">
                 <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
@@ -68,7 +69,7 @@ export default function BeatRow({ beat, index, storeUrl, activeTags, onTag }: Pr
 
       <span className="t-small hidden text-mute tabular-nums lg:block">{bpm ?? ''}</span>
       <span className="t-small hidden text-mute lg:block">{beat.key ?? ''}</span>
-      <ul className="hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
+      <ul className="chip-group hidden min-w-0 flex-wrap gap-1.5 lg:flex" aria-label={`tags for ${name}`}>
         {beat.tags.slice(0, 2).map((t) => (
           <li key={t} className="min-w-0">
             <TagButton tag={t} on={activeTags.includes(t)} onTag={onTag} />
@@ -103,7 +104,7 @@ function TagButton({ tag, on, onTag }: { tag: string; on: boolean; onTag: (t: st
       aria-pressed={on}
       onClick={() => onTag(tag)}
       title={on ? `remove ${tag} filter` : `show only ${tag}`}
-      className="chip inline-flex min-h-8 max-w-full items-center rounded-[6px] border px-2 text-xs lowercase"
+      className="chip inline-flex min-h-8 max-w-full items-center rounded-full border px-2 text-xs lowercase"
     >
       <span className="truncate">{tag}</span>
     </button>

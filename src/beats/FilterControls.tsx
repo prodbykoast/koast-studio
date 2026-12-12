@@ -58,7 +58,7 @@ export function Chip({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="chip inline-flex min-h-10 items-center gap-1.5 rounded-[6px] border px-3 text-sm whitespace-nowrap lowercase tabular-nums"
+      className="chip inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap lowercase tabular-nums"
     >
       {children}
       {count != null && <span className="chip-n text-xs">{count}</span>}
@@ -90,7 +90,7 @@ export function FilterGroups({
       {GROUPS.map((g) => (
         <fieldset key={g.id} className={`filter-group filter-group--${g.id} min-w-0`}>
           <legend className="t-label mb-3">{g.label}</legend>
-          <div className="flex flex-wrap gap-2">
+          <div className="chip-group flex flex-wrap gap-2">
             {facets[g.id].map((o) => {
               const on = filters[g.id].includes(o.id)
               return (

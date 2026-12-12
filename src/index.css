@@ -29,12 +29,16 @@
 
   --font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 
-  --radius-btn: 6px;
+  --radius-btn: 6px; /* inputs */
+  --radius-pill: 999px; /* every button (Cory, Dec 11: pill everywhere) */
   --radius-panel: 8px;
 
   /* brand easings */
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-hover: cubic-bezier(0.23, 1, 0.32, 1);
+  /* the site's one motion language (Cory, Dec 11): gentle spring, a slight overshoot that settles */
+  --ease-spring: cubic-bezier(0.34, 1.15, 0.64, 1);
+  --dur-spring: 380ms;
 }
 
 :root {
@@ -170,7 +174,7 @@
     min-height: 48px;
     padding: 0 1.5rem;
     border: 1px solid var(--color-white);
-    border-radius: var(--radius-btn);
+    border-radius: var(--radius-pill);
     background: var(--color-white);
     color: var(--color-ink);
     font-weight: 600;
@@ -195,7 +199,7 @@
     min-height: 44px;
     padding: 0 1rem;
     border: 1px solid var(--color-line);
-    border-radius: var(--radius-btn);
+    border-radius: var(--radius-pill);
     color: var(--color-bone);
     font-weight: 600;
     font-size: 0.875rem;
@@ -340,7 +344,7 @@
   z-index: 50;
   height: 48px;
   border: 1px solid var(--color-white);
-  border-radius: var(--radius-btn);
+  border-radius: var(--radius-pill);
   background: var(--color-white);
   overflow: hidden;
   transition:
@@ -386,9 +390,10 @@
   place-items: center;
   height: 100%;
   padding: 0 0.25rem;
+  border-radius: var(--radius-pill);
   color: var(--color-ink);
   touch-action: manipulation;
-  transition: background-color var(--dur-hover) var(--ease-hover);
+  transition: background-color var(--dur-spring) var(--ease-spring);
 }
 /* the destination words arrive after the stretch is under way (~.3s in) */
 .split-label {
@@ -408,7 +413,7 @@
 .split-item:focus-visible {
   outline: 2px solid var(--color-ink);
   outline-offset: -4px;
-  border-radius: var(--radius-btn);
+  border-radius: var(--radius-pill);
 }
 .split-item:active {
   background-color: var(--color-bone);
@@ -896,5 +901,157 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .acc-panel,
   .acc-icon {
     transition-duration: 1ms;
+  }
+}
+
+/* ==========================================================================
+   Motion system (locked by Cory, Dec 11): one language everywhere.
+   Gentle spring cubic-bezier(.34,1.15,.64,1); "invert" = the cream/black swap;
+   whatever isn't selected fades. Motion only: layout, colours and type are unchanged.
+   Presses invert fast (120ms) so a tap shows; release springs back (380ms).
+   Hover only on fine pointers; reduced motion: instant, no animation (end of block).
+   ========================================================================== */
+
+/* 1. buttons invert on press: filled -> dark with a cream ring, outline -> filled cream */
+.btn-solid,
+.btn-line {
+  transition:
+    background-color var(--dur-spring) var(--ease-spring),
+    border-color var(--dur-spring) var(--ease-spring),
+    color var(--dur-spring) var(--ease-spring),
+    opacity var(--dur-spring) var(--ease-spring),
+    transform var(--dur-spring) var(--ease-spring);
+}
+.btn-solid:active:not(:disabled),
+.btn-solid[data-added],
+.btn-solid[data-added]:hover:not(:disabled) {
+  background: var(--color-ink);
+  border-color: var(--color-bone);
+  color: var(--color-bone);
+}
+.btn-line:active:not(:disabled) {
+  background: var(--color-bone);
+  border-color: var(--color-bone);
+  color: var(--color-ink);
+}
+.btn-solid:active:not(:disabled),
+.btn-line:active:not(:disabled) {
+  transition-duration: 120ms;
+}
+/* "added ✓" lands with the spring */
+.btn-solid[data-added] {
+  animation: spring-pop var(--dur-spring) var(--ease-spring);
+}
+
+/* 2. link groups (header nav, footer, menu words): the touched one stays bright, siblings fade */
+.fade-group a {
+  transition:
+    opacity var(--dur-spring) var(--ease-spring),
+    color var(--dur-spring) var(--ease-spring),
+    background-size var(--dur-hover) var(--ease-hover);
+}
+.fade-group:has(a:active) a:not(:active) {
+  opacity: 0.3;
+}
+.fade-group a:active {
+  color: var(--color-bone);
+}
+
+/* 3. play buttons invert while playing: dark disc with a cream ring; filled again when paused */
+.play-btn {
+  transition:
+    background-color var(--dur-spring) var(--ease-spring),
+    color var(--dur-spring) var(--ease-spring),
+    box-shadow var(--dur-spring) var(--ease-spring),
+    transform var(--dur-spring) var(--ease-spring);
+}
+.facade[aria-pressed="true"] .play-btn,
+.facade[aria-expanded="true"] .play-btn {
+  background: var(--color-ink);
+  color: var(--color-bone);
+  box-shadow: inset 0 0 0 1.5px var(--color-bone);
+}
+
+/* 4. beat rows: the playing row gets a cream outline, the rest fade */
+.beat-row {
+  position: relative;
+}
+/* the fade sits on the row's <li>: the scroll reveal leaves an inline opacity on the row itself */
+[data-testid="beat-grid"] > li {
+  transition: opacity var(--dur-spring) var(--ease-spring);
+}
+.beat-row::after {
+  content: "";
+  position: absolute;
+  inset: 3px -8px;
+  border: 1px solid var(--color-bone);
+  border-radius: var(--radius-panel);
+  opacity: 0;
+  scale: 0.985;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-spring) var(--ease-spring),
+    scale var(--dur-spring) var(--ease-spring);
+}
+.beat-row[data-playing]::after {
+  opacity: 1;
+  scale: 1;
+}
+[data-testid="beat-grid"]:has(.beat-row[data-playing]) > li:not(:has([data-playing])):not(:focus-within) {
+  opacity: 0.35;
+}
+
+/* 5. chips: selected inverts (solid bone), its unselected siblings fade */
+.chip {
+  transition:
+    background-color var(--dur-spring) var(--ease-spring),
+    border-color var(--dur-spring) var(--ease-spring),
+    color var(--dur-spring) var(--ease-spring),
+    opacity var(--dur-spring) var(--ease-spring),
+    transform var(--dur-spring) var(--ease-spring);
+}
+.chip-group:has(.chip[aria-pressed="true"]) .chip[aria-pressed="false"]:not(:disabled) {
+  opacity: 0.4;
+}
+
+/* 6. cart badge: the count pops in with the spring each time it changes */
+.cart-pop {
+  animation: spring-pop 450ms var(--ease-spring);
+}
+@keyframes spring-pop {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fade-group:has(a:hover) a:not(:hover) {
+    opacity: 0.3;
+  }
+  .fade-group a:hover {
+    color: var(--color-bone);
+  }
+  [data-testid="beat-grid"] > li:hover {
+    opacity: 1 !important;
+  }
+  .chip-group .chip:hover {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-solid,
+  .btn-line,
+  .fade-group a,
+  .play-btn,
+  [data-testid="beat-grid"] > li,
+  .beat-row::after,
+  .chip {
+    transition: none;
+  }
+  .btn-solid[data-added],
+  .cart-pop {
+    animation: none;
   }
 }

@@ -140,7 +140,7 @@ export default function SiteMenu({ className = '', toggleClassName = '' }: { cla
               <Hamburger open={shown} />
             </button>
             <nav aria-label="site" className="gutter flex flex-1 flex-col justify-center overflow-y-auto overscroll-contain pb-16">
-              <ul className="flex flex-col">
+              <ul className="fade-group flex flex-col">
                 {NAV.map((item, i) => (
                   <li key={item.to}>
                     <NavLink

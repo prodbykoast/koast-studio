@@ -15,7 +15,7 @@ export default function Header() {
       <div className="gutter flex h-16 items-center justify-between gap-6">
         <Logo />
         <nav aria-label="primary" className="hidden md:block">
-          <ul className="flex gap-7 text-[0.9375rem]">
+          <ul className="fade-group flex gap-7 text-[0.9375rem]">
             {NAV.map((item) => (
               <li key={item.to}>
                 <NavLink to={item.to} end={item.to === "/"} className="link-quiet text-mute hover:text-bone aria-[current=page]:text-bone">

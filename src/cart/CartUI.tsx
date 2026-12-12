@@ -80,6 +80,7 @@ export function LicensePicker() {
   const { picking: beat, closePicker, add, cart, openDrawer, storeUrl } = useCart()
   const [state, setState] = useState<PickState>({ status: 'loading' })
   const [busy, setBusy] = useState<string | null>(null)
+  const [added, setAdded] = useState<string | null>(null)
   const [addErr, setAddErr] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
@@ -108,6 +109,11 @@ export function LicensePicker() {
     setAddErr(null)
     try {
       await add(itemId, l.id)
+      // the button inverts to "added ✓" for a beat, then the cart opens
+      setBusy(null)
+      setAdded(l.id)
+      await new Promise((r) => window.setTimeout(r, 750))
+      setAdded(null)
       closePicker()
       openDrawer()
     } catch (e) {
@@ -175,7 +181,11 @@ export function LicensePicker() {
                     <p className="font-bold text-bone lowercase">{l.title}</p>
                     <p className="t-small text-mute tabular-nums">{offer ? 'make an offer' : priceText(l.price)}</p>
                   </div>
-                  {offer ? (
+                  {added === l.id ? (
+                    <button type="button" className="btn-solid min-w-24" data-added aria-label={`${l.title.toLowerCase()} added to cart`}>
+                      added ✓
+                    </button>
+                  ) : offer ? (
                     <a href={beatUrl} target="_blank" rel="noopener noreferrer" className="btn-line" aria-label={`make an offer on ${l.title.toLowerCase()} for ${name}, on beatstars`}>
                       offer ↗
                     </a>
@@ -187,7 +197,7 @@ export function LicensePicker() {
                     <button
                       type="button"
                       className="btn-solid min-w-24"
-                      disabled={busy !== null}
+                      disabled={busy !== null || added !== null}
                       onClick={() => choose(state.itemId, l)}
                       aria-label={`add ${l.title.toLowerCase()} for ${name}, ${priceText(l.price)}, to cart`}
                     >
@@ -380,7 +390,7 @@ export function CartButton({ className = '' }: { className?: string }) {
         <path d="M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 8z M9 8V6.5a3 3 0 0 1 6 0V8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       </svg>
       {n > 0 && (
-        <span aria-hidden="true" className="cart-count absolute top-1.5 right-1 tabular-nums">
+        <span key={n} aria-hidden="true" className="cart-count cart-pop absolute top-1.5 right-1 tabular-nums">
           {n}
         </span>
       )}
