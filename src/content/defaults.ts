@@ -177,16 +177,14 @@ export const DEFAULTS: SiteContent = {
         total: '170+ Total Sounds - Compatible with any DAW.',
       },
     ],
-    // Videos: only IDs whose public listing shows the matching title + artist.
-    //   iThALvplXLU "Smokepurpp - All Figured Out Ft. Lil Pump"; 4jrJ-ry1-uE "E-40 x Koast - CONMACKULATIONS (NBA 2K25 ...)".
-    //   Drelue's Risky / Roulette: verified on Spotify, no verified YouTube video, so no player.
+    // Videos: DgmyrqMb34U (All Figured Out) and k1Czdh_sm8Q (Risky) supplied by Cory, Dec 11;
+    //   4jrJ-ry1-uE "E-40 x Koast - CONMACKULATIONS (NBA 2K25 ...)". Roulette removed at Cory's request.
     // Covers (files in /public/assets/credits/; a missing file falls back to the kit cover):
-    //   Roulette, Risky: Drelue City of Angels art (Spotify 2UzZWRhS5IWMnNTzWS5oDA; 2aYVBce6YiUgoEHkFWJCYm / 11EsLkWGapl3oZNPB65nNp).
+    //   Risky: Drelue City of Angels art (Spotify 2aYVBce6YiUgoEHkFWJCYm / 11EsLkWGapl3oZNPB65nNp).
     //   Conmackulations (Remix): the NBA 2K25 cover (the sync placement). All Figured Out: image supplied by Cory (leaked song).
     credits: [
-      { track: 'All Figured Out', artist: 'Lil Pump x Smokepurpp', kit: 'SHIPWRECK', video: 'https://youtu.be/iThALvplXLU', cover: '/assets/credits/all-figured-out.jpg' },
-      { track: 'Roulette', artist: 'Drelue', kit: 'SHIPWRECK', video: '', cover: '/assets/credits/roulette.jpg' },
-      { track: 'Risky', artist: 'Drelue', kit: 'WAVEWORLD', video: '', cover: '/assets/credits/risky.jpg' },
+      { track: 'All Figured Out', artist: 'Lil Pump x Smokepurpp', kit: 'SHIPWRECK', video: 'https://youtu.be/DgmyrqMb34U', cover: '/assets/credits/all-figured-out.jpg' },
+      { track: 'Risky', artist: 'Drelue', kit: 'WAVEWORLD', video: 'https://youtu.be/k1Czdh_sm8Q', cover: '/assets/credits/risky.jpg' },
       { track: 'Conmackulations (Remix)', artist: 'E-40', kit: 'WAVEWORLD', video: 'https://youtu.be/4jrJ-ry1-uE', cover: '/assets/credits/conmackulations.jpg' },
     ],
   },
