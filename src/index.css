@@ -851,3 +851,25 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
     transition-duration: 1ms;
   }
 }
+
+/* accordion rows (beat licenses): height via grid rows, icon + turns to x */
+.acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 280ms var(--ease-out-quint);
+}
+.acc-panel.is-open {
+  grid-template-rows: 1fr;
+}
+.acc-icon {
+  transition: transform 220ms var(--ease-out-quint);
+}
+.acc-icon.is-open {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .acc-panel,
+  .acc-icon {
+    transition-duration: 1ms;
+  }
+}

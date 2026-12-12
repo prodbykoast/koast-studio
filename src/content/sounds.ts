@@ -61,3 +61,8 @@ export const PLACEMENT_VIDEOS: Record<string, string> = {
   'Lil Pump x Smokepurpp - All Figured Out': 'iThALvplXLU',
   'E-40 - Conmackulations (Remix)': '4jrJ-ry1-uE',
 }
+
+// Release artwork for the "sounds heard on" rows, keyed like PLACEMENT_VIDEOS, as files in
+// /public/assets/credits/. Empty until each cover is confirmed as the real release art: a row
+// without one shows its kit cover rather than a guessed image.
+export const PLACEMENT_COVERS: Record<string, string> = {}

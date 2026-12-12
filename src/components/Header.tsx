@@ -12,7 +12,7 @@ export default function Header() {
           <ul className="flex gap-7 text-[0.9375rem]">
             {NAV.map((item) => (
               <li key={item.to}>
-                <NavLink to={item.to} end className="link-quiet text-mute hover:text-bone aria-[current=page]:text-bone">
+                <NavLink to={item.to} end={item.to === "/"} className="link-quiet text-mute hover:text-bone aria-[current=page]:text-bone">
                   {item.label}
                 </NavLink>
               </li>

@@ -52,7 +52,7 @@ export default function Music() {
         </ol>
       </div>
 
-      <section aria-labelledby="playlist-heading" className="section border-y border-line py-[var(--space-head-top)]">
+      <section aria-labelledby="playlist-heading" className="mt-[clamp(48px,2rem+3vw,96px)]">
         <div className="gutter">
           <div data-reveal className="grid gap-4 md:grid-cols-12 md:items-end md:gap-8">
             <div className="md:col-span-7">
@@ -99,7 +99,7 @@ function ReleaseRow({ release: r, n }: { release: Release; n: number }) {
   const id = useId()
   const label = `${r.artist} - ${r.title}`
   return (
-    <li className="border-b border-line py-3">
+    <li className="border-b border-line py-3 last:border-b-0">
       <div className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-x-4">
         <span className="frame clean block size-14">
           {r.cover ? <img src={r.cover} alt="" width={1080} height={1080} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : null}

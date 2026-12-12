@@ -3,6 +3,7 @@ import PageHead from '../components/PageHead.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageTitle } from '../usePageTitle.ts'
+import { useId, useState } from 'react'
 
 export default function Beats() {
   usePageTitle('beats')
@@ -26,32 +27,11 @@ export default function Beats() {
             bulk deals on leases: buy 2 get 1 free, buy 4 get 2 free.
           </p>
         </div>
-        <ul data-reveal className="mt-10 grid gap-px overflow-hidden rounded-[8px] border border-line bg-line sm:grid-cols-2 xl:grid-cols-4">
-          {beats.tiers.map((tier, i) => {
-            const exclusive = /exclusive/i.test(tier.name)
-            return (
-              <li key={`${i}-${tier.name}`} className="flex flex-col bg-ink-3 p-6 sm:p-8">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="t-small text-dim tabular-nums">0{i + 1}</span>
-                  {exclusive && <span className="t-label text-bone">make an offer</span>}
-                </div>
-                <h3 className="t-title mt-4">{tier.name}</h3>
-                <p className="t-small mt-3 text-mute">{tier.description}</p>
-                <ul className="t-small mt-6 space-y-2 border-t border-line pt-6 text-bone">
-                  {tier.features
-                    .filter((f) => f.trim())
-                    .map((f, j) => (
-                      <li key={`${j}-${f}`} className="flex gap-3">
-                        <span aria-hidden="true" className="text-dim">
-                          ·
-                        </span>
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                </ul>
-              </li>
-            )
-          })}
+        {/* accordion: name always visible, tap to open the description + terms (copy unchanged) */}
+        <ul data-reveal className="mt-8 border-t border-line">
+          {beats.tiers.map((tier, i) => (
+            <LicenseRow key={`${i}-${tier.name}`} tier={tier} n={i + 1} />
+          ))}
         </ul>
         <div data-reveal className="mt-8">
           <a href={STORE_URL} target="_blank" rel="noopener noreferrer" className="link-quiet">
@@ -60,5 +40,52 @@ export default function Beats() {
         </div>
       </section>
     </div>
+  )
+}
+
+type Tier = { name: string; description: string; features: string[] }
+
+function LicenseRow({ tier, n }: { tier: Tier; n: number }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const exclusive = /exclusive/i.test(tier.name)
+  return (
+    <li className="border-b border-line">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((v) => !v)}
+          className="grid min-h-16 w-full grid-cols-[2rem_minmax(0,1fr)_auto_24px] items-center gap-x-3 py-4 text-left"
+        >
+          <span className="t-small text-dim tabular-nums">0{n}</span>
+          <span className="t-title">{tier.name}</span>
+          <span className="t-label text-bone">{exclusive ? 'make an offer' : ''}</span>
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={`acc-icon justify-self-end text-mute ${open ? 'is-open' : ''}`}>
+            <path d="M1 7h12M7 1v12" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </button>
+      </h3>
+      <div id={id} role="region" aria-label={tier.name} className={`acc-panel ${open ? 'is-open' : ''}`} inert={!open}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="grid gap-5 pb-6 pl-[calc(2rem+0.75rem)] md:grid-cols-12 md:gap-8">
+            <p className="t-small text-mute md:col-span-6">{tier.description}</p>
+            <ul className="t-small space-y-2 text-bone md:col-span-5 md:col-start-8">
+              {tier.features
+                .filter((f) => f.trim())
+                .map((f, j) => (
+                  <li key={`${j}-${f}`} className="flex gap-3">
+                    <span aria-hidden="true" className="text-dim">
+                      ·
+                    </span>
+                    <span>{f}</span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </li>
   )
 }
