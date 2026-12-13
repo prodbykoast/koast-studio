@@ -19,24 +19,32 @@ type Props = {
   className?: string
   /** drawn over the clip (title / artist on phones), above the grain, gone with the full player */
   children?: ReactNode
+  /** false: this copy isn't the one on screen (the other layout's): cover only, no player */
+  loop?: boolean
 }
 
 const LEN = 12 // seconds looped when admin sets no end
-// YouTube draws its own center chrome over the clip: a play/pause bezel when playback starts, stops or
-// jumps (our commands, our seeks, or its own: Chrome pausing an off-screen muted video, a stall), and
-// it can sit there on a frozen frame. None of it may reach the screen, so the clip is only shown while
-// it is provably, steadily playing, and the cover is back the moment that stops being true:
-//  - hidden instantly on any sign of trouble: a state other than playing, a time jump, or the clip
-//    time simply not advancing (YouTube only reports what changed, so a freeze can be silent)
-//  - shown only after HOLD ms of uninterrupted, advancing playback, counted from the first update
-//    AFTER the last disturbance and the last command we sent (not from when it was sent)
-//  - the loop wrap (a seek) happens behind the cover: a short fade to the cover just before the
-//    window ends, seek, then the clip fades back once it has proven steady again
-//  - no redundant commands: autoplay starts it; play/pause only when the state says it is needed
-const HOLD = 1500
+// YouTube draws its own center chrome over the clip (a pause icon when playback stops, a bezel on
+// commands), and a player can freeze without saying so. So the cover is the default, safe state and
+// the clip is shown only while it is PROVEN to be playing:
+//  - proof: consecutive time reports, each advancing at real-time rate against the wall clock, for
+//    PROOF ms (at least MIN_GOOD reports), all received after QUIET ms of no commands
+//  - any doubt (a non-playing state, a report off the clock, a jump, a late report) hides it at once
+//  - we never pause: leaving the screen unmounts the player, coming back mounts a fresh one, so no
+//    pause command (and no pause icon) ever comes from us. Play is sent at most MAX_PLAYS times per
+//    tile per visit, only when autoplay didn't start it.
+//  - a tile that keeps failing gives up for the visit: player unmounted, cover + listen, nothing
+//    left that could freeze on screen
+//  - the loop wrap seeks behind the cover (a short planned fade), then proves itself again
+const PROOF = 2000
+const MIN_GOOD = 5
+const QUIET = 2000
+const MAX_PLAYS = 2
+const PATIENCE = 8000 // ms to prove steady playback once it is wanted, before that try counts as a miss
+const MISSES = 2 // misses in a row (never proven) before giving up
+const STRIKES = 2 // times it had to be pulled while visible before giving up
 const FADE = 200 // ms: the wrap's fade to the cover, before its seek
-const LEAD = 0.15 // s before the window ends to start that fade (plus one update gap)
-const KICK = 1500 // ms between our own play/pause commands
+const LEAD = 0.15 // s before the window ends to start that fade (plus one report gap)
 const ORIGIN = 'https://www.youtube-nocookie.com'
 
 function quiet() {
@@ -48,23 +56,28 @@ function quiet() {
 
 type Info = { currentTime?: number; duration?: number; playerState?: number }
 
-export default function LoopCover({ id, cover, title, start, end, className = 'aspect-square w-full', children }: Props) {
+export default function LoopCover({ id, cover, title, start, end, className = 'aspect-square w-full', loop = true, children }: Props) {
   const [active, setActive] = useState(false)
-  const [near, setNear] = useState(false) // close to the viewport: mount the player
-  const [live, setLive] = useState(false) // the loop is playing inside its window: show it
+  const [near, setNear] = useState(false) // on or close to the screen: mount the player
+  const [live, setLive] = useState(false) // proven playing: show it
+  const [gaveUp, setGaveUp] = useState(false) // this tile can't play cleanly: cover for the visit
   const box = useRef<HTMLButtonElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
-  const seen = useRef(false) // on (or near) screen now
+  const seen = useRef(false)
   const shown = useRef(false) // the clip is visible (mirrors `live`, but synchronous)
-  const lastCmd = useRef(0) // performance.now() of the last command of any kind (seeks included)
-  const [still] = useState(quiet)
+  const lastCmd = useRef(0) // performance.now() of the last command (seeks included)
+  const plays = useRef(0) // play commands sent, per visit (never reset)
+  const strikes = useRef(0) // pulled while visible, per visit (never reset)
+  const misses = useRef(0) // tries that never proved, in a row
+  const [quietMode] = useState(quiet)
+  const still = quietMode || !loop || gaveUp
 
   const send = (func: string, args: unknown[] = []) => {
     lastCmd.current = performance.now()
     frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args, id, channel: 'widget' }), ORIGIN)
   }
-  // show / hide the clip. Hiding is instant (unless `soft`: the wrap's planned fade) and written
-  // straight to the DOM, so it has taken effect before anything else happens.
+  // show / hide the clip, written straight to the DOM so it takes effect before anything else.
+  // Hiding is instant, except the wrap's planned fade (`soft`)
   const show = (v: boolean, soft = false) => {
     if (v === shown.current) return
     shown.current = v
@@ -79,27 +92,16 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     }
     setLive(v)
   }
-  // send once the hidden frame has painted (or right away in a background tab, where nothing paints)
-  const behind = (fn: () => void) => {
-    if (document.hidden) return fn()
-    let done = false
-    const go = () => {
-      if (!done) (done = true), fn()
-    }
-    requestAnimationFrame(() => requestAnimationFrame(go))
-    window.setTimeout(go, 120)
-  }
 
-  // mount when near the viewport. Leaving it, or the tab going to the background: cover at once
-  // (the loop below pauses it); coming back, the clip has to prove itself again
+  // the player exists only on (or near) the screen; leaving unmounts it (no pause command, ever)
   useEffect(() => {
     const el = box.current
     if (!el || still || active) return
     const io = new IntersectionObserver(
       ([e]) => {
         seen.current = e.isIntersecting
-        if (e.isIntersecting) setNear(true)
-        else show(false)
+        if (!e.isIntersecting) show(false)
+        setNear(e.isIntersecting)
       },
       { rootMargin: '200px 0px' },
     )
@@ -118,51 +120,50 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     let a = start ?? -1
     let b = end ?? -1
     let ready = false
-    let dead = false // embed error: the cover for good
-    // updates arrive partial (only what changed): keep the latest of each
-    let st = -1
+    let st = -1 // updates arrive partial (only what changed): keep the latest of each
     let t = -1
-    let lastAdv = 0 // when the clip time last moved forward
-    let gap = 250 // ms between time updates while playing (measured)
+    let lastAt = 0 // when the last time report arrived
+    let gap = 250 // ms between time reports while playing (measured)
     let dev = 60 // and how much that varies
-    let late = 0 // timer: the next time update is overdue
-    let runFrom = 0 // when uninterrupted playback began after the last disturbance (0: not yet)
+    let proofFrom = 0 // first good report of the current proof (0: none)
+    let good = 0
     let wrapping = false
     let wrapAt = 0
-    let lastKick = 0
-    let kicks = 0 // play attempts since it last played (blocked autoplay, iOS low power): give up after 3
+    let needSince = 0 // hidden while wanted since (0: shown, or not wanted)
+    let late = 0
     const born = performance.now()
     const want = () => seen.current && !document.hidden
-    // anything that can bring up YouTube's chrome: cover now, prove steady playback again
-    const disturb = () => {
-      runFrom = 0
+    const giveUp = () => {
       show(false)
+      setGaveUp(true) // unmounts the player
     }
-    const kick = (func: 'playVideo' | 'pauseVideo') => {
-      const now = performance.now()
-      if (now - lastKick < KICK) return
-      lastKick = now
-      disturb()
-      behind(() => send(func))
+    // doubt: back to the cover at once and start the proof over. Pulled while visible is a strike.
+    const doubt = () => {
+      proofFrom = 0
+      good = 0
+      window.clearTimeout(late)
+      if (!shown.current) return
+      show(false)
+      if (++strikes.current >= STRIKES) giveUp()
     }
-    const seek = (soft: boolean) => {
+    const seek = () => {
       wrapping = true
       wrapAt = performance.now()
-      runFrom = 0
-      if (soft && shown.current) {
-        show(false, true)
+      proofFrom = 0
+      good = 0
+      window.clearTimeout(late)
+      if (shown.current) {
+        show(false, true) // planned: a short fade, the seek only once it's covered
         window.setTimeout(() => send('seekTo', [a, true]), FADE + 20)
-      } else {
-        show(false)
-        behind(() => send('seekTo', [a, true]))
-      }
+      } else send('seekTo', [a, true])
     }
     const reveal = (now: number) => {
-      if (shown.current || dead || !ready || wrapping || st !== 1 || !runFrom || !want()) return
-      if (now - runFrom < HOLD || now - lastCmd.current < HOLD) return
-      if (now - lastAdv > gap * 1.5 + 100) return
-      if (t < a - 0.05 || t > b - 1) return // in its window, and not about to wrap
+      if (shown.current || !ready || wrapping || st !== 1 || !proofFrom || !want()) return
+      if (good < MIN_GOOD || now - proofFrom < PROOF || now - lastCmd.current < QUIET) return
+      if (now - lastAt > gap + 100) return
+      if (t < a - 0.05 || t > b - 1.5) return // in its window, and not about to wrap
       show(true)
+      misses.current = 0
     }
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return
@@ -172,10 +173,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       } catch {
         return
       }
-      if (m.event === 'onError') {
-        dead = true
-        return show(false)
-      }
+      if (m.event === 'onError') return giveUp()
       let info: Info
       if (m.event === 'onStateChange' && typeof m.info === 'number') info = { playerState: m.info }
       else if ((m.event === 'infoDelivery' || m.event === 'initialDelivery') && m.info && typeof m.info === 'object') info = m.info
@@ -184,30 +182,24 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       const { currentTime: nt, duration: d, playerState: ns } = info
       if (typeof ns === 'number' && ns !== st) {
         st = ns
-        if (st === 1 && lastAdv && performance.now() - lastAdv < 1000) kicks = 0
-        if (st !== 1) disturb() // paused, buffering, ended, cued, unstarted: the cover, at once
+        if (st !== 1) doubt() // paused, buffering, ended, cued, unstarted
       }
       if (typeof nt === 'number') {
-        if (t >= 0 && nt > t) {
-          const dw = lastAdv ? now - lastAdv : 0
-          if (dw && nt - t > dw / 1000 + 0.6) disturb() // jumped forward (a seek)
-          else if (dw && dw < 2000 && dw / 1000 - (nt - t) > 0.15) disturb() // fell behind the clock: stalling
-          else {
-            if (st === 1 && dw > 0 && dw < 2000) {
-              dev = dev * 0.8 + Math.abs(dw - gap) * 0.2
-              gap = gap * 0.8 + dw * 0.2
-            }
-            if (st === 1 && !runFrom) runFrom = now
-          }
-          lastAdv = now
-          // the watchdog: if the next update is late, the frame froze (maybe under a pause icon,
-          // and YouTube reports nothing for a silent stop). Cover, without waiting for a state.
+        const dw = lastAt ? now - lastAt : 0
+        const dc = t >= 0 ? nt - t : 0
+        // advancing at real-time rate since the previous report?
+        const onClock = st === 1 && dw >= 80 && dw <= 1500 && dc > 0 && Math.abs(dc * 1000 - dw) <= Math.max(120, dw * 0.25)
+        if (onClock) {
+          dev = dev * 0.8 + Math.abs(dw - gap) * 0.2
+          gap = gap * 0.8 + dw * 0.2
+          // only reports that arrive after the last command settled count toward the proof
+          if (!proofFrom && now - lastCmd.current >= 400) (proofFrom = now), (good = 0)
+          if (proofFrom) good++
+          // the next report is due: if it's late, the frame may be frozen (maybe under a pause icon)
           window.clearTimeout(late)
-          late = window.setTimeout(disturb, gap + Math.max(60, dev * 2.5))
-        } else if (t >= 0 && nt < t - 0.05) {
-          disturb() // jumped back (our wrap, or YouTube's own)
-          lastAdv = now
-        }
+          late = window.setTimeout(doubt, gap + Math.max(100, dev * 3))
+        } else if (dw) doubt() // off the clock: a jump, a stall, a stale report
+        lastAt = now
         t = nt
         if (wrapping && t >= a - 0.5 && t < b - 1) wrapping = false
       }
@@ -218,29 +210,38 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
         b = Math.min(b, d - 0.4) // wrap before the end: the end screen never shows
         ready = true
       }
-      if (!ready || dead) return
-      if (!wrapping && t >= 0 && (st === 0 || t < a - 0.3 || t >= b - LEAD - gap / 1000)) return seek(t >= b - 2)
+      if (!ready) return
+      if (!wrapping && t >= 0 && (st === 0 || t < a - 0.3 || t >= b - LEAD - gap / 1000)) return seek()
       reveal(now)
     }
-    // the watchdog + the only place play/pause is decided
     const tick = window.setInterval(() => {
       const now = performance.now()
-      if (shown.current && now - lastAdv > gap * 2 + 200) disturb() // backstop for the watchdog
-      if (wrapping && now - wrapAt > 3000) wrapping = false // the seek never landed: try again
-      if (!ready || dead) return
-      if (want()) {
-        // stopped, never started, or "playing" with the time stuck (a stale state): play, behind the cover
-        const stuck = st === 1 && lastAdv > 0 && now - lastAdv > 2500
-        const stopped = st === 2 || st === 5 || st === 0 || stuck || (st === -1 && now - born > 3000)
-        if (stopped && kicks < 3 && now - lastKick >= KICK) kicks++, kick('playVideo')
-      } else if (st === 1 || st === 3) kick('pauseVideo')
+      if (shown.current && now - lastAt > gap * 2 + 200) doubt() // backstop for the late-report timer
+      if (wrapping && now - wrapAt > 3000) wrapping = false // the seek never landed: let it retry
+      if (!ready || !want() || shown.current) {
+        needSince = 0
+        return
+      }
+      // autoplay didn't start it (or something stopped it): play, behind the cover, a capped few times
+      const stopped = st === 2 || st === 5 || st === 0 || (st === -1 && now - born > 3000)
+      if (stopped && plays.current < MAX_PLAYS && now - lastCmd.current > 1500) {
+        plays.current++
+        send('playVideo')
+      }
+      // still not proven after PATIENCE: a miss. Too many in a row: give up on this tile
+      if (!needSince) needSince = now
+      else if (now - needSince > PATIENCE) {
+        needSince = now
+        if (++misses.current >= MISSES) return giveUp()
+      }
       reveal(now)
-    }, 100)
+    }, 150)
     window.addEventListener('message', onMsg)
     return () => {
       window.removeEventListener('message', onMsg)
       window.clearInterval(tick)
       window.clearTimeout(late)
+      show(false)
     }
   }, [near, still, active, start, end])
 

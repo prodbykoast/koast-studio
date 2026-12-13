@@ -5,7 +5,7 @@ import { useContent } from '../content/ContentContext.tsx'
 import { usePageMeta } from '../usePageMeta.ts'
 import { PAGES } from '../seo.ts'
 import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 export default function Music() {
   usePageMeta(PAGES.music)
@@ -16,6 +16,8 @@ export default function Music() {
   const playlistEmbed = appleMusicEmbed(playlistUrl)
   const playlistName = music.playlistName.trim().replace(/\.$/, '') || 'the playlist'
   const subtitle = music.subtitle.trim()
+  // both layouts are in the page (CSS picks one); only the one on screen gets YouTube players
+  const wide = useWide()
 
   return (
     <div className="page">
@@ -25,7 +27,7 @@ export default function Music() {
         {/* phones: the first three as stacked cinematic loop tiles filling the first screen; any
             more as compact rows after them */}
         <div className="md:hidden">
-          <PhoneTiles releases={RELEASES.slice(0, 3)} />
+          <PhoneTiles releases={RELEASES.slice(0, 3)} loop={wide === false} />
           {RELEASES.length > 3 && (
             <ol className="mt-6 border-t border-line" start={4}>
               {RELEASES.slice(3).map((r, i) => (
@@ -40,7 +42,7 @@ export default function Music() {
           {RELEASES.map((r, i) => (
             <li key={`${i}-${r.url}`} data-reveal>
               {r.id ? (
-                <LoopCover id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} />
+                <LoopCover id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} loop={wide === true} />
               ) : r.cover ? (
                 <span className="frame clean block aspect-square">
                   <img draggable={false} src={r.cover} alt={`${r.artist} - ${r.title} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
@@ -104,7 +106,7 @@ export default function Music() {
  * Phones: up to three releases stacked, together exactly filling the screen under the page title
  * (100svh minus where the stack starts), each a wide tile looping its video like the desktop squares.
  */
-function PhoneTiles({ releases }: { releases: Release[] }) {
+function PhoneTiles({ releases, loop }: { releases: Release[]; loop: boolean }) {
   const ref = useRef<HTMLOListElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -130,7 +132,7 @@ function PhoneTiles({ releases }: { releases: Release[] }) {
         return (
           <li key={`${i}-${r.url}`} className="music-tile">
             {r.id ? (
-              <LoopCover id={r.id} cover={r.cover} title={label} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} className="h-full w-full">
+              <LoopCover id={r.id} cover={r.cover} title={label} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} className="h-full w-full" loop={loop}>
                 {overlay}
               </LoopCover>
             ) : (
@@ -144,6 +146,20 @@ function PhoneTiles({ releases }: { releases: Release[] }) {
       })}
     </ol>
   )
+}
+
+/** true at Tailwind's md breakpoint and up (the cover grid shows), false below (the phone tiles) */
+function useWide() {
+  const q = '(min-width: 48rem)'
+  const [wide, setWide] = useState<boolean | null>(() => (typeof window === 'undefined' ? null : window.matchMedia(q).matches))
+  useEffect(() => {
+    const mq = window.matchMedia(q)
+    const on = () => setWide(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return wide
 }
 
 type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined; loopStart: string; loopEnd: string }
