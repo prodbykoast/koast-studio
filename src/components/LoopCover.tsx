@@ -60,6 +60,15 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
     let a = start ?? -1
     let b = end ?? -1
     let ready = false
+    // updates arrive partial (time in one, state in another): keep the latest of each
+    let st = -1
+    let t = -1
+    let steady: number | null = null // clip time when steady in-window playback began
+    let stall = 0 // Date.now() when buffering began
+    let shown = false
+    const show = (v: boolean) => {
+      if (v !== shown) setLive((shown = v))
+    }
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return
       let m: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } | number }
@@ -68,29 +77,55 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
       } catch {
         return
       }
-      if (m.event === 'onError') return setLive(false)
+      if (m.event === 'onError') return show(false)
       if (m.event !== 'infoDelivery' || !m.info || typeof m.info !== 'object') return
-      const { currentTime: t, duration: d, playerState: st } = m.info
+      const { currentTime, duration: d, playerState } = m.info
+      if (typeof currentTime === 'number') t = currentTime
+      if (typeof playerState === 'number') {
+        if (playerState === 3 && st !== 3) stall = Date.now()
+        st = playerState
+      }
       if (!ready && d && d > 0) {
         // no trim set: a stretch from a bit past a third in, clear of titles and credits
         if (a < 0) a = Math.max(0, Math.min(d - LEN, Math.round(d * 0.35)))
         if (b <= a) b = Math.min(d, a + LEN)
-        b = Math.min(b, d - 0.25)
+        b = Math.min(b, d - 0.4) // wrap before the end: the end screen never shows
         ready = true
         send('seekTo', [a, true])
         if (seen.current && !document.hidden) send('playVideo')
+        return
       }
       if (!ready) return
-      if (st === 0 || (typeof t === 'number' && t >= b)) {
+      if (st === 0 || t >= b) {
         send('seekTo', [a, true])
         send('playVideo')
+        return // a wrap: keep showing what's there, no cover flash
       }
-      if (typeof t === 'number') setLive((st === undefined || st === 1) && t >= a - 0.05 && t < b + 0.2)
-      else if (st !== undefined && st !== 1 && st !== 3) setLive(false)
+      const inWindow = t >= a - 0.05 && t < b + 0.3
+      if (st === 1 && inWindow) {
+        // reveal only after ~0.4s of real playback: the first frames can be black
+        if (steady === null || t < steady) steady = t
+        if (t - steady >= 0.35) show(true)
+      } else if (st === 3) {
+        if (Date.now() - stall > 1200) show(false) // a real stall, not a loop seek
+      } else if (st === 2 || st === -1 || st === 5) {
+        steady = null
+        show(false) // paused / not started: back to the cover (no pause icon, no end screen)
+      }
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
   }, [near, still, active, start, end])
+
+  // the player renders at 1280x720 and is scaled down to overscan the square by 30%: YouTube's chrome
+  // is fixed-size inside the player, so it shrinks with it and falls outside the crop
+  useEffect(() => {
+    const el = box.current
+    if (!el || still || active) return
+    const ro = new ResizeObserver(([e]) => el.style.setProperty('--loop-k', String((e.contentRect.height * 1.3) / 720)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [still, active])
 
   // subscribe to updates once the embed has loaded (retry: the player script boots after onload)
   const listen = () => {
@@ -148,6 +183,7 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
           className="loop-cover-video"
         />
       )}
+      {near && !still && <span aria-hidden="true" className="loop-cover-veil" />}
       <span className="loop-cover-btn" aria-hidden="true">
         <svg width="8" height="9" viewBox="0 0 20 22" fill="currentColor">
           <path d="M0 0 20 11 0 22Z" />
