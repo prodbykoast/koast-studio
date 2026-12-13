@@ -165,7 +165,9 @@ export function Upload({
 
   return (
     <div className="min-w-0">
-      <span className={labelClass}>{label}</span>
+      <span className={labelClass} data-find>
+        {label}
+      </span>
       <div className="mt-2 flex flex-wrap items-center gap-4">
         {value ? preview : <span className={`${kind === 'video' ? 'aspect-video w-40' : 'size-24'} panel block`} aria-hidden="true" />}
         <div className="min-w-0 flex-1 basis-48">
@@ -231,12 +233,14 @@ export function move<T>(list: T[], from: number, to: number): T[] {
 /** One item in a list (a kit, a credit, a release). */
 export function Card({ n, title = '', controls, children }: { n?: number; title?: string; controls?: ReactNode; children: ReactNode }) {
   return (
-    <div className="panel p-4 sm:p-6">
+    <div className="panel p-4 sm:p-6" data-card>
       {(n !== undefined || title || controls) && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <p className="flex min-w-0 max-w-full items-baseline gap-3">
             {n !== undefined && <span className="t-small text-dim tabular-nums">{String(n).padStart(2, '0')}</span>}
-            <span className="t-title truncate">{title.trim() || 'untitled'}</span>
+            <span className="t-title truncate" data-find data-find-title>
+              {title.trim() || 'untitled'}
+            </span>
           </p>
           {controls}
         </div>
@@ -249,7 +253,7 @@ export function Card({ n, title = '', controls, children }: { n?: number; title?
 /** A labelled group inside a section (e.g. "stats", "sounds heard on"). */
 export function Group({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid gap-5 border-t border-line pt-6">
+    <div className="grid gap-5 border-t border-line pt-6" data-group>
       <div>
         <h3 className="t-title lowercase">{title}</h3>
         {hint && <Hint>{hint}</Hint>}

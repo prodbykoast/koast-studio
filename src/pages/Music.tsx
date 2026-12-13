@@ -42,7 +42,7 @@ export default function Music() {
           {RELEASES.map((r, i) => (
             <li key={`${i}-${r.url}`} data-reveal>
               {r.id ? (
-                <LoopCover id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} loop={wide === true} />
+                <LoopCover id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} video={r.loopVideo} loop={wide === true} />
               ) : r.cover ? (
                 <span className="frame clean block aspect-square">
                   <img draggable={false} src={r.cover} alt={`${r.artist} - ${r.title} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
@@ -132,7 +132,7 @@ function PhoneTiles({ releases, loop }: { releases: Release[]; loop: boolean }) 
         return (
           <li key={`${i}-${r.url}`} className="music-tile">
             {r.id ? (
-              <LoopCover id={r.id} cover={r.cover} title={label} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} className="h-full w-full" loop={loop}>
+              <LoopCover id={r.id} cover={r.cover} title={label} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} video={r.loopVideo} className="h-full w-full" loop={loop}>
                 {overlay}
               </LoopCover>
             ) : (
@@ -162,7 +162,7 @@ function useWide() {
   return wide
 }
 
-type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined; loopStart: string; loopEnd: string }
+type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined; loopStart: string; loopEnd: string; loopVideo: string }
 
 function ReleaseRow({ release: r, n }: { release: Release; n: number }) {
   const [open, setOpen] = useState(false)

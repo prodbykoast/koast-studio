@@ -21,6 +21,8 @@ type Props = {
   children?: ReactNode
   /** false: this copy isn't the one on screen (the other layout's): cover only, no player */
   loop?: boolean
+  /** an uploaded mp4 to loop instead of the youtube clip (start / end then trim this file) */
+  video?: string
 }
 
 const LEN = 12 // seconds looped when admin sets no end
@@ -59,13 +61,15 @@ function quiet() {
 
 type Info = { currentTime?: number; duration?: number; playerState?: number }
 
-export default function LoopCover({ id, cover, title, start, end, className = 'aspect-square w-full', loop = true, children }: Props) {
+export default function LoopCover({ id, cover, title, start, end, className = 'aspect-square w-full', loop = true, video = '', children }: Props) {
   const [active, setActive] = useState(false)
   const [near, setNear] = useState(false) // on or close to the screen: mount the player
   const [live, setLive] = useState(false) // proven playing: show it
   const [gaveUp, setGaveUp] = useState(false) // this tile can't play cleanly: cover for the visit
   const box = useRef<HTMLButtonElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
+  const vid = useRef<HTMLVideoElement>(null)
+  const native = !!video // our own mp4: no youtube player at all
   const seen = useRef(false)
   const shown = useRef(false) // the clip is visible (mirrors `live`, but synchronous)
   const lastDist = useRef(0) // performance.now() of the last disturbance (commands, seeks, state changes, doubts)
@@ -124,9 +128,76 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     }
   }, [still, active])
 
+  // our own mp4: a plain muted <video>, no player chrome exists, so pausing is safe. Shown once it is
+  // really playing (a frame is up); the cover comes back if it stalls for more than a moment.
+  useEffect(() => {
+    const v = vid.current
+    if (!near || still || active || !native || !v) return
+    const a = Math.max(0, start ?? 0)
+    let b = Infinity
+    let wait = 0
+    let raf = 0
+    const want = () => seen.current && !document.hidden
+    const sync = () => {
+      if (want()) v.play().catch(() => {}) // blocked autoplay (iOS low power): the cover stays
+      else {
+        v.pause()
+        show(false)
+      }
+    }
+    const meta = () => {
+      b = Math.min(end ?? Infinity, v.duration - 0.05)
+      if (!(b > a + 0.5)) b = v.duration - 0.05 // a trim that doesn't fit the file: the whole file from a
+      if (a > 0 && a < v.duration) v.currentTime = a
+      sync()
+    }
+    // hold [a, b): back to a just before b, checked every frame for a tight loop
+    const hold = () => {
+      if (v.currentTime >= b || v.currentTime < a - 0.25) v.currentTime = a
+      raf = requestAnimationFrame(hold)
+    }
+    const playing = () => {
+      window.clearTimeout(wait)
+      const up = () => want() && !v.paused && show(true)
+      const rv = (v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback
+      if (rv) rv.call(v, up)
+      else window.setTimeout(up, 120)
+    }
+    const stalled = () => {
+      window.clearTimeout(wait)
+      wait = window.setTimeout(() => v.readyState < 3 && show(false), 400)
+    }
+    const failed = () => {
+      show(false)
+      setGaveUp(true)
+    }
+    const paused = () => show(false)
+    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('playing', playing)
+    v.addEventListener('waiting', stalled)
+    v.addEventListener('pause', paused)
+    v.addEventListener('error', failed)
+    document.addEventListener('visibilitychange', sync)
+    if (v.readyState >= 1) meta()
+    raf = requestAnimationFrame(hold)
+    const io = window.setInterval(sync, 1000) // follows `seen` (set by the observer above)
+    return () => {
+      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('playing', playing)
+      v.removeEventListener('waiting', stalled)
+      v.removeEventListener('error', failed)
+      v.removeEventListener('pause', paused)
+      document.removeEventListener('visibilitychange', sync)
+      cancelAnimationFrame(raf)
+      window.clearInterval(io)
+      window.clearTimeout(wait)
+      show(false)
+    }
+  }, [near, still, active, native, video, start, end])
+
   // the loop: hold the clip inside [a, b); its window is known once the duration arrives
   useEffect(() => {
-    if (!near || still || active) return
+    if (!near || still || active || native) return
     let a = start ?? -1
     let b = end ?? -1
     let ready = false
@@ -252,7 +323,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       window.clearTimeout(late)
       show(false)
     }
-  }, [near, still, active, start, end])
+  }, [near, still, active, native, start, end])
 
   // the player renders at 1280x720 and is scaled to overscan the box by 30% on whichever side needs
   // more (a square: its height; a wide phone tile: maybe its width): YouTube's chrome is fixed-size
@@ -308,7 +379,10 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
 
   return (
     <button ref={box} type="button" onClick={() => setActive(true)} aria-label={`play ${title} with sound`} className={`loop-cover frame clean group block ${className}`} data-live={live || undefined}>
-      {near && !still && (
+      {near && !still && native && (
+        <video ref={vid} src={video} muted playsInline autoPlay preload="auto" aria-hidden="true" tabIndex={-1} disablePictureInPicture className="loop-cover-native" />
+      )}
+      {near && !still && !native && (
         <iframe
           ref={frame}
           src={`${ORIGIN}/embed/${id}?${params}`}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { appleMusicEmbed, DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
 import { mergeContent } from '../content/merge.ts'
 import { seconds } from '../components/LoopCover.tsx'
@@ -48,7 +48,7 @@ export default function Admin() {
   }
 
   return (
-    <main className="gutter admin selectable mx-auto min-h-dvh max-w-[64rem] pt-[calc(env(safe-area-inset-top)+clamp(32px,1rem+3vw,72px))] pb-24">
+    <main className="gutter admin selectable mx-auto min-h-dvh max-w-[76rem] pt-[calc(env(safe-area-inset-top)+clamp(24px,1rem+2vw,56px))]">
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div>
           <p className="t-label">koast.studio</p>
@@ -66,7 +66,7 @@ export default function Admin() {
         )}
       </header>
 
-      <div className="mt-[clamp(32px,1rem+3vw,64px)]">
+      <div className="mt-[clamp(24px,1rem+2vw,48px)]">
         {status === 'checking' && <p className="text-mute lowercase">loading…</p>}
         {status === 'unavailable' && <Problem>{message}</Problem>}
         {status === 'locked' && <Gate onOpen={() => window.location.reload()} />}
@@ -124,6 +124,15 @@ type SaveState = { state: 'idle' | 'saving' | 'saved' | 'error'; msg?: string }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const TITLES: Record<SectionKey, string> = { home: 'home', beats: 'beats', music: 'music', sounds: 'sounds', about: 'about', contact: 'contact', settings: 'settings' }
+type Tab = SectionKey | 'messages'
+// the order of the tabs (site order, then the inbox, then settings)
+const TABS: Tab[] = ['home', 'beats', 'sounds', 'music', 'about', 'contact', 'messages', 'settings']
+const isTab = (v: string): v is Tab => (TABS as string[]).includes(v)
+const tabFromHash = (): Tab => {
+  const h = window.location.hash.replace(/^#/, '')
+  return isTab(h) ? h : 'home'
+}
+const clock = () => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date()).toLowerCase()
 
 function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; onExpired: () => void }) {
   const [stored, setStored] = useState<Record<string, unknown> | null>(null)
@@ -131,6 +140,8 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   const [saves, setSaves] = useState<Partial<Record<SectionKey, SaveState>>>({})
   const [loadErr, setLoadErr] = useState('')
   const [unread, setUnread] = useState(0)
+  const [active, setActive] = useState<Tab>(tabFromHash)
+  const shell = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!info.db) return
@@ -142,6 +153,23 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
       })
       .catch((e: ApiError) => (e.status === 401 ? onExpired() : setLoadErr(e.message)))
   }, [info.db, onExpired])
+
+  // the tab lives in the url (#music), so back / forward and reloads land on the same section
+  useEffect(() => {
+    const on = () => setActive(tabFromHash())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  const go = useCallback((t: Tab) => {
+    if (window.location.hash !== `#${t}`) window.location.hash = t
+    setActive(t)
+  }, [])
+  // switching tabs: back to the top of the section (only if scrolled past it), keep the tab in view
+  useEffect(() => {
+    const top = (shell.current?.getBoundingClientRect().top ?? 0) + window.scrollY
+    if (window.scrollY > top) window.scrollTo({ top: Math.max(0, top - 8) })
+    document.querySelector(`[data-tab-link="${active}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [active])
 
   // what the live site shows right now, per section: the baseline for "unsaved changes"
   const live = useMemo(() => mergeContent(stored ?? {}), [stored])
@@ -175,7 +203,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
         return next
       })
       if (reset) setDraft((d) => ({ ...d, [key]: DEFAULTS[key] }))
-      setSaves((s) => ({ ...s, [key]: { state: 'saved', msg: reset ? 'reset to defaults. live now.' : 'saved. live now.' } }))
+      setSaves((s) => ({ ...s, [key]: { state: 'saved', msg: `${reset ? 'reset to defaults' : 'saved'} ${clock()}. live now.` } }))
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onExpired()
       setSaves((s) => ({ ...s, [key]: { state: 'error', msg: e instanceof Error ? e.message : 'save failed' } }))
@@ -187,6 +215,22 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
     setSaves((s) => ({ ...s, [key]: { state: 'idle' } }))
   }
 
+  // ctrl / cmd + s saves the open section
+  const saveRef = useRef<() => void>(() => {})
+  saveRef.current = () => {
+    if (active !== 'messages' && dirty.includes(active) && saves[active]?.state !== 'saving') save(active)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        saveRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   if (!info.db) return <Problem>database not connected (DB binding missing). see docs/admin-setup.md.</Problem>
   if (loadErr) return <Problem>{loadErr}</Problem>
   if (!stored) return <p className="text-mute lowercase">loading content…</p>
@@ -194,6 +238,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   const props = (key: SectionKey) => ({
     id: key,
     title: TITLES[key],
+    hidden: active !== key,
     customized: key in stored,
     dirty: dirty.includes(key),
     save: saves[key] ?? { state: 'idle' as const },
@@ -203,54 +248,162 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   })
 
   return (
-    <div className="grid gap-[clamp(56px,2rem+4vw,112px)]">
-      <nav aria-label="admin sections" className="admin-nav z-20 -my-3 bg-ink/95 py-3 backdrop-blur sm:sticky sm:top-0">
-        <ul className="flex flex-wrap gap-2">
-          {SECTION_KEYS.map((k) => (
-            <li key={k}>
-              <a href={`#admin-${k}`} className="btn-line admin-mini gap-2">
-                {TITLES[k]}
-                {dirty.includes(k) && (
-                  <>
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-bone" />
-                    <span className="sr-only">(unsaved changes)</span>
-                  </>
-                )}
-              </a>
-            </li>
-          ))}
-          <li>
-            <a href="#admin-messages" className="btn-line admin-mini gap-2">
-              messages
-              {unread > 0 && <span className="cart-count tabular-nums">{unread}</span>}
-            </a>
-          </li>
-        </ul>
-      </nav>
-      {!info.media && <Problem>media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</Problem>}
+    <div ref={shell} className="admin-shell">
+      <aside className="admin-side">
+        <Search onJump={go} />
+        <nav aria-label="admin sections" className="admin-nav">
+          <ul>
+            {TABS.map((t) => (
+              <li key={t}>
+                <a href={`#${t}`} data-tab-link={t} aria-current={active === t ? 'page' : undefined} className="admin-tab" onClick={(e) => (e.preventDefault(), go(t))}>
+                  {t === 'messages' ? 'messages' : TITLES[t]}
+                  {t !== 'messages' && dirty.includes(t) && (
+                    <>
+                      <span aria-hidden="true" className="admin-dot" />
+                      <span className="sr-only">(unsaved changes)</span>
+                    </>
+                  )}
+                  {t === 'messages' && unread > 0 && (
+                    <span className="cart-count tabular-nums" aria-label={`${unread} unread`}>
+                      {unread}
+                    </span>
+                  )}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </aside>
 
-      <Section {...props('home')}>
-        <HomeEditor value={draft.home} onChange={set('home')} />
-      </Section>
-      <Section {...props('beats')}>
-        <BeatsEditor value={draft.beats} onChange={set('beats')} />
-      </Section>
-      <Section {...props('music')}>
-        <MusicEditor value={draft.music} onChange={set('music')} />
-      </Section>
-      <Section {...props('sounds')}>
-        <SoundsEditor value={draft.sounds} onChange={set('sounds')} />
-      </Section>
-      <Section {...props('about')}>
-        <AboutEditor value={draft.about} onChange={set('about')} />
-      </Section>
-      <Section {...props('contact')}>
-        <ContactEditor value={draft.contact} onChange={set('contact')} />
-      </Section>
-      <Section {...props('settings')}>
-        <SettingsEditor value={draft.settings} onChange={set('settings')} />
-      </Section>
-      <Messages onExpired={onExpired} onUnread={setUnread} />
+      <div id="admin-sections" className="min-w-0">
+        {!info.media && <Problem>media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</Problem>}
+        <Section {...props('home')}>
+          <HomeEditor value={draft.home} onChange={set('home')} />
+        </Section>
+        <Section {...props('beats')}>
+          <BeatsEditor value={draft.beats} onChange={set('beats')} />
+        </Section>
+        <Section {...props('sounds')}>
+          <SoundsEditor value={draft.sounds} onChange={set('sounds')} />
+        </Section>
+        <Section {...props('music')}>
+          <MusicEditor value={draft.music} onChange={set('music')} />
+        </Section>
+        <Section {...props('about')}>
+          <AboutEditor value={draft.about} onChange={set('about')} />
+        </Section>
+        <Section {...props('contact')}>
+          <ContactEditor value={draft.contact} onChange={set('contact')} />
+        </Section>
+        <Messages hidden={active !== 'messages'} onExpired={onExpired} onUnread={setUnread} />
+        <Section {...props('settings')}>
+          <SettingsEditor value={draft.settings} onChange={set('settings')} />
+        </Section>
+      </div>
+    </div>
+  )
+}
+
+/* ---- search: every label, group and item title across all sections; picking one opens its tab,
+   scrolls to it and focuses its field ---- */
+
+type Hit = { tab: Tab; text: string; where: string; el: Element }
+
+function Search({ onJump }: { onJump: (t: Tab) => void }) {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<Hit[]>([])
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const term = q.trim().toLowerCase()
+    if (term.length < 2) return setHits([])
+    const out: Hit[] = []
+    const seen = new Set<string>()
+    for (const sec of document.querySelectorAll<HTMLElement>('#admin-sections [data-tab]')) {
+      const tab = sec.dataset.tab as Tab
+      for (const el of sec.querySelectorAll('h2, h3, label, [data-find]')) {
+        const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')
+        if (!text || !text.toLowerCase().includes(term)) continue
+        const card = el.closest('[data-card]')?.querySelector('[data-find-title]')?.textContent?.trim()
+        const group = el.closest('[data-group]')?.querySelector('h3')?.textContent?.trim()
+        const ctx = card && card !== text ? card : group && group !== text ? group : ''
+        const where = [tab, ctx].filter(Boolean).join(' · ')
+        const key = `${where}|${text}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push({ tab, text, where, el })
+      }
+    }
+    setHits(out.slice(0, 8))
+  }, [q])
+
+  // "/" jumps to search from anywhere that isn't a text field
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !t.closest('input, textarea, select, [contenteditable]')) {
+        e.preventDefault()
+        input.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const pick = (h: Hit) => {
+    onJump(h.tab)
+    setQ('')
+    // after the tab is shown: bring the field into view, focus it, mark it for a moment
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const target = h.el.closest('[data-card]') && h.el.matches('[data-find-title]') ? h.el.closest('[data-card]')! : h.el
+        target.scrollIntoView({ block: 'center' })
+        const forId = h.el instanceof HTMLLabelElement ? h.el.htmlFor : ''
+        const control = (forId && document.getElementById(forId)) || target.parentElement?.querySelector<HTMLElement>('input, textarea, select')
+        control?.focus({ preventScroll: true })
+        const mark = h.el instanceof HTMLLabelElement || h.el.matches('[data-find]:not([data-find-title])') ? h.el.parentElement! : target
+        mark.setAttribute('data-found', '')
+        window.setTimeout(() => mark.removeAttribute('data-found'), 1600)
+      }),
+    )
+  }
+
+  return (
+    <div className="admin-search" role="search">
+      <label htmlFor="admin-search" className="sr-only">
+        search the admin
+      </label>
+      <input
+        ref={input}
+        id="admin-search"
+        type="search"
+        value={q}
+        placeholder="search  /"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && hits[0]) (e.preventDefault(), pick(hits[0]))
+          if (e.key === 'Escape') setQ('')
+        }}
+        className="field mt-0"
+      />
+      {q.trim().length >= 2 && (
+        <ul className="admin-hits" aria-label="search results">
+          {hits.length ? (
+            hits.map((h, i) => (
+              <li key={i}>
+                <button type="button" className="admin-hit" onClick={() => pick(h)}>
+                  <span className="truncate text-bone">{h.text.toLowerCase()}</span>
+                  <span className="t-small truncate text-dim">{h.where}</span>
+                </button>
+              </li>
+            ))
+          ) : (
+            <li className="t-small px-3 py-2 text-dim lowercase">nothing matches.</li>
+          )}
+        </ul>
+      )}
     </div>
   )
 }
@@ -262,7 +415,7 @@ const when = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d).toLowerCase()
 }
 
-function Messages({ onExpired, onUnread }: { onExpired: () => void; onUnread: (n: number) => void }) {
+function Messages({ hidden, onExpired, onUnread }: { hidden: boolean; onExpired: () => void; onUnread: (n: number) => void }) {
   const [list, setList] = useState<Message[] | null>(null)
   const [emailOn, setEmailOn] = useState(true)
   const [err, setErr] = useState('')
@@ -314,13 +467,8 @@ function Messages({ onExpired, onUnread }: { onExpired: () => void; onUnread: (n
 
   const unread = list?.filter((m) => !m.read).length ?? 0
   return (
-    <section id="admin-messages" aria-labelledby="admin-messages-h" className="scroll-mt-6 border-t border-line pt-6 sm:scroll-mt-24">
-      <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <h2 id="admin-messages-h" className="t-headline">
-          messages.
-        </h2>
-        <span className="t-label">{list ? `${list.length} total · ${unread} unread` : ''}</span>
-      </div>
+    <section id="admin-messages" data-tab="messages" hidden={hidden} aria-labelledby="admin-messages-h" className="admin-section">
+      <SectionHead id="messages" title="messages" state={list ? `${list.length} total · ${unread} unread` : ''} />
       {!emailOn && <Hint>email delivery is off (RESEND_API_KEY not set). messages are saved here only.</Hint>}
       {err && <Problem>{err}</Problem>}
       {!list && !err && <p className="text-mute lowercase">loading messages…</p>}
@@ -359,10 +507,21 @@ function Messages({ onExpired, onUnread }: { onExpired: () => void; onUnread: (n
   )
 }
 
+function SectionHead({ id, title, state }: { id: string; title: string; state: string }) {
+  return (
+    <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+      <h2 id={`admin-${id}-h`} className="t-headline" tabIndex={-1}>
+        {title}.
+      </h2>
+      <span className="t-label">{state}</span>
+    </div>
+  )
+}
 
 function Section({
   id,
   title,
+  hidden,
   customized,
   dirty,
   save,
@@ -371,8 +530,9 @@ function Section({
   onDiscard,
   children,
 }: {
-  id: string
+  id: SectionKey
   title: string
+  hidden: boolean
   customized: boolean
   dirty: boolean
   save: SaveState
@@ -382,33 +542,47 @@ function Section({
   children: ReactNode
 }) {
   const busy = save.state === 'saving'
-  const state = dirty ? 'unsaved changes' : customized ? 'customized' : 'using defaults'
+  const state = customized ? 'customized' : 'using defaults' // what's live; unsaved edits: the save bar
+  // the save bar's line: what's going on with this section right now, in plain words
+  const line =
+    save.state === 'saving'
+      ? 'saving…'
+      : save.state === 'error'
+        ? `couldn't save: ${save.msg}`
+        : dirty
+          ? 'unsaved changes'
+          : save.state === 'saved'
+            ? (save.msg ?? 'saved. live now.')
+            : customized
+              ? 'all saved. live now.'
+              : 'using the built-in defaults.'
+  const tone = save.state === 'error' || dirty ? 'loud' : save.state === 'saved' ? 'done' : 'quiet'
   return (
-    <section id={`admin-${id}`} aria-labelledby={`admin-${id}-h`} className="scroll-mt-6 border-t sm:scroll-mt-24 border-line pt-6">
-      <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <h2 id={`admin-${id}-h`} className="t-headline">
-          {title}.
-        </h2>
-        <span className={`t-label ${dirty ? 'text-bone' : ''}`}>{state}</span>
-      </div>
+    <section id={`admin-${id}`} data-tab={id} hidden={hidden} aria-labelledby={`admin-${id}-h`} className="admin-section">
+      <SectionHead id={id} title={title} state={state} />
       <div className="grid gap-8">{children}</div>
-      <div className="admin-actions mt-10 flex flex-wrap items-center gap-3 border-t border-line pt-6">
-        <button type="button" className="btn-solid" onClick={onSave} disabled={busy || !dirty}>
-          {busy ? 'saving…' : `save ${title}`}
-        </button>
-        {dirty && (
-          <button type="button" className="btn-line" onClick={onDiscard} disabled={busy}>
-            undo changes
+      {customized && (
+        <div className="mt-12 border-t border-line pt-6">
+          <button type="button" className="btn-line admin-mini" onClick={onReset} disabled={busy}>
+            reset {title} to defaults
           </button>
-        )}
-        {customized && (
-          <button type="button" className="btn-line" onClick={onReset} disabled={busy}>
-            reset to defaults
-          </button>
-        )}
-        <p role="status" aria-live="polite" className={`t-small basis-full lowercase ${save.state === 'error' ? 'text-bone' : 'text-mute'}`}>
-          {save.state === 'error' ? `couldn't save: ${save.msg}` : (save.msg ?? '')}
+        </div>
+      )}
+      <div className="admin-savebar" data-tone={tone}>
+        <p role="status" aria-live="polite" className="admin-saveline">
+          <span aria-hidden="true" className="admin-dot" />
+          <span className="min-w-0">{line}</span>
         </p>
+        <div className="flex shrink-0 gap-2">
+          {dirty && (
+            <button type="button" className="btn-line admin-mini" onClick={onDiscard} disabled={busy}>
+              undo
+            </button>
+          )}
+          <button type="button" className="btn-solid admin-save" onClick={onSave} disabled={busy || !dirty}>
+            {busy ? 'saving…' : `save ${title}`}
+          </button>
+        </div>
       </div>
     </section>
   )
@@ -551,6 +725,20 @@ function MusicEditor({ value, onChange }: { value: SiteContent['music']; onChang
               problem={r.url && !youtubeId(r.url) ? "that doesn't look like a youtube video link." : undefined}
             />
             <Upload label="cover image" kind="image" square value={r.cover} onChange={(cover) => setItem(i, { cover })} />
+            <div className="grid gap-3">
+              <Upload
+                label="loop video (optional)"
+                kind="video"
+                value={r.loopVideo}
+                onChange={(loopVideo) => setItem(i, { loopVideo })}
+                hint="a short mp4 that loops muted on the square instead of the youtube clip: no youtube player, so none of its icons. listen still opens the youtube video."
+              />
+              {r.loopVideo && (
+                <button type="button" className="btn-line admin-mini justify-self-start" onClick={() => setItem(i, { loopVideo: '' })}>
+                  use the youtube clip instead
+                </button>
+              )}
+            </div>
             <Pair>
               <Field
                 label="loop start"
@@ -559,7 +747,7 @@ function MusicEditor({ value, onChange }: { value: SiteContent['music']; onChang
                 inputMode="decimal"
                 onChange={(loopStart) => setItem(i, { loopStart: loopStart.trim() })}
                 problem={r.loopStart && seconds(r.loopStart) === null ? 'seconds or m:ss, e.g. 1:05' : undefined}
-                hint="the muted loop on the square. seconds or m:ss. empty = from about a third in."
+                hint={r.loopVideo ? 'where the loop video starts. seconds or m:ss. empty = from its start.' : 'the muted loop on the square. seconds or m:ss. empty = from about a third in.'}
               />
               <Field
                 label="loop end"
@@ -574,12 +762,12 @@ function MusicEditor({ value, onChange }: { value: SiteContent['music']; onChang
                       ? 'end has to be after the start.'
                       : undefined
                 }
-                hint="empty = 12 seconds after the start."
+                hint={r.loopVideo ? 'empty = to the end of the loop video.' : 'empty = 12 seconds after the start.'}
               />
             </Pair>
           </Card>
         ))}
-        <button type="button" className="btn-line justify-self-start" onClick={() => setList([...list, { title: '', artist: '', url: '', cover: '', loopStart: '', loopEnd: '' }])}>
+        <button type="button" className="btn-line justify-self-start" onClick={() => setList([...list, { title: '', artist: '', url: '', cover: '', loopStart: '', loopEnd: '', loopVideo: '' }])}>
           + add release
         </button>
       </Group>
