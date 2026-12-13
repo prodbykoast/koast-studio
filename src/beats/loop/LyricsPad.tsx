@@ -219,13 +219,17 @@ function InlineRhymes({
   marker: React.RefObject<HTMLSpanElement | null>
   onPick: (w: string) => void
 }) {
-  const [shown, setShown] = useState<{ word: string; rhymes: string[]; x: number; y: number; w: number } | null>(null)
+  type Shown = { word: string; rhymes: string[]; x: number; y: number; w: number; h: number }
+  const [shown, setShown] = useState<Shown | null>(null)
+  const [leaving, setLeaving] = useState(false)
+  const [edges, setEdges] = useState({ left: false, right: false })
   const strip = useRef<HTMLDivElement>(null)
 
-  // every keystroke or caret move hides it; a pause brings it back for the word at the caret
+  // every keystroke or caret move fades it out; a pause brings it back for the word at the caret
   useEffect(() => {
-    setShown(null)
-    if (!word) return
+    setLeaving(true)
+    const out = window.setTimeout(() => setShown(null), 140)
+    if (!word) return () => window.clearTimeout(out)
     const ctrl = new AbortController()
     const t = window.setTimeout(async () => {
       let list = cachedRhymes(word)
@@ -241,46 +245,62 @@ function InlineRhymes({
       const b = box.getBoundingClientRect(), r = m.getBoundingClientRect()
       const lh = parseFloat(getComputedStyle(m.parentElement ?? m).lineHeight) || r.height || 30
       const pad = 18
-      const room = b.right - pad - (r.left + 8)
+      const room = b.right - pad - (r.left + 6)
       const below = room < 150
       // the caret line scrolled out of the pad's view: wait for the next pause
       if (r.top < b.top || r.top + lh > b.bottom + 2) return
-      const x = below ? pad : r.left - b.left + 8
-      let y = below ? r.top - b.top + lh : r.top - b.top + (lh - 30) / 2
-      // the on-screen keyboard (visualViewport) would hide a strip on the next line: use the line above
+      // the caret's line box: pills sit centred in it, sized to the text, so they read as part of the line
+      const lineTop = r.top - b.top + (r.height - lh) / 2
+      let y = below ? lineTop + lh : lineTop
       const vv = window.visualViewport
-      if (below && vv && b.top + y + 34 > vv.offsetTop + vv.height) y = r.top - b.top - 32
-      setShown({ word, rhymes: list, x, y, w: (below ? b.width - pad * 2 : room) })
+      if (below && vv && b.top + y + lh > vv.offsetTop + vv.height) y = lineTop - lh
+      window.clearTimeout(out)
+      setLeaving(false)
+      setShown({ word, rhymes: list, x: below ? pad : r.left - b.left + 6, y, w: below ? b.width - pad * 2 : room, h: lh })
     }, PAUSE)
     return () => {
       window.clearTimeout(t)
+      window.clearTimeout(out)
       ctrl.abort()
     }
   }, [word, stamp, wrap, marker])
 
-  useEffect(() => {
+  // fade the edges only where there's more to scroll to (iOS style)
+  const measure = () => {
+    const el = strip.current
+    if (!el) return
+    const left = el.scrollLeft > 1, right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }))
+  }
+  useLayoutEffect(() => {
     if (strip.current) strip.current.scrollLeft = 0
+    measure()
   }, [shown])
 
-  if (!shown || shown.word !== word) return null
+  if (!shown) return null
   return (
     <div
       ref={strip}
       className="rhyme-inline"
-      style={{ left: shown.x, top: shown.y, maxWidth: shown.w }}
+      onScroll={measure}
+      style={{ left: shown.x, top: shown.y, maxWidth: shown.w, height: shown.h }}
+      data-leaving={leaving || undefined}
+      data-fade-left={edges.left || undefined}
+      data-fade-right={edges.right || undefined}
       data-testid="rhyme-inline"
       role="group"
       aria-label={`rhymes for ${shown.word}`}
     >
-      {shown.rhymes.map((r) => (
+      {shown.rhymes.map((r, i) => (
         <button
-          key={r}
+          key={`${shown.word}-${r}`}
           type="button"
           tabIndex={-1}
           onPointerDown={(e) => e.preventDefault()}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(r)}
           className="rhyme-pick"
+          style={{ animationDelay: `${Math.min(i, 6) * 25}ms` }}
         >
           {r}
         </button>

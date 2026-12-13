@@ -1321,21 +1321,32 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   font-size: 1rem;
   line-height: 1.1;
 }
-/* rhymes inline: a quiet strip right after the last word, floating over the pad (no layout move).
-   More words scroll sideways under a soft fade at the right edge. */
+/* rhymes inline: quiet pills sitting in the text line right after the last word, floating over the
+   pad (no layout move). They arrive with a small spring, leave with a quick fade; the edges fade
+   only where there's more to scroll to. */
 .rhyme-inline {
+  --fade-l: 0px;
+  --fade-r: 0px;
   position: absolute;
   z-index: 3;
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
-  padding: 1px 18px 1px 0;
-  background: var(--color-ink-3); /* covers the current-line underline between chips */
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  animation: rhyme-in 160ms var(--ease-hover) both;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  transition: opacity 140ms var(--ease-hover);
+}
+.rhyme-inline[data-fade-left] {
+  --fade-l: 20px;
+}
+.rhyme-inline[data-fade-right] {
+  --fade-r: 32px;
+}
+.rhyme-inline[data-leaving] {
+  opacity: 0;
 }
 .rhyme-inline::-webkit-scrollbar {
   display: none;
@@ -1343,45 +1354,47 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 @keyframes rhyme-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
+    transform: translateX(-6px) scale(0.96);
   }
 }
 .rhyme-pick {
   position: relative;
   flex: none;
-  height: 30px;
-  padding: 0 0.7rem;
-  border: 1px solid var(--color-line);
+  height: 1.6em;
+  padding: 0 0.6em;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--color-ink) 70%, var(--color-ink-3));
+  background: color-mix(in srgb, var(--color-bone) 7%, transparent);
   color: var(--color-mute);
-  font-size: 0.875rem;
-  line-height: 28px;
+  font-size: 0.9375rem;
+  line-height: 1.6em;
+  letter-spacing: -0.005em;
   white-space: nowrap;
   touch-action: manipulation;
+  animation: rhyme-in 360ms var(--ease-spring) both;
   transition:
-    color 120ms var(--ease-hover),
-    border-color 120ms var(--ease-hover),
-    background-color 120ms var(--ease-hover);
+    background-color 140ms var(--ease-hover),
+    color 140ms var(--ease-hover),
+    transform 140ms var(--ease-hover);
 }
 /* a taller tap target than it looks */
 .rhyme-pick::before {
   content: "";
   position: absolute;
-  inset: -7px 0;
+  inset: -8px -2px;
 }
 .rhyme-pick:first-child {
   color: var(--color-bone);
+  background: color-mix(in srgb, var(--color-bone) 11%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   .rhyme-pick:hover {
-    border-color: color-mix(in srgb, var(--color-bone) 40%, transparent);
+    background: color-mix(in srgb, var(--color-bone) 16%, transparent);
     color: var(--color-bone);
   }
 }
 .rhyme-pick:active {
-  background: var(--color-bone);
-  color: var(--color-ink);
+  transform: scale(0.95);
+  background: color-mix(in srgb, var(--color-bone) 22%, transparent);
 }
 /* the four beats of the bar: the current one fills bone (micro tier, 120ms) */
 .beat-dot {
@@ -1530,7 +1543,7 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .deck-play {
     transition: none;
   }
-  .rhyme-inline {
+  .rhyme-pick {
     animation-name: fade-in;
   }
   .beat-dot[data-on] {
