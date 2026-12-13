@@ -72,7 +72,6 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
 
   const lines = text.split('\n')
   const bars = lines.filter((l) => l.trim()).length
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0
   const curBar = text.slice(0, caret).split('\n').slice(0, -1).filter((l) => l.trim()).length + 1
 
   const copy = async () => {
@@ -134,13 +133,14 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
         onBlur={() => setFocused(false)}
         spellCheck
         autoCapitalize="off"
+        placeholder="type here…"
         className="lyrics-area mt-4 md:mt-5"
         data-testid="lyrics-input"
       />
       <RhymeBar word={touched && text ? targetWord(text, caret) : null} focused={focused} onPick={insert} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p className="t-small text-mute tabular-nums" data-testid="lyrics-count">
-          <span className="text-bone">bar {curBar}</span> · {bars} {bars === 1 ? 'bar' : 'bars'} · {words} {words === 1 ? 'word' : 'words'}
+          <span className="text-bone">bar {curBar}</span> · {bars} {bars === 1 ? 'bar' : 'bars'}
         </p>
         <div className="flex gap-2">
           <button type="button" onClick={copy} disabled={!text} className="btn-line min-w-24" data-added={copied || undefined} data-testid="lyrics-copy">
