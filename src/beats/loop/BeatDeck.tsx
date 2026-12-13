@@ -13,7 +13,8 @@ import DeckWave from './DeckWave.tsx'
  * The beat page's player: play, one waveform, loop. It drives the site's one audio engine, so a
  * beat started in the grid keeps playing straight through when its page opens, and keeps playing
  * (mini bar) when you leave. Loop off plays the beat through; 4/8/16 loop that many bars from the
- * one; all loops the beat. Tap the wave: loop off seeks, a section loop moves to the section you
+ * bar line nearest the playhead (resizing a loop that still holds it keeps its start); all loops
+ * the beat. Tap the wave: loop off seeks, a section loop moves to the section you
  * tapped (on the next bar).
  */
 type Size = 4 | 8 | 16 | 'full'
@@ -138,23 +139,38 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
     return () => cancelAnimationFrame(raf)
   }, [playing, current, engine, sr])
 
-  // 0-based bar holding sample `s`, same half-sample rule as the counter (count.ts)
-  const barAt = (s: number) => (grid && grid.bar > 0 ? Math.floor((s - grid.t0 + 0.5) / grid.bar) : 0)
-
   const usable = (l: Size) => l === 'full' || (exact && !!grid && grid.bars >= l)
 
   /** Set the loop that plays: a size (turns the loop on) or 'off'. */
   const choose = (l: Len) => {
     if (l === len) return
     let s = start
+    let defer = 0 // ms to wait before handing the loop to the engine (see below)
     if (typeof l === 'number' && grid) {
-      // keep the section under the playhead; stopped and never played: start where the drums are in
-      // (the transport position, not the latency-delayed display one: the engine decides on it)
-      const at = playing ? Math.max(0, barAt(engine.position() * sr)) : pos > 0 ? Math.max(0, barAt(pos)) : grid.drop
-      s = Math.max(0, Math.min(Math.floor(at / l) * l, grid.bars - l))
+      const fit = (b: number) => Math.max(0, Math.min(b, grid.bars - l))
+      // the playhead in bars (fractional). Playing: the transport position, not the latency-delayed
+      // display one: the engine decides on it. Stopped: where the playhead sits.
+      const here = playing ? (engine.position() * sr - grid.t0) / grid.bar : pos > 0 ? (pos - grid.t0) / grid.bar : null
+      if (here === null) s = fit(grid.drop) // never played: start where the drums are in
+      else if (typeof len === 'number' && here >= start && here < start + l) s = fit(start) // resizing a loop that still holds the playhead: keep its start (no phrase jump)
+      else s = fit(Math.round(here)) // the loop starts at the bar line nearest the playhead
+      // rounded forward onto a bar line the playhead is about to cross: the engine hands over on that
+      // line, onto the very same sample (seamless). Too close to it to schedule (<40ms), the engine
+      // would wait a whole bar and repeat one; set the loop just after the line instead, when the
+      // loop already holds the playhead and its points simply go live.
+      if (playing && here !== null && s > here) {
+        const left = ((s - here) * grid.bar) / sr
+        if (left < 0.06) defer = Math.ceil(left * 1000) + 30
+      }
     }
     remember(l, s)
-    if (current) engine.setLoop(secs(regionFor(l, s)), barGrid)
+    if (!current) return
+    const region = secs(regionFor(l, s))
+    if (defer) {
+      const mine = picks.get(beat.id)
+      // still this beat and still this pick (no other tap in between)
+      window.setTimeout(() => engine.track?.id === beat.id && picks.get(beat.id) === mine && engine.setLoop(region, barGrid), defer)
+    } else engine.setLoop(region, barGrid)
   }
 
   const loopMode = typeof len === 'number' && exact && !!grid
