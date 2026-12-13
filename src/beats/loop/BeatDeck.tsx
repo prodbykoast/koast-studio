@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 import type { Region as Secs } from '../engine.ts'
 import type { Beat } from '../feed.ts'
 import PlayGlyph from '../PlayGlyph.tsx'
-import { trackOf, useEngine, usePlayer } from '../player.tsx'
+import { setSpaceDefault, trackOf, useEngine, usePlayer } from '../player.tsx'
 import { useContent } from '../../content/ContentContext.tsx'
 import { fullPoints, sectionPoints, shiftGrid, type Grid } from './analyze.ts'
 import { countAt } from './count.ts'
@@ -118,6 +118,11 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
   }, [current, engine, player, beat, pathname, track, region, sr])
 
   useEffect(() => onApi?.({ toggle, playing }), [onApi, toggle, playing])
+  // space with nothing loaded starts this beat (with its loop)
+  useEffect(() => {
+    setSpaceDefault(toggle)
+    return () => setSpaceDefault(null)
+  }, [toggle])
 
   // playhead: read the audio clock each frame (display only, never timing)
   useEffect(() => {

@@ -59,6 +59,15 @@ const useTrackId = () => {
   )
 }
 
+/** What space starts when nothing is loaded yet: the beat page's own deck registers here. */
+let spaceDefault: (() => void) | null = null
+export function setSpaceDefault(fn: (() => void) | null) {
+  spaceDefault = fn
+}
+
+// keys typed into these (or pressed while they have focus) are theirs, never play/pause
+const OWNS_SPACE = 'input, textarea, select, button, a[href], summary, iframe, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="button"], [role="textbox"]'
+
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const engine = audioEngine()
   const [beat, setBeat] = useState<Beat | null>(null)
@@ -120,6 +129,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     engine.close()
     setBeat(null)
     setHref(null)
+  }, [engine])
+
+  // space = play/pause, anywhere on the site (keyboards). Never while typing or on a focused control,
+  // never under an open dialog; the page doesn't scroll.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.key !== ' ') return
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const t = e.target instanceof Element ? e.target : null
+      if (t?.closest(OWNS_SPACE) || document.querySelector('[aria-modal="true"]')) return
+      if (!engine.track && !spaceDefault) return
+      e.preventDefault()
+      if (e.repeat) return
+      if (engine.track) engine.toggle()
+      else spaceDefault?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [engine])
 
   // lock screen / headphone controls
