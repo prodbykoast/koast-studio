@@ -19,6 +19,7 @@ function meta(attr: 'name' | 'property', key: string, content: string) {
  */
 export function usePageMeta(page: PageMeta | null) {
   const title = page?.title
+  const share = page?.shareTitle ?? page?.title
   const description = page?.description
   const path = page?.path
   const noindex = page?.noindex ?? false
@@ -27,11 +28,11 @@ export function usePageMeta(page: PageMeta | null) {
     const url = `${SITE}${path === '/' ? '/' : path}`
     document.title = title
     meta('name', 'description', description)
-    meta('property', 'og:title', title)
+    meta('property', 'og:title', share ?? title)
     meta('property', 'og:description', description)
     meta('property', 'og:url', url)
     meta('property', 'og:image', OG_IMAGE)
-    meta('name', 'twitter:title', title)
+    meta('name', 'twitter:title', share ?? title)
     meta('name', 'twitter:description', description)
     const canonical = tag('link[rel="canonical"]', () => Object.assign(document.createElement('link'), { rel: 'canonical' }))
     if (noindex) canonical.remove()
@@ -44,5 +45,5 @@ export function usePageMeta(page: PageMeta | null) {
       m.dataset.page = ''
       document.head.appendChild(m)
     } else if (!noindex) robots?.remove()
-  }, [title, description, path, noindex])
+  }, [title, share, description, path, noindex])
 }

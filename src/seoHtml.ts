@@ -29,13 +29,13 @@ export function renderHead(template: string, page: PageMeta, opts: HeadOptions =
   let html = template
   html = swap(html, /<title>[^<]*<\/title>/, `<title>${esc(page.title)}</title>`)
   html = swap(html, /(<meta name="description" content=")[^"]*/, `$1${esc(page.description)}`)
-  html = swap(html, /(<meta property="og:title" content=")[^"]*/, `$1${esc(page.title)}`)
+  html = swap(html, /(<meta property="og:title" content=")[^"]*/, `$1${esc(page.shareTitle ?? page.title)}`)
   html = swap(html, /(<meta property="og:description" content=")[^"]*/, `$1${esc(page.description)}`)
   html = swap(html, /(<meta property="og:url" content=")[^"]*/, `$1${url}`)
   html = swap(html, /(<meta property="og:type" content=")[^"]*/, `$1${esc(page.ogType ?? 'website')}`)
   html = swap(html, /(<meta property="og:image" content=")[^"]*/, `$1${esc(image)}`)
   html = swap(html, /(<meta property="og:image:alt" content=")[^"]*/, `$1${esc(page.imageAlt ?? 'koast.studio logo')}`)
-  html = swap(html, /(<meta name="twitter:title" content=")[^"]*/, `$1${esc(page.title)}`)
+  html = swap(html, /(<meta name="twitter:title" content=")[^"]*/, `$1${esc(page.shareTitle ?? page.title)}`)
   html = swap(html, /(<meta name="twitter:description" content=")[^"]*/, `$1${esc(page.description)}`)
   html = swap(html, /(<meta name="twitter:image" content=")[^"]*/, `$1${esc(image)}`)
   // the 1200x630 size only describes the default card image

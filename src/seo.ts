@@ -17,6 +17,8 @@ export const OG_IMAGE = `${SITE}/og-image.png`
 export type PageMeta = {
   path: string
   title: string
+  /** og:title / twitter:title when the share card should read differently from the search title */
+  shareTitle?: string
   description: string
   noindex?: boolean
   /** absolute URL for og:image / twitter:image; default OG_IMAGE */
@@ -29,6 +31,7 @@ export const PAGES = {
   home: {
     path: '/',
     title: 'Koast | Music Producer, Songwriter & Engineer',
+    shareTitle: 'koast made the wave.',
     description:
       "koast is a gold-certified music producer, songwriter and engineer. west coast born.",
   },
