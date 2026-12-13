@@ -146,6 +146,7 @@ function BeatHero({ beat }: { beat: Beat }) {
         >
           buy · from {price}
         </button>
+        <LyricsPad beat={beat} />
 
         {beat.tags.length > 0 && (
           <ul className="chip-group mt-5 flex flex-wrap gap-1.5" aria-label={`tags for ${name}`}>
@@ -159,9 +160,6 @@ function BeatHero({ beat }: { beat: Beat }) {
           </ul>
         )}
 
-        <div className="mt-10 md:mt-12">
-          <LyricsPad beat={beat} />
-        </div>
       </div>
     </section>
   )

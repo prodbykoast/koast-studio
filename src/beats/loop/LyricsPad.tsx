@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Beat } from '../feed.ts'
 import { cachedRhymes, insertWord, rhymes, targetWord } from './rhymes.ts'
 
@@ -15,7 +16,102 @@ function readLyrics(id: string) {
   }
 }
 
+const barsIn = (t: string) => t.split('\n').filter((l) => l.trim()).length
+
+/**
+ * The beat page's lyrics: a "write lyrics" pill. It opens the notepad in a sheet that leaves the
+ * player usable: phones pin the deck under the header and the sheet rises beneath it (above the
+ * keyboard); desktop slides a drawer over the cover column, the deck stays live on the right.
+ * Not modal: the beat keeps playing, loops stay tappable. Esc or close returns to the page.
+ */
 export default function LyricsPad({ beat }: { beat: Beat }) {
+  const [open, setOpen] = useState(false)
+  const [shut, setShut] = useState(false) // playing the close animation
+  const [bars, setBars] = useState(() => barsIn(readLyrics(beat.id)))
+  const btn = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => setBars(barsIn(readLyrics(beat.id))), [beat.id])
+
+  const show = () => {
+    // phones: pin the player under the header first, so the sheet can sit right under it
+    if (window.matchMedia('(max-width: 767.98px)').matches) {
+      const deck = document.querySelector<HTMLElement>('[data-testid=deck]')
+      const head = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 64
+      if (deck) window.scrollTo({ top: window.scrollY + deck.getBoundingClientRect().top - head, behavior: 'instant' as ScrollBehavior })
+    }
+    setShut(false)
+    setOpen(true)
+  }
+  const hide = () => {
+    setShut(true)
+    setBars(barsIn(readLyrics(beat.id)))
+    window.setTimeout(() => {
+      setOpen(false)
+      setShut(false)
+      btn.current?.focus({ preventScroll: true })
+    }, 260)
+  }
+
+  return (
+    <>
+      <button ref={btn} type="button" onClick={show} className="btn-line lyrics-launch" aria-haspopup="dialog" aria-expanded={open} data-testid="lyrics-open">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+        write lyrics
+        {bars > 0 && <span className="text-dim tabular-nums">· {bars} {bars === 1 ? 'bar' : 'bars'}</span>}
+      </button>
+      {open && createPortal(<LyricsSheet beat={beat} closing={shut} onClose={hide} />, document.body)}
+    </>
+  )
+}
+
+function LyricsSheet({ beat, closing, onClose }: { beat: Beat; closing: boolean; onClose: () => void }) {
+  const [box, setBox] = useState<{ top: number; bottom: number } | null>(null)
+  const phone = typeof window !== 'undefined' && window.matchMedia('(max-width: 767.98px)').matches
+
+  // phones: from the pinned deck's bottom down to the keyboard (visualViewport); the page behind holds still
+  useLayoutEffect(() => {
+    if (!phone) return
+    const deck = document.querySelector<HTMLElement>('[data-testid=deck]')
+    const vv = window.visualViewport
+    const on = () => {
+      const top = Math.max(0, deck ? deck.getBoundingClientRect().bottom : 0)
+      const bottom = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0
+      setBox((b) => (b && b.top === top && b.bottom === bottom ? b : { top, bottom }))
+    }
+    on()
+    vv?.addEventListener('resize', on)
+    vv?.addEventListener('scroll', on)
+    window.addEventListener('resize', on)
+    const html = document.documentElement
+    const was = html.style.overflow
+    html.style.overflow = 'hidden'
+    return () => {
+      vv?.removeEventListener('resize', on)
+      vv?.removeEventListener('scroll', on)
+      window.removeEventListener('resize', on)
+      html.style.overflow = was
+    }
+  }, [phone])
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="false"
+      aria-label={`lyrics for ${beat.title.split('|')[0].trim()}`}
+      className="lyrics-sheet"
+      data-closing={closing || undefined}
+      style={phone && box ? { top: box.top, bottom: box.bottom } : undefined}
+      data-testid="lyrics-sheet"
+    >
+      <Notepad beat={beat} onClose={onClose} />
+    </div>
+  )
+}
+
+function Notepad({ beat, onClose }: { beat: Beat; onClose: () => void }) {
   const [text, setText] = useState(() => readLyrics(beat.id))
   const [saved, setSaved] = useState<'saved' | 'saving' | 'failed' | null>(null)
   const [caret, setCaret] = useState(0)
@@ -106,6 +202,18 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
   // rhymes only right after the last word on a line (nothing to the right to cover); Esc hushes them
   // until the text changes
   const [hush, setHush] = useState<string | null>(null)
+  const [rhymesUp, setRhymesUp] = useState(false)
+  const [scrolls, setScrolls] = useState(0) // the pad scrolled: rhymes placed for the old spot go
+
+  // open = straight to writing (the tap that opened it lets iOS raise the keyboard)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+    const end = el.value.length
+    el.setSelectionRange(end, end)
+    setCaret(end)
+  }, [])
   const lineEnd = text.indexOf('\n', caret)
   const atEnd = !text.slice(caret, lineEnd < 0 ? text.length : lineEnd).trim()
 
@@ -120,19 +228,25 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
   }
 
   return (
-    <div className="lyrics" data-testid="lyrics-pad">
-      <div className="flex items-end justify-between gap-3">
-        {/* same type as the beat's title */}
-        <label htmlFor={`lyrics-${beat.id}`} className="beat-display" data-testid="lyrics-title">
+    <div className="lyrics" data-testid="lyrics-pad" onKeyDown={(e) => e.key === 'Escape' && e.target === e.currentTarget && onClose()}>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={`lyrics-${beat.id}`} className="lyrics-title" data-testid="lyrics-title">
           lyrics
         </label>
-        <p className="t-small pb-[0.2em] text-dim tabular-nums" aria-live="polite" data-testid="lyrics-saved">
-          {saved === 'saving' ? 'saving…' : saved === 'failed' ? "couldn't save on this device" : text ? 'saved' : ''}
-        </p>
+        <div className="flex items-center gap-3">
+          <p className="t-small text-dim tabular-nums" aria-live="polite" data-testid="lyrics-saved">
+            {saved === 'saving' ? 'saving…' : saved === 'failed' ? "couldn't save on this device" : text ? 'saved' : ''}
+          </p>
+          <button type="button" onClick={onClose} className="lyrics-close" aria-label="close lyrics" data-testid="lyrics-close">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
       </div>
       {/* the pad: a mirror of the text sits under the textarea (same box, same wrapping) and draws
           a faint line under the bar you're on; the textarea itself stays a plain textarea */}
-      <div ref={wrap} className="lyrics-wrap mt-4 md:mt-5">
+      <div ref={wrap} className="lyrics-wrap mt-3">
       <div ref={mirror} className="lyrics-mirror" aria-hidden="true" data-testid="lyrics-mirror">
         {lines.map((l, i) =>
           i === curLine ? (
@@ -164,10 +278,14 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
         }}
         onBlur={() => setFocused(false)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') setHush(text)
+          if (e.key !== 'Escape') return
+          // first Esc hushes the rhymes; with none showing, Esc closes the pad
+          if (rhymesUp) setHush(text)
+          else onClose()
         }}
         onScroll={(e) => {
           if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
+          setScrolls((n) => n + 1)
         }}
         spellCheck
         autoCapitalize="off"
@@ -177,10 +295,11 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
       />
         <InlineRhymes
           word={touched && focused && atEnd && hush !== text ? targetWord(text, caret) : null}
-          stamp={`${text.length}:${caret}`}
+          stamp={`${text.length}:${caret}:${scrolls}`}
           wrap={wrap}
           marker={marker}
           onPick={insert}
+          onVisible={setRhymesUp}
         />
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
@@ -212,7 +331,9 @@ function InlineRhymes({
   wrap,
   marker,
   onPick,
+  onVisible,
 }: {
+  onVisible?: (v: boolean) => void
   word: string | null
   stamp: string
   wrap: React.RefObject<HTMLDivElement | null>
@@ -264,6 +385,8 @@ function InlineRhymes({
       ctrl.abort()
     }
   }, [word, stamp, wrap, marker])
+
+  useEffect(() => onVisible?.(!!shown && !leaving), [shown, leaving, onVisible])
 
   // fade the edges only where there's more to scroll to (iOS style)
   const measure = () => {
