@@ -32,6 +32,7 @@
   --radius-btn: 6px; /* inputs */
   --radius-pill: 999px; /* every button (Cory, Dec 11: pill everywhere) */
   --radius-panel: 8px;
+  --radius-pad: 16px; /* the lyrics pad (Cory, Dec 12: ~16-18px, matches the mockup) */
 
   /* brand easings */
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
@@ -1273,19 +1274,47 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 }
 
 /* lyrics: a ruled page. 16px type (no iOS zoom), one rule per line so a line reads as a bar */
-.lyrics-area {
-  /* clean dark pad: solid ink, hairline border, no ruled lines; one line = one bar */
+/* clean dark pad: solid ink, hairline border, no ruled lines; one line = one bar.
+   .lyrics-mirror repeats the text invisibly under the textarea (same box, font and wrapping) so
+   the bar being written gets a faint underline; nothing else is drawn. */
+.lyrics-wrap {
+  position: relative;
+  border-radius: var(--radius-pad);
+  background: var(--color-ink-3);
+}
+.lyrics-area,
+.lyrics-mirror {
   display: block;
   width: 100%;
-  min-height: max(22rem, 52svh);
   padding: 1rem 1.125rem;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-btn);
-  background: var(--color-ink-3);
-  color: var(--color-bone);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pad);
   font-size: 1.0625rem; /* >= 16px: no iOS zoom on focus */
   line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  scrollbar-gutter: stable;
+}
+.lyrics-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.lyrics-cur {
+  background: linear-gradient(color-mix(in srgb, var(--color-bone) 16%, transparent), color-mix(in srgb, var(--color-bone) 16%, transparent)) no-repeat 0 calc(100% - 0.3em) / 100% 1px;
+}
+.lyrics-area {
+  position: relative;
+  min-height: max(22rem, 52svh);
+  border-color: var(--color-line);
+  background: transparent;
+  color: var(--color-bone);
   resize: vertical;
+  overflow-y: auto;
   caret-color: var(--color-bone);
   scrollbar-width: thin;
   transition: border-color var(--dur-hover) var(--ease-hover);

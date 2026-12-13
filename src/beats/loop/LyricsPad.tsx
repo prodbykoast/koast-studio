@@ -23,6 +23,7 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
   const [copied, setCopied] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const mirror = useRef<HTMLDivElement>(null)
   const first = useRef(true)
   const placeCaret = useRef<number | null>(null)
 
@@ -72,6 +73,12 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
 
   const lines = text.split('\n')
   const bars = lines.filter((l) => l.trim()).length
+  // typing can scroll the textarea without a scroll event reaching React first: keep the mirror level
+  useLayoutEffect(() => {
+    if (mirror.current && ref.current) mirror.current.scrollTop = ref.current.scrollTop
+  })
+
+  const curLine = text.slice(0, caret).split('\n').length - 1
   const curBar = text.slice(0, caret).split('\n').slice(0, -1).filter((l) => l.trim()).length + 1
 
   const copy = async () => {
@@ -114,6 +121,16 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
           {saved === 'saving' ? 'saving…' : saved === 'failed' ? "couldn't save on this device" : text ? 'saved' : ''}
         </p>
       </div>
+      {/* the pad: a mirror of the text sits under the textarea (same box, same wrapping) and draws
+          a faint line under the bar you're on; the textarea itself stays a plain textarea */}
+      <div className="lyrics-wrap mt-4 md:mt-5">
+      <div ref={mirror} className="lyrics-mirror" aria-hidden="true" data-testid="lyrics-mirror">
+        {lines.map((l, i) => (
+          <div key={i} className={focused && i === curLine ? 'lyrics-cur' : undefined}>
+            {l || '\u200b'}
+          </div>
+        ))}
+      </div>
       <textarea
         id={`lyrics-${beat.id}`}
         ref={ref}
@@ -131,12 +148,16 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
           track()
         }}
         onBlur={() => setFocused(false)}
+        onScroll={(e) => {
+          if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
+        }}
         spellCheck
         autoCapitalize="off"
-        placeholder="type here…"
-        className="lyrics-area mt-4 md:mt-5"
+        placeholder="start writing..."
+        className="lyrics-area"
         data-testid="lyrics-input"
       />
+      </div>
       <RhymeBar word={touched && text ? targetWord(text, caret) : null} focused={focused} onPick={insert} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p className="t-small text-mute tabular-nums" data-testid="lyrics-count">
