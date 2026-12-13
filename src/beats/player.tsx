@@ -66,7 +66,9 @@ export function setSpaceDefault(fn: (() => void) | null) {
 }
 
 // keys typed into these (or pressed while they have focus) are theirs, never play/pause
-const OWNS_SPACE = 'input, textarea, select, button, a[href], summary, iframe, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="button"], [role="textbox"]'
+// only text entry (and form fields space toggles) keeps space; a focused link or button does not,
+// or space on a just-tapped row would scroll the page (links) instead of play/pause
+const OWNS_SPACE = 'input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], [role="combobox"]'
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const engine = audioEngine()
@@ -131,22 +133,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setHref(null)
   }, [engine])
 
-  // space = play/pause, anywhere on the site (keyboards). Never while typing or on a focused control,
-  // never under an open dialog; the page doesn't scroll.
+  // space = play/pause, anywhere on the site (keyboards). Never while typing, never under an open
+  // dialog; whenever it plays or pauses, the page doesn't scroll and a focused button doesn't also fire.
   useEffect(() => {
+    let ate = false
+    const isSpace = (e: KeyboardEvent) => e.code === 'Space' || e.key === ' '
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' && e.key !== ' ') return
+      if (!isSpace(e)) return
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       const t = e.target instanceof Element ? e.target : null
       if (t?.closest(OWNS_SPACE) || document.querySelector('[aria-modal="true"]')) return
       if (!engine.track && !spaceDefault) return
       e.preventDefault()
+      ate = true
       if (e.repeat) return
       if (engine.track) engine.toggle()
       else spaceDefault?.()
     }
+    // buttons activate on keyup: swallow that half too
+    const onUp = (e: KeyboardEvent) => {
+      if (!isSpace(e) || !ate) return
+      ate = false
+      e.preventDefault()
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keyup', onUp)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onUp)
+    }
   }, [engine])
 
   // lock screen / headphone controls

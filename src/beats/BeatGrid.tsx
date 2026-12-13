@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import BeatRow from './BeatRow.tsx'
 import { useCatalog } from './useCatalog.ts'
+import { setSpaceDefault, usePlayer } from './player.tsx'
 import { beatPath, slugMap } from './catalog.ts'
 import { fetchPopularity } from './popularity.ts'
 import { Chip, FilterButton, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
@@ -66,6 +67,15 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
   const sorts = pop === false ? SORTS.filter((x) => x.id !== 'popular') : SORTS
   const sortValue = pop === false && filters.sort === 'popular' ? 'new' : filters.sort
   const fac = useMemo(() => facets(all, filters), [all, filters])
+  // space with nothing loaded starts the top beat of the list as it stands
+  const { toggle: play } = usePlayer()
+  const top = shown[0]
+  const topHref = top ? beatPath(slugs.get(top.id) ?? '') : ''
+  useEffect(() => {
+    if (!top) return
+    setSpaceDefault(() => play(top, topHref))
+    return () => setSpaceDefault(null)
+  }, [top, topHref, play])
   const nFilters = filterCount(filters)
   const active = isActive(filters)
 
