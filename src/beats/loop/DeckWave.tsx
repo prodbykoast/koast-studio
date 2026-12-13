@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 type Pct = [number, number]
 type Ticks = { t0: number; bar: number; bars: number } | null
 
-export default function DeckWave({ wave, peaks, total, ticks, lit }: { wave: Float32Array | null; peaks: number[] | null; total: number; ticks: Ticks; lit: Pct | null }) {
+export default function DeckWave({ wave, peaks, total, ticks, lit, bare = false }: { wave: Float32Array | null; peaks: number[] | null; total: number; ticks: Ticks; lit: Pct | null; bare?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const base = useRef<HTMLCanvasElement>(null)
   const top = useRef<HTMLCanvasElement>(null)
@@ -29,9 +29,9 @@ export default function DeckWave({ wave, peaks, total, ticks, lit }: { wave: Flo
     const bone = css.getPropertyValue('--color-bone').trim() || '#ece6da'
     const dim = css.getPropertyValue('--color-dim').trim() || '#6b665e'
     const pts = points(wave, peaks)
-    if (base.current) draw(base.current, size, pts, total, ticks, dim, 0.55)
-    if (top.current) draw(top.current, size, pts, total, ticks, bone, 1)
-  }, [size, wave, peaks, total, ticks])
+    if (base.current) draw(base.current, size, pts, total, ticks, dim, 0.55, bare)
+    if (top.current) draw(top.current, size, pts, total, ticks, bone, 1, bare)
+  }, [size, wave, peaks, total, ticks, bare])
 
   const clip = lit ? `inset(0 ${100 - lit[1]}% 0 ${lit[0]}%)` : 'inset(0 100% 0 0)'
   return (
@@ -64,7 +64,8 @@ function points(wave: Float32Array | null, peaks: number[] | null): Points {
 
 const TICK = 6 // css px under the wave for the bar ticks
 
-function draw(c: HTMLCanvasElement, size: { w: number; h: number }, pts: Points, total: number, ticks: Ticks, color: string, alpha: number) {
+// bare: no tick band under the wave (the /beats list rows), the wave takes the full height
+function draw(c: HTMLCanvasElement, size: { w: number; h: number }, pts: Points, total: number, ticks: Ticks, color: string, alpha: number, bare = false) {
   const dpr = Math.min(3, window.devicePixelRatio || 1)
   const W = Math.round(size.w * dpr), H = Math.round(size.h * dpr)
   if (c.width !== W) c.width = W
@@ -77,7 +78,7 @@ function draw(c: HTMLCanvasElement, size: { w: number; h: number }, pts: Points,
   // the wave: a 1px bar every 2px, mirrored about the middle of its band. Loud masters hit the
   // ceiling everywhere, so the solid body follows loudness (RMS, scaled to the loudest moment) and
   // the peak only shows as a faint outline: sections and the drop read at a glance
-  const band = H - Math.round((TICK + 2) * dpr)
+  const band = bare ? H : H - Math.round((TICK + 2) * dpr)
   const mid = band / 2
   const bw = Math.max(1, Math.round(dpr)), step = bw * 2
   const cols = Math.floor(W / step)
