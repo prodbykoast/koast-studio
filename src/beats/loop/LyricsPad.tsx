@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { Beat } from '../feed.ts'
 import { cachedRhymes, insertWord, rhymes, targetWord } from './rhymes.ts'
+
+const PAUSE = 600 // ms after the last keystroke before rhymes show
 
 /* Lyrics for one beat, saved in this browser (no account). Rhymes for the word at the caret. */
 const lyricsKey = (id: string) => `koast-lyrics:${id}`
@@ -24,6 +25,8 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
   const [confirm, setConfirm] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
+  const marker = useRef<HTMLSpanElement>(null)
+  const wrap = useRef<HTMLDivElement>(null)
   const first = useRef(true)
   const placeCaret = useRef<number | null>(null)
 
@@ -79,6 +82,7 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
   })
 
   const curLine = text.slice(0, caret).split('\n').length - 1
+  const caretCol = caret - (text.lastIndexOf('\n', caret - 1) + 1)
   const curBar = text.slice(0, caret).split('\n').slice(0, -1).filter((l) => l.trim()).length + 1
 
   const copy = async () => {
@@ -99,6 +103,11 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
     ref.current?.focus()
   }
   const track = () => setCaret(ref.current?.selectionStart ?? 0)
+  // rhymes only right after the last word on a line (nothing to the right to cover); Esc hushes them
+  // until the text changes
+  const [hush, setHush] = useState<string | null>(null)
+  const lineEnd = text.indexOf('\n', caret)
+  const atEnd = !text.slice(caret, lineEnd < 0 ? text.length : lineEnd).trim()
 
   const insert = (word: string) => {
     const el = ref.current
@@ -123,13 +132,19 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
       </div>
       {/* the pad: a mirror of the text sits under the textarea (same box, same wrapping) and draws
           a faint line under the bar you're on; the textarea itself stays a plain textarea */}
-      <div className="lyrics-wrap mt-4 md:mt-5">
+      <div ref={wrap} className="lyrics-wrap mt-4 md:mt-5">
       <div ref={mirror} className="lyrics-mirror" aria-hidden="true" data-testid="lyrics-mirror">
-        {lines.map((l, i) => (
-          <div key={i} className={focused && i === curLine ? 'lyrics-cur' : undefined}>
-            {l || '\u200b'}
-          </div>
-        ))}
+        {lines.map((l, i) =>
+          i === curLine ? (
+            <div key={i} className={focused ? 'lyrics-cur' : undefined}>
+              {l.slice(0, caretCol)}
+              <span ref={marker} data-caret="" />
+              {l.slice(caretCol) || (l ? '' : '\u200b')}
+            </div>
+          ) : (
+            <div key={i}>{l || '\u200b'}</div>
+          ),
+        )}
       </div>
       <textarea
         id={`lyrics-${beat.id}`}
@@ -148,6 +163,9 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
           track()
         }}
         onBlur={() => setFocused(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setHush(text)
+        }}
         onScroll={(e) => {
           if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
         }}
@@ -157,8 +175,14 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
         className="lyrics-area"
         data-testid="lyrics-input"
       />
+        <InlineRhymes
+          word={touched && focused && atEnd && hush !== text ? targetWord(text, caret) : null}
+          stamp={`${text.length}:${caret}`}
+          wrap={wrap}
+          marker={marker}
+          onPick={insert}
+        />
       </div>
-      <RhymeBar word={touched && text ? targetWord(text, caret) : null} focused={focused} onPick={insert} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p className="t-small text-mute tabular-nums" data-testid="lyrics-count">
           <span className="text-bone">bar {curBar}</span> · {bars} {bars === 1 ? 'bar' : 'bars'}
@@ -177,85 +201,90 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
 }
 
 /**
- * Rhyme chips for `word`. Touch: pinned just above the on-screen keyboard (visualViewport), so they
- * sit where the thumb is. Mouse: a row under the pad. Tapping a chip never takes focus from the pad,
- * so the keyboard stays up.
+ * Rhymes inline, right after the word you just wrote: a quiet strip on the pad's own line, shown
+ * once you pause (PAUSE ms), gone the moment you type again. It floats over the pad (absolute, inside
+ * the pad's box), so nothing moves; on the line below when there's no room, above it when the
+ * keyboard would cover that. Tapping a word never takes focus from the pad, so the keyboard stays.
  */
-function RhymeBar({ word, focused, onPick }: { word: string | null; focused: boolean; onPick: (w: string) => void }) {
-  const [list, setList] = useState<{ word: string; rhymes: string[] } | null>(null)
-  const [lift, setLift] = useState(0)
-  const touch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+function InlineRhymes({
+  word,
+  stamp,
+  wrap,
+  marker,
+  onPick,
+}: {
+  word: string | null
+  stamp: string
+  wrap: React.RefObject<HTMLDivElement | null>
+  marker: React.RefObject<HTMLSpanElement | null>
+  onPick: (w: string) => void
+}) {
+  const [shown, setShown] = useState<{ word: string; rhymes: string[]; x: number; y: number; w: number } | null>(null)
+  const strip = useRef<HTMLDivElement>(null)
 
+  // every keystroke or caret move hides it; a pause brings it back for the word at the caret
   useEffect(() => {
+    setShown(null)
     if (!word) return
-    const hit = cachedRhymes(word)
-    if (hit) {
-      setList({ word, rhymes: hit })
-      return
-    }
     const ctrl = new AbortController()
-    const t = setTimeout(() => {
-      rhymes(word, ctrl.signal).then(
-        (r) => setList({ word, rhymes: r }),
-        () => {},
-      )
-    }, 220)
+    const t = window.setTimeout(async () => {
+      let list = cachedRhymes(word)
+      if (!list) {
+        try {
+          list = await rhymes(word, ctrl.signal)
+        } catch {
+          return
+        }
+      }
+      const box = wrap.current, m = marker.current
+      if (!list.length || !box || !m || ctrl.signal.aborted) return
+      const b = box.getBoundingClientRect(), r = m.getBoundingClientRect()
+      const lh = parseFloat(getComputedStyle(m.parentElement ?? m).lineHeight) || r.height || 30
+      const pad = 18
+      const room = b.right - pad - (r.left + 8)
+      const below = room < 150
+      // the caret line scrolled out of the pad's view: wait for the next pause
+      if (r.top < b.top || r.top + lh > b.bottom + 2) return
+      const x = below ? pad : r.left - b.left + 8
+      let y = below ? r.top - b.top + lh : r.top - b.top + (lh - 30) / 2
+      // the on-screen keyboard (visualViewport) would hide a strip on the next line: use the line above
+      const vv = window.visualViewport
+      if (below && vv && b.top + y + 34 > vv.offsetTop + vv.height) y = r.top - b.top - 32
+      setShown({ word, rhymes: list, x, y, w: (below ? b.width - pad * 2 : room) })
+    }, PAUSE)
     return () => {
-      clearTimeout(t)
+      window.clearTimeout(t)
       ctrl.abort()
     }
-  }, [word])
+  }, [word, stamp, wrap, marker])
 
-  // keyboard height = layout viewport bottom minus visual viewport bottom
   useEffect(() => {
-    const vv = window.visualViewport
-    if (!touch || !vv || !word) return
-    const on = () => setLift(Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)))
-    on()
-    vv.addEventListener('resize', on)
-    vv.addEventListener('scroll', on)
-    return () => {
-      vv.removeEventListener('resize', on)
-      vv.removeEventListener('scroll', on)
-    }
-  }, [touch, word])
+    if (strip.current) strip.current.scrollLeft = 0
+  }, [shown])
 
-  // touch: only while typing (the keyboard is up). Mouse: stays put after blur, so nothing jumps.
-  const show = !!word && (focused || !touch) && list?.word === word && list.rhymes.length > 0
-  const bar = (
+  if (!shown || shown.word !== word) return null
+  return (
     <div
-      className="rhyme-bar"
-      data-floating={(touch && show) || undefined}
-      data-show={show || undefined}
-      style={touch ? { bottom: lift } : undefined}
-      aria-hidden={!show}
-      data-testid="rhyme-bar"
+      ref={strip}
+      className="rhyme-inline"
+      style={{ left: shown.x, top: shown.y, maxWidth: shown.w }}
+      data-testid="rhyme-inline"
+      role="group"
+      aria-label={`rhymes for ${shown.word}`}
     >
-      {show && (
-        <>
-          <span className="rhyme-word shrink-0 text-dim" data-testid="rhyme-word">
-            {word}
-          </span>
-          <ul className="flex gap-1.5" aria-label={`rhymes for ${word}`}>
-            {list!.rhymes.map((r) => (
-              <li key={r}>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onPointerDown={(e) => e.preventDefault()}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onPick(r)}
-                  className="chip inline-flex min-h-10 items-center whitespace-nowrap rounded-full border px-3 text-sm"
-                >
-                  {r}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      {shown.rhymes.map((r) => (
+        <button
+          key={r}
+          type="button"
+          tabIndex={-1}
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onPick(r)}
+          className="rhyme-pick"
+        >
+          {r}
+        </button>
+      ))}
     </div>
   )
-  // floating: on <body>, out of any transformed ancestor (reveals), so `fixed` means the screen
-  return touch && show ? createPortal(bar, document.body) : bar
 }

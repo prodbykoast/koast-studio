@@ -1,11 +1,15 @@
 /**
- * Rhymes from Datamuse (free, no key, no account): perfect rhymes first, near rhymes to fill a thin
- * list. Cached in memory and in this browser, so a word is fetched once, ever.
+ * Rhymes from Datamuse (free, no key, no account), ranked the way a writer reaches for them: common
+ * words first (Datamuse's word frequency, per million words of English), obscure ones dropped.
+ * Perfect rhymes lead; near rhymes only fill a thin list. Cached in memory and in this browser, so a
+ * word is fetched once, ever.
  */
 const API = 'https://api.datamuse.com/words'
-const STORE = 'koast-rhymes-v1'
+const STORE = 'koast-rhymes-v2' // v2: frequency-ranked
 const KEEP = 400 // cached words in localStorage
-const SHOW = 14
+const SHOW = 12
+const COMMON = 1 // per million: below this a word counts as obscure
+const RARE = 0.05 // below this it's never shown
 
 const mem = new Map<string, string[]>()
 let loaded = false
@@ -41,22 +45,46 @@ export function cachedRhymes(word: string): string[] | null {
   return mem.get(word) ?? null
 }
 
-type Hit = { word: string; score?: number }
+type Hit = { word: string; score?: number; tags?: string[] }
 
 async function ask(rel: string, word: string, max: number, signal?: AbortSignal): Promise<Hit[]> {
-  const res = await fetch(`${API}?${rel}=${encodeURIComponent(word)}&max=${max}`, { signal })
+  const res = await fetch(`${API}?${rel}=${encodeURIComponent(word)}&md=f&max=${max}`, { signal })
   if (!res.ok) throw new Error(`datamuse ${res.status}`)
   return (await res.json()) as Hit[]
+}
+
+/** Uses per million words ("f:12.3" tag); null when Datamuse didn't say. */
+const freq = (h: Hit): number | null => {
+  const f = Number(h.tags?.find((t) => t.startsWith('f:'))?.slice(2))
+  return Number.isFinite(f) ? f : null
+}
+
+/**
+ * Order for a writer: common words by how common they are (Datamuse's score breaks near-ties),
+ * then the less common ones; the very rare never. Pure, so it's tested on its own.
+ */
+export function rank(hits: Hit[], word: string): string[] {
+  const seen = new Set<string>()
+  const ok = hits.filter((h) => {
+    const w = h.word.toLowerCase()
+    const f = freq(h)
+    if (!/^[a-z']+$/.test(w) || w === word || seen.has(w) || (f !== null && f < RARE)) return false
+    seen.add(w)
+    return true
+  })
+  const key = (h: Hit) => Math.log10((freq(h) ?? 0) + 0.01) + (h.score ?? 0) / 20000
+  const common = ok.filter((h) => (freq(h) ?? 0) >= COMMON).sort((a, b) => key(b) - key(a))
+  const rest = ok.filter((h) => (freq(h) ?? 0) < COMMON).sort((a, b) => key(b) - key(a))
+  return [...common, ...rest].map((h) => h.word.toLowerCase())
 }
 
 export async function rhymes(word: string, signal?: AbortSignal): Promise<string[]> {
   load()
   const hit = mem.get(word)
   if (hit) return hit
-  const single = (h: Hit) => /^[a-z']+$/i.test(h.word) && h.word.toLowerCase() !== word
-  let list = (await ask('rel_rhy', word, 40, signal)).filter(single).map((h) => h.word.toLowerCase())
+  let list = rank(await ask('rel_rhy', word, 80, signal), word)
   if (list.length < 6) {
-    const near = (await ask('rel_nry', word, 20, signal)).filter(single).map((h) => h.word.toLowerCase())
+    const near = rank(await ask('rel_nry', word, 40, signal), word)
     list = [...list, ...near.filter((w) => !list.includes(w))]
   }
   const out = list.slice(0, SHOW)

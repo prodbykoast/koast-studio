@@ -1287,43 +1287,67 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   font-size: 1rem;
   line-height: 1.1;
 }
-/* rhyme chips: a row under the pad; on touch, a glass strip riding the top of the keyboard */
-.rhyme-bar {
-  display: none;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
+/* rhymes inline: a quiet strip right after the last word, floating over the pad (no layout move).
+   More words scroll sideways under a soft fade at the right edge. */
+.rhyme-inline {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  padding: 1px 18px 1px 0;
+  background: var(--color-ink-3); /* covers the current-line underline between chips */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  animation: rhyme-in 160ms var(--ease-hover) both;
 }
-.rhyme-bar::-webkit-scrollbar {
+.rhyme-inline::-webkit-scrollbar {
   display: none;
-}
-.rhyme-bar[data-show] {
-  display: flex;
-}
-.rhyme-bar[data-floating] {
-  position: fixed;
-  left: 0;
-  right: 0;
-  z-index: 60;
-  margin: 0;
-  padding: 0.5rem max(var(--gutter), env(safe-area-inset-left));
-  border-top: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-ink) 92%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  animation: rhyme-in 220ms var(--ease-spring) both;
 }
 @keyframes rhyme-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateX(-4px);
   }
 }
-.rhyme-word {
+.rhyme-pick {
+  position: relative;
+  flex: none;
+  height: 30px;
+  padding: 0 0.7rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-ink) 70%, var(--color-ink-3));
+  color: var(--color-mute);
   font-size: 0.875rem;
+  line-height: 28px;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    color 120ms var(--ease-hover),
+    border-color 120ms var(--ease-hover),
+    background-color 120ms var(--ease-hover);
+}
+/* a taller tap target than it looks */
+.rhyme-pick::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.rhyme-pick:first-child {
+  color: var(--color-bone);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rhyme-pick:hover {
+    border-color: color-mix(in srgb, var(--color-bone) 40%, transparent);
+    color: var(--color-bone);
+  }
+}
+.rhyme-pick:active {
+  background: var(--color-bone);
+  color: var(--color-ink);
 }
 /* the four beats of the bar: the current one fills bone (micro tier, 120ms) */
 .beat-dot {
@@ -1472,8 +1496,8 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .deck-play {
     transition: none;
   }
-  .rhyme-bar[data-floating] {
-    animation: none;
+  .rhyme-inline {
+    animation-name: fade-in;
   }
   .beat-dot[data-on] {
     transform: none;
