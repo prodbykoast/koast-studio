@@ -890,6 +890,10 @@ textarea.field-line {
   opacity: 1;
   transition: opacity 600ms var(--ease-hover);
 }
+/* the one planned hide: the loop wrap fades to the cover just before its seek */
+.loop-cover[data-soft]:not([data-live]) .loop-cover-video {
+  transition: opacity 200ms linear;
+}
 /* loop squares: heavy, moving film grain (hides the upscale, ties the clips to the site's film look).
    Baked: white and black specks with their own alpha, drawn with plain normal blending at one fixed
    opacity. No blend mode means no compositor fallback, so no bright pop on load while the video's
