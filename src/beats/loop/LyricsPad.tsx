@@ -249,14 +249,14 @@ function InlineRhymes({
       const below = room < 150
       // the caret line scrolled out of the pad's view: wait for the next pause
       if (r.top < b.top || r.top + lh > b.bottom + 2) return
-      // the caret's line box: pills sit centred in it, sized to the text, so they read as part of the line
-      const lineTop = r.top - b.top + (r.height - lh) / 2
+      // the caret's line box: ghost words take the same box (same type, line height, so the same baseline)
+      const lineTop = r.top - b.top // the marker is one line box tall, top-aligned
       let y = below ? lineTop + lh : lineTop
       const vv = window.visualViewport
       if (below && vv && b.top + y + lh > vv.offsetTop + vv.height) y = lineTop - lh
       window.clearTimeout(out)
       setLeaving(false)
-      setShown({ word, rhymes: list, x: below ? pad : r.left - b.left + 6, y, w: below ? b.width - pad * 2 : room, h: lh })
+      setShown({ word, rhymes: list, x: below ? pad : r.left - b.left + 7, y, w: below ? b.width - pad * 2 : room, h: lh })
     }, PAUSE)
     return () => {
       window.clearTimeout(t)
@@ -275,6 +275,8 @@ function InlineRhymes({
   useLayoutEffect(() => {
     if (strip.current) strip.current.scrollLeft = 0
     measure()
+    const raf = requestAnimationFrame(measure) // again once fonts and layout have settled
+    return () => cancelAnimationFrame(raf)
   }, [shown])
 
   if (!shown) return null
@@ -283,7 +285,8 @@ function InlineRhymes({
       ref={strip}
       className="rhyme-inline"
       onScroll={measure}
-      style={{ left: shown.x, top: shown.y, maxWidth: shown.w, height: shown.h }}
+      onAnimationEnd={measure}
+      style={{ left: shown.x, top: shown.y, maxWidth: shown.w, height: shown.h, lineHeight: `${shown.h}px` }}
       data-leaving={leaving || undefined}
       data-fade-left={edges.left || undefined}
       data-fade-right={edges.right || undefined}
