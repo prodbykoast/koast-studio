@@ -11,12 +11,14 @@ export type FooterSocial = Social & { show: boolean }
 export type Kit = { name: string; type: string; price: string; cover: string; href: string; description: string[]; contents: string[]; total: string }
 // A "sounds heard on" credit. kit = the kit's name; video = a YouTube link (empty = no player).
 export type Credit = { track: string; artist: string; kit: string; video: string; cover: string }
+// A beat whose loop analysis lands bar 1 off the one: move it by `shift` half beats (-8..8).
+export type LoopFix = { id: string; shift: number }
 export type SyncLogos = { netflix: boolean; hbomax: boolean; nba2k: boolean }
 
 export type SiteContent = {
   // poster: still shown until the video plays (and when autoplay is blocked). empty = automatic.
   home: { video: string; poster: string; enterLabel: string }
-  beats: { storeId: string; bulkDeals: string; tiers: Tier[] }
+  beats: { storeId: string; bulkDeals: string; tiers: Tier[]; loopFixes: LoopFix[] }
   music: { subtitle: string; releases: Release[]; playlistName: string; playlistUrl: string }
   sounds: { kits: Kit[]; credits: Credit[] }
   about: { bio: string[]; photo: Photo & { caption: string }; stats: Stat[]; sync: SyncLogos; workedWith: string[]; geniusUrl: string }
@@ -119,6 +121,7 @@ export const DEFAULTS: SiteContent = {
         ],
       },
     ],
+    loopFixes: [],
   },
   music: {
     subtitle: "koast's selected",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { appleMusicEmbed, DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
 import { mergeContent } from '../content/merge.ts'
+import { useCatalog } from '../beats/useCatalog.ts'
 import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError, type Message } from './api.ts'
 import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
@@ -476,7 +477,47 @@ function BeatsEditor({ value, onChange }: { value: SiteContent['beats']; onChang
           </Card>
         ))}
       </Group>
+      <LoopFixes value={value.loopFixes} onChange={(loopFixes) => onChange({ ...value, loopFixes })} />
     </>
+  )
+}
+
+const SHIFTS = Array.from({ length: 17 }, (_, i) => i - 8).map((n) => ({
+  value: String(n),
+  label: n === 0 ? 'no change' : `${n < 0 ? 'earlier' : 'later'} by ${Math.abs(n) / 2} beat${Math.abs(n) === 2 ? '' : 's'}`,
+}))
+
+/** Per-beat downbeat fixes for beats whose loop doesn't start on the one. */
+function LoopFixes({ value, onChange }: { value: SiteContent['beats']['loopFixes']; onChange: (v: SiteContent['beats']['loopFixes']) => void }) {
+  const cat = useCatalog()
+  const name = (t: string) => t.split('|')[0].trim() || t
+  const beats = cat.status === 'ready' ? cat.catalog.beats.map((b) => ({ id: b.id, title: name(b.title) })).sort((a, b) => a.title.localeCompare(b.title)) : []
+  const titleOf = (id: string) => beats.find((b) => b.id === id)?.title ?? id
+  const setItem = (i: number, patch: Partial<SiteContent['beats']['loopFixes'][number]>) => onChange(value.map((f, j) => (j === i ? { ...f, ...patch } : f)))
+  const free = beats.filter((b) => !value.some((f) => f.id === b.id))
+  return (
+    <Group title="loop downbeat fixes" hint="only for a beat whose loop doesn't land on the one. moves bar 1 earlier or later; the loop stays seamless.">
+      {value.map((f, i) => (
+        <Card
+          key={f.id}
+          n={i + 1}
+          title={titleOf(f.id)}
+          controls={<ItemControls index={i} length={value.length} onMove={(a, b) => onChange(move(value, a, b))} onRemove={() => onChange(value.filter((_, j) => j !== i))} noun="fix" />}
+        >
+          <Select label="move the one" value={String(f.shift)} options={SHIFTS} onChange={(v) => setItem(i, { shift: Number(v) })} />
+        </Card>
+      ))}
+      {free.length > 0 ? (
+        <Select
+          label="add a beat"
+          value=""
+          options={[{ value: '', label: 'choose a beat…' }, ...free.map((b) => ({ value: b.id, label: b.title }))]}
+          onChange={(id) => id && onChange([...value, { id, shift: 0 }])}
+        />
+      ) : (
+        cat.status === 'loading' && <Hint>loading beats…</Hint>
+      )}
+    </Group>
   )
 }
 

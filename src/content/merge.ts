@@ -1,4 +1,4 @@
-import { DEFAULTS, SECTION_KEYS, type SiteContent } from './defaults.ts'
+import { DEFAULTS, SECTION_KEYS, type LoopFix, type SiteContent } from './defaults.ts'
 
 // Overrides come from the network, so trust nothing: a field only replaces its default
 // when it has the same shape. Anything off falls back to the default value.
@@ -50,6 +50,18 @@ function blankMissing(def: unknown, over: unknown): unknown {
   return over
 }
 
+/** Loop downbeat fixes: beat id -> half-beat shift, whole numbers in -8..8 only; last one per beat wins. */
+function loopFixes(over: unknown): LoopFix[] {
+  if (!Array.isArray(over)) return []
+  const byId = new Map<string, number>()
+  for (const f of over) {
+    if (!isObj(f) || typeof f.id !== 'string' || !f.id.trim()) continue
+    const n = f.shift
+    if (typeof n === 'number' && Number.isInteger(n) && n >= -8 && n <= 8) byId.set(f.id.trim(), n)
+  }
+  return [...byId].map(([id, shift]) => ({ id, shift }))
+}
+
 export function mergeContent(overrides: unknown): SiteContent {
   if (!isObj(overrides)) return DEFAULTS
   const out = { ...DEFAULTS } as Record<string, unknown>
@@ -57,5 +69,7 @@ export function mergeContent(overrides: unknown): SiteContent {
     const over = overrides[key]
     if (isObj(over)) out[key] = mergeValue(DEFAULTS[key], blankMissing(DEFAULTS[key], over))
   }
+  const beats = overrides.beats
+  if (isObj(beats)) out.beats = { ...(out.beats as SiteContent['beats']), loopFixes: loopFixes(beats.loopFixes) }
   return out as SiteContent
 }

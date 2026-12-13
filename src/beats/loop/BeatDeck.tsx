@@ -4,7 +4,8 @@ import type { Region as Secs } from '../engine.ts'
 import type { Beat } from '../feed.ts'
 import PlayGlyph from '../PlayGlyph.tsx'
 import { trackOf, useEngine, usePlayer } from '../player.tsx'
-import { fullPoints, sectionPoints, type Grid } from './analyze.ts'
+import { useContent } from '../../content/ContentContext.tsx'
+import { fullPoints, sectionPoints, shiftGrid, type Grid } from './analyze.ts'
 import { countAt } from './count.ts'
 
 /**
@@ -73,7 +74,10 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, beat.id, pathname])
 
-  const grid: Grid | null = info?.mode === 'buffer' ? info.grid : null
+  // admin's per-beat downbeat fix (stubborn beats), applied on top of the measured grid
+  const fix = useContent().beats.loopFixes.find((f) => f.id === beat.id)?.shift ?? 0
+  const measured = info?.mode === 'buffer' ? info.grid : null
+  const grid: Grid | null = useMemo(() => (measured ? shiftGrid(measured, fix) : null), [measured, fix])
   const exact = !!grid?.verified
   const sr = grid?.sampleRate ?? 44100
   const total = (info?.mode === 'buffer' ? info.duration : current ? engine.duration() : 0) * sr

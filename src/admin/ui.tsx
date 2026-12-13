@@ -234,7 +234,7 @@ export function Card({ n, title = '', controls, children }: { n?: number; title?
     <div className="panel p-4 sm:p-6">
       {(n !== undefined || title || controls) && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <p className="flex min-w-0 items-baseline gap-3">
+          <p className="flex min-w-0 max-w-full items-baseline gap-3">
             {n !== undefined && <span className="t-small text-dim tabular-nums">{String(n).padStart(2, '0')}</span>}
             <span className="t-title truncate">{title.trim() || 'untitled'}</span>
           </p>

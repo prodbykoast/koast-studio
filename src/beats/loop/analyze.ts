@@ -70,15 +70,19 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   const env = new Float32Array(frames)
   const lowEnv = new Float32Array(frames)
   const pow = new Float32Array(frames)
+  const snrEnv = new Float32Array(frames) // snare / clap band, ~1.5-6 kHz
   {
     const lk = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
+    const hk = Math.exp((-2 * Math.PI * 1500) / sampleRate) // one-pole highpass
+    const tk = 1 - Math.exp((-2 * Math.PI * 6000) / sampleRate)
     let la = 0, lb = 0, prev = 0
-    let s = 0, l = 0, r = 0
+    let h1 = 0, h1x = 0, h2 = 0, h2x = 0, t1 = 0, t2 = 0
+    let s = 0, l = 0, r = 0, q = 0
     // frames overlap (WIN = 4 * HOP): accumulate per hop, then sum 4 hops
     const hops = Math.floor(n / HOP)
-    const hs = new Float32Array(hops), hl = new Float32Array(hops), hr = new Float32Array(hops)
+    const hs = new Float32Array(hops), hl = new Float32Array(hops), hr = new Float32Array(hops), hq = new Float32Array(hops)
     for (let h = 0; h < hops; h++) {
-      s = l = r = 0
+      s = l = r = q = 0
       for (let i = h * HOP; i < (h + 1) * HOP; i++) {
         const x = mono[i]
         s += Math.abs(x - prev)
@@ -87,22 +91,33 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
         lb += lk * (la - lb)
         l += Math.abs(lb)
         r += x * x
+        // two highpasses, two lowpasses: the snare/clap crack without the kick, the 808 or the hats
+        h1 = hk * (h1 + x - h1x)
+        h1x = x
+        h2 = hk * (h2 + h1 - h2x)
+        h2x = h1
+        t1 += tk * (h2 - t1)
+        t2 += tk * (t1 - t2)
+        q += Math.abs(t2)
       }
       hs[h] = s
       hl[h] = l
       hr[h] = r
+      hq[h] = q
     }
     const per = WIN / HOP
     for (let f = 0; f < frames; f++) {
-      let a = 0, b = 0, c = 0
+      let a = 0, b = 0, c = 0, d = 0
       for (let j = 0; j < per; j++) {
         a += hs[f + j]
         b += hl[f + j]
         c += hr[f + j]
+        d += hq[f + j]
       }
       env[f] = a
       lowEnv[f] = b
       pow[f] = c
+      snrEnv[f] = d
     }
   }
   const diffAt = (i: number) => (i > 0 ? Math.abs(mono[i] - mono[i - 1]) : 0)
@@ -121,6 +136,7 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   }
   const onset = rise(env)
   const lowOnset = rise(lowEnv)
+  const snrOnset = rise(snrEnv)
   let maxOnset = 0
   for (let f = 0; f < frames; f++) maxOnset = Math.max(maxOnset, onset[f])
   if (maxOnset <= 0) return { ...base, reason: 'no transients' }
@@ -233,49 +249,7 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     b = beat0
     a = pm - b * km
   }
-  // On beats or between them? The comb locks onto the strongest regular attacks, and in a lot of
-  // R&B and trap those are off-beat (open hats, chord stabs on the "and"): every candidate downbeat
-  // is then half a beat off. Kicks and 808s land on beats, so if the low end hits clearly harder
-  // halfway between the grid's beats than on them, the grid moves half a beat.
-  {
-    let on = 0, off = 0
-    const count = Math.floor((contentEnd - a) / b)
-    for (let k = 0; k < count; k++) {
-      on += peakAt(lowOnset, a + b * k)
-      off += peakAt(lowOnset, a + b * (k + 0.5))
-    }
-    if (off > on * 1.3) a += b / 2
-  }
   const beatPos = (k: number) => a + b * k
-
-  /**
-   * Sample-accurate start of a kick / 808 near `want`: the signal low-passed (< ~120 Hz) forwards
-   * and backwards, so the filter adds no delay, then the first sample reaching a quarter of the
-   * way from what was already ringing (the last 808's tail) to the hit's peak. Broadband attacks
-   * can't stand in for it: a pluck or clap on the same beat attacks a millisecond or more later
-   * and would cut the front off the kick.
-   */
-  const lk = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
-  const lowAttack = (want: number): number | null => {
-    const from = Math.max(0, Math.round(want - ms(90))), to = Math.min(n, Math.round(want + ms(60)))
-    if (to - from < ms(100)) return null
-    const y = mono.slice(from, to)
-    for (let pass = 0; pass < 2; pass++) {
-      let s1 = 0, s2 = 0
-      for (let i = 0; i < y.length; i++) ((s1 += lk * (y[i] - s1)), (s2 += lk * (s1 - s2)), (y[i] = s2))
-      s1 = s2 = 0
-      for (let i = y.length - 1; i >= 0; i--) ((s1 += lk * (y[i] - s1)), (s2 += lk * (s1 - s2)), (y[i] = s2))
-    }
-    const at = (t: number) => Math.round(t - from)
-    let peak = 0, pi = -1
-    for (let i = at(want - ms(12)); i < at(want + ms(25)); i++) if (Math.abs(y[i]) > peak) ((peak = Math.abs(y[i])), (pi = i))
-    let pre = 0
-    for (let i = at(want - ms(45)); i < at(want - ms(15)); i++) pre = Math.max(pre, Math.abs(y[i]))
-    if (pi < 0 || peak < 1.6 * pre || peak < 1e-3) return null // nothing new hits the low end here
-    const th = pre + 0.25 * (peak - pre)
-    for (let i = at(want - ms(12)); i <= pi; i++) if (Math.abs(y[i]) >= th) return from + i
-    return null
-  }
 
   // ---- 2. which beat is the one ----
   const level = (from: number, to: number) => {
@@ -284,7 +258,7 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     for (let f = fa; f < fb; f++) s += pow[f]
     return fb > fa ? Math.sqrt(s / ((fb - fa) * WIN)) : 0
   }
-  const beatLevel: number[] = []
+  const beatLevel: number[] = [] // grid as fitted, before the phase is chosen
   for (let k = 0; k < beats; k++) beatLevel.push(level(beatPos(k), beatPos(k + 1)))
   const median = [...beatLevel].sort((x, y) => x - y)[Math.floor(beats / 2)] || 1e-9
   // the music starts at the first beat that is up (>= 10% of the median, quiet intros count) and stays up for a bar;
@@ -296,42 +270,102 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
       break
     }
   }
-  const kick = [0, 0, 0, 0]
-  const lift = [0, 0, 0, 0]
-  for (let k = 0; k < beats; k++) {
-    kick[k % 4] += peakAt(lowOnset, beatPos(k))
-    // energy step across this beat, a whole bar either side: the groove inside a bar cancels out,
-    // so only real changes (intro -> drums, a drop, a new section) count. Rises only.
-    if (k < 4 || k + 4 > beats) continue
-    const before = level(beatPos(k - 4), beatPos(k))
-    const after = level(beatPos(k), beatPos(k + 4))
-    lift[k % 4] += Math.max(0, Math.log((after + 1e-6) / (before + 1e-6)))
+  const musicT = beatPos(musicK)
+
+  /*
+   * Where the bar starts, at eighth-note resolution: 8 candidates. Measured on real masters, the
+   * cues that decide it (in this order):
+   * - the backbeat: a snare/clap once per bar sits on 3 (half-time trap and R&B), twice per bar on
+   *   2 and 4. The template that fits best names the bar's phase (2-and-4 leaves 1 vs 3 open).
+   * - drums coming back in: after an intro or a breakdown the kick/808 re-enters on a 1.
+   * - the kick on 1.
+   * Eighths, not beats: the beat grid itself can sit on the off-beats (loud hats or stabs on the
+   * "and"); a backbeat on the grid's "and"s moves the whole grid half a beat.
+   */
+  const peakNear = (curve: Float32Array, at: number, w: number) => {
+    let v = 0
+    const fa = Math.max(0, Math.floor((at - w) / HOP)), fb = Math.min(frames - 1, Math.ceil((at + w) / HOP))
+    for (let f = fa; f <= fb; f++) v = Math.max(v, curve[f])
+    return v
   }
-  const share = (v: number[]) => {
-    const s = v.reduce((x, y) => x + y, 0)
-    return s > 0 ? v.map((x) => x / s) : v.map(() => 0.25)
+  const lowLevel = (from: number, to: number) => {
+    const fa = Math.max(0, Math.floor(from / HOP)), fb = Math.min(frames, Math.ceil(to / HOP))
+    let s = 0
+    for (let f = fa; f < fb; f++) s += lowEnv[f]
+    return fb > fa ? s / (fb - fa) : 0
   }
-  const ks = share(kick), ls = share(lift)
-  const scores = [0, 1, 2, 3].map((m) => ks[m] + ls[m] + (musicK % 4 === m ? 0.12 : 0))
-  const order = [0, 1, 2, 3].sort((x, y) => scores[y] - scores[x])
-  const phase = order[0]
-  const confidence = Math.max(0, Math.min(1, (scores[order[0]] - scores[order[1]]) / (scores[order[0]] || 1)))
+  const eighth = b / 2
+  const nBars = Math.floor((contentEnd - a) / (4 * b))
+  const barLv: number[] = []
+  for (let i = 0; i < nBars; i++) barLv.push(level(a + i * 4 * b, a + (i + 1) * 4 * b))
+  const p75 = [...barLv].sort((x, y) => x - y)[Math.floor(barLv.length * 0.75)] ?? 0
+  const S = new Array(8).fill(0), K = new Array(8).fill(0)
+  for (let i = 1; i < nBars; i++) {
+    if (barLv[i] < 0.6 * p75) continue // drums-in bars only
+    for (let e = 0; e < 8; e++) {
+      S[e] += peakNear(snrOnset, a + i * 4 * b + e * eighth, ms(15))
+      K[e] += peakNear(lowOnset, a + i * 4 * b + e * eighth, ms(15))
+    }
+  }
+  const norm = (v: number[]) => {
+    const m = Math.max(...v)
+    return m > 0 ? v.map((x) => x / m) : v
+  }
+  const Sn = norm(S), Kn = norm(K)
+  // kick / 808 re-entries: a bar of near silence in the low end, then a hit and a bar that stays up
+  const votes = new Array(8).fill(0)
+  {
+    const j0 = -Math.floor((a - contentStart) / eighth)
+    const j1 = Math.floor((contentEnd - a) / eighth) - 1
+    const lv: number[] = [], on: number[] = []
+    for (let j = j0; j < j1; j++) {
+      lv.push(lowLevel(a + j * eighth, a + (j + 1) * eighth))
+      on.push(peakNear(lowOnset, a + j * eighth, ms(20)))
+    }
+    const loud = [...lv].sort((x, y) => x - y)[Math.floor(lv.length * 0.75)] ?? 0
+    const pos = on.filter((x) => x > 0).sort((x, y) => x - y)
+    const med = pos[Math.floor(pos.length / 2)] ?? Infinity
+    for (let i = 8; i + 8 <= lv.length; i++) {
+      let before = 0, after = 0
+      for (let j = i - 8; j < i; j++) before = Math.max(before, lv[j])
+      for (let j = i; j < i + 8; j++) after += lv[j] / 8
+      if (before < 0.15 * loud && on[i] > med && after > 0.5 * loud) votes[(((i + j0) % 8) + 8) % 8]++
+    }
+  }
+  const totalVotes = votes.reduce((x, y) => x + y, 0)
+  const scores = [0, 1, 2, 3, 4, 5, 6, 7].map((p) => {
+    const sAt = (e: number) => Sn[(p + e) % 8], kAt = (e: number) => Kn[(p + e) % 8]
+    const half = sAt(4) - (sAt(0) + sAt(2) + sAt(6)) / 3 // one snare per bar, on 3
+    const back = Math.min(sAt(2), sAt(6)) - (sAt(0) + sAt(4)) / 2 // on 2 and 4
+    const kickOn1 = kAt(0) - Kn.reduce((x, y) => x + y, 0) / 8
+    const entry = totalVotes ? votes[p] / totalVotes : 0
+    return Math.max(half, back) + 0.35 * kickOn1 + 0.6 * entry
+  })
+  const order = [0, 1, 2, 3, 4, 5, 6, 7].sort((x, y) => scores[y] - scores[x])
+  const confidence = Math.max(0, Math.min(1, (scores[order[0]] - scores[order[1]]) / (Math.abs(scores[order[0]]) || 1)))
+  // bar 1 sits order[0] eighths after the grid's beat 0: move the grid there (half a beat moves the
+  // whole beat line onto the beats), so every downbeat is k = 0 mod 4
+  a += order[0] * eighth
+  const phase = 0
 
   // ---- 3. bar 1 = the first downbeat of the music (a pickup of up to a beat may come before) ----
   let k1 = phase - 4 * Math.ceil((phase + 1) / 4) // a downbeat before the grid start
-  while (beatPos(k1) < beatPos(musicK) - b * 1.01 || beatPos(k1) < contentStart - ms(30)) k1 += 4
+  while (beatPos(k1) < musicT - b * 1.01 || beatPos(k1) < contentStart - ms(30)) k1 += 4
   // the line runs through every instrument's attack; bar 1 sits on the kick: median offset of the
-  // kick's own attack on the downbeats. That measure already lands 3-5ms ahead of the kick (the
-  // two-way filter spreads the attack a little forwards in time), so a loop never clips its front.
-  // No kick to measure: the line, 2ms early.
+  // low-end attacks on downbeats, then 2ms earlier so a loop never clips the front of the kick
   const offs: number[] = []
   for (let k = k1; k < beats; k += 4) {
-    const p = lowAttack(beatPos(k))
-    if (p !== null) offs.push(p - beatPos(k))
+    const want = beatPos(k)
+    const fa = Math.max(4, Math.floor((want - ms(12)) / HOP)), fb = Math.min(frames - 1, Math.ceil((want + ms(12)) / HOP))
+    let bf = -1
+    for (let f = fa; f <= fb; f++) if (lowOnset[f] > 0.5 && (bf < 0 || lowOnset[f] > lowOnset[bf])) bf = f
+    if (bf < 0) continue
+    const p = attack(bf)
+    if (p !== null && Math.abs(p - want) <= ms(12)) offs.push(p - want)
   }
   offs.sort((x, y) => x - y)
-  const kickOff = offs.length >= 4 ? offs[Math.floor(offs.length / 2)] : -ms(2)
-  const t0 = Math.max(0, beatPos(k1) + kickOff)
+  const kickOff = offs.length >= 4 ? offs[Math.floor(offs.length / 2)] : 0
+  const t0 = Math.max(0, beatPos(k1) + kickOff - ms(2))
   const bar = 4 * b
   const bars = Math.max(0, Math.floor((contentEnd - t0) / bar))
 
@@ -372,4 +406,19 @@ export function sectionPoints(g: Grid, from: number, len: number): [number, numb
 export function fullPoints(g: Grid): [number, number] {
   if (g.verified && g.bars >= 1) return [Math.round(g.t0), Math.round(g.t0 + g.bars * g.bar)]
   return [g.contentStart, g.contentEnd]
+}
+
+/**
+ * Admin override for a beat the analysis gets wrong: move bar 1 by `halfBeats` half beats
+ * (-8..8, i.e. up to a bar either way). Measured on the same kick-aligned grid, so the loop seam
+ * stays sample-exact; only which line counts as "the one" changes.
+ */
+export function shiftGrid(g: Grid, halfBeats: number): Grid {
+  if (!g.verified || !halfBeats) return g
+  let t0 = g.t0 + (halfBeats * g.bar) / 8
+  const earliest = Math.max(0, g.contentStart - g.sampleRate * 0.03)
+  while (t0 < earliest) t0 += g.bar
+  const bars = Math.max(0, Math.floor((g.contentEnd - t0) / g.bar))
+  if (bars < 4) return g
+  return { ...g, t0: Math.round(t0), bars, drop: Math.min(g.drop, bars - 1) }
 }
