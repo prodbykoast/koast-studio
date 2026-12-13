@@ -233,7 +233,49 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
     b = beat0
     a = pm - b * km
   }
+  // On beats or between them? The comb locks onto the strongest regular attacks, and in a lot of
+  // R&B and trap those are off-beat (open hats, chord stabs on the "and"): every candidate downbeat
+  // is then half a beat off. Kicks and 808s land on beats, so if the low end hits clearly harder
+  // halfway between the grid's beats than on them, the grid moves half a beat.
+  {
+    let on = 0, off = 0
+    const count = Math.floor((contentEnd - a) / b)
+    for (let k = 0; k < count; k++) {
+      on += peakAt(lowOnset, a + b * k)
+      off += peakAt(lowOnset, a + b * (k + 0.5))
+    }
+    if (off > on * 1.3) a += b / 2
+  }
   const beatPos = (k: number) => a + b * k
+
+  /**
+   * Sample-accurate start of a kick / 808 near `want`: the signal low-passed (< ~120 Hz) forwards
+   * and backwards, so the filter adds no delay, then the first sample reaching a quarter of the
+   * way from what was already ringing (the last 808's tail) to the hit's peak. Broadband attacks
+   * can't stand in for it: a pluck or clap on the same beat attacks a millisecond or more later
+   * and would cut the front off the kick.
+   */
+  const lk = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate)
+  const lowAttack = (want: number): number | null => {
+    const from = Math.max(0, Math.round(want - ms(90))), to = Math.min(n, Math.round(want + ms(60)))
+    if (to - from < ms(100)) return null
+    const y = mono.slice(from, to)
+    for (let pass = 0; pass < 2; pass++) {
+      let s1 = 0, s2 = 0
+      for (let i = 0; i < y.length; i++) ((s1 += lk * (y[i] - s1)), (s2 += lk * (s1 - s2)), (y[i] = s2))
+      s1 = s2 = 0
+      for (let i = y.length - 1; i >= 0; i--) ((s1 += lk * (y[i] - s1)), (s2 += lk * (s1 - s2)), (y[i] = s2))
+    }
+    const at = (t: number) => Math.round(t - from)
+    let peak = 0, pi = -1
+    for (let i = at(want - ms(12)); i < at(want + ms(25)); i++) if (Math.abs(y[i]) > peak) ((peak = Math.abs(y[i])), (pi = i))
+    let pre = 0
+    for (let i = at(want - ms(45)); i < at(want - ms(15)); i++) pre = Math.max(pre, Math.abs(y[i]))
+    if (pi < 0 || peak < 1.6 * pre || peak < 1e-3) return null // nothing new hits the low end here
+    const th = pre + 0.25 * (peak - pre)
+    for (let i = at(want - ms(12)); i <= pi; i++) if (Math.abs(y[i]) >= th) return from + i
+    return null
+  }
 
   // ---- 2. which beat is the one ----
   const level = (from: number, to: number) => {
@@ -279,20 +321,17 @@ export function analyze(channels: Float32Array[], sampleRate: number, bpm: numbe
   let k1 = phase - 4 * Math.ceil((phase + 1) / 4) // a downbeat before the grid start
   while (beatPos(k1) < beatPos(musicK) - b * 1.01 || beatPos(k1) < contentStart - ms(30)) k1 += 4
   // the line runs through every instrument's attack; bar 1 sits on the kick: median offset of the
-  // low-end attacks on downbeats, then 2ms earlier so a loop never clips the front of the kick
+  // kick's own attack on the downbeats. That measure already lands 3-5ms ahead of the kick (the
+  // two-way filter spreads the attack a little forwards in time), so a loop never clips its front.
+  // No kick to measure: the line, 2ms early.
   const offs: number[] = []
   for (let k = k1; k < beats; k += 4) {
-    const want = beatPos(k)
-    const fa = Math.max(4, Math.floor((want - ms(12)) / HOP)), fb = Math.min(frames - 1, Math.ceil((want + ms(12)) / HOP))
-    let bf = -1
-    for (let f = fa; f <= fb; f++) if (lowOnset[f] > 0.5 && (bf < 0 || lowOnset[f] > lowOnset[bf])) bf = f
-    if (bf < 0) continue
-    const p = attack(bf)
-    if (p !== null && Math.abs(p - want) <= ms(12)) offs.push(p - want)
+    const p = lowAttack(beatPos(k))
+    if (p !== null) offs.push(p - beatPos(k))
   }
   offs.sort((x, y) => x - y)
-  const kickOff = offs.length >= 4 ? offs[Math.floor(offs.length / 2)] : 0
-  const t0 = Math.max(0, beatPos(k1) + kickOff - ms(2))
+  const kickOff = offs.length >= 4 ? offs[Math.floor(offs.length / 2)] : -ms(2)
+  const t0 = Math.max(0, beatPos(k1) + kickOff)
   const bar = 4 * b
   const bars = Math.max(0, Math.floor((contentEnd - t0) / bar))
 
