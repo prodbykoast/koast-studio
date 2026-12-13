@@ -22,6 +22,13 @@ type Props = {
 }
 
 const LEN = 12 // seconds looped when admin sets no end
+// YouTube draws its own center chrome over the clip: a play/pause "bezel" after every play or pause
+// command (it scales up and fades over ~0.5s) and a spinner while buffering. None of it may ever reach
+// the screen, so: play/pause is only ever sent while the clip is hidden (the cover shows), the clip
+// is revealed only once it has played steadily AND the last such command is QUIET ms old, and any
+// buffering hides it within STALL ms.
+const QUIET = 1000
+const STALL = 250
 const ORIGIN = 'https://www.youtube-nocookie.com'
 
 function quiet() {
@@ -38,7 +45,35 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
   const box = useRef<HTMLButtonElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const seen = useRef(false) // on screen now
+  const shown = useRef(false) // the clip is visible (mirrors `live`, but synchronous)
+  const lastCmd = useRef(0) // Date.now() of the last play/pause command
   const [still] = useState(quiet)
+
+  const send = (func: string, args: unknown[] = []) => {
+    if (func === 'playVideo' || func === 'pauseVideo') lastCmd.current = Date.now()
+    frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args, id, channel: 'widget' }), ORIGIN)
+  }
+  // show / hide the clip. Hiding is instant and written straight to the DOM (no fade, no waiting for
+  // React), so it has already taken effect when the next command reaches YouTube.
+  const show = (v: boolean) => {
+    if (v === shown.current) return
+    shown.current = v
+    if (v) box.current?.setAttribute('data-live', '')
+    else box.current?.removeAttribute('data-live')
+    setLive(v)
+  }
+  // play/pause only behind the cover: hide first, send once that frame has painted (or right away in
+  // a background tab, where nothing paints)
+  const toggle = (func: 'playVideo' | 'pauseVideo') => {
+    show(false)
+    if (document.hidden) return send(func)
+    let done = false
+    const go = () => {
+      if (!done) (done = true), send(func)
+    }
+    requestAnimationFrame(() => requestAnimationFrame(go))
+    window.setTimeout(go, 120)
+  }
 
   // mount when near the viewport; play only while on screen and the tab is visible
   useEffect(() => {
@@ -48,21 +83,18 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       ([e]) => {
         seen.current = e.isIntersecting
         if (e.isIntersecting) setNear(true)
-        send(seen.current && !document.hidden ? 'playVideo' : 'pauseVideo')
+        toggle(seen.current && !document.hidden ? 'playVideo' : 'pauseVideo')
       },
       { rootMargin: '200px 0px' },
     )
     io.observe(el)
-    const vis = () => send(seen.current && !document.hidden ? 'playVideo' : 'pauseVideo')
+    const vis = () => toggle(seen.current && !document.hidden ? 'playVideo' : 'pauseVideo')
     document.addEventListener('visibilitychange', vis)
     return () => {
       io.disconnect()
       document.removeEventListener('visibilitychange', vis)
     }
   }, [still, active])
-
-  const send = (func: string, args: unknown[] = []) =>
-    frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args, id, channel: 'widget' }), ORIGIN)
 
   // the loop: hold the clip inside [a, b); its window is known once the duration arrives
   useEffect(() => {
@@ -74,11 +106,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     let st = -1
     let t = -1
     let steady: number | null = null // clip time when steady in-window playback began
-    let stall = 0 // Date.now() when buffering began
-    let shown = false
-    const show = (v: boolean) => {
-      if (v !== shown) setLive((shown = v))
-    }
+    let stall = 0 // timer: buffering that outlasts STALL hides the clip (the spinner never shows)
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return
       let m: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } | number }
@@ -92,7 +120,10 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       const { currentTime, duration: d, playerState } = m.info
       if (typeof currentTime === 'number') t = currentTime
       if (typeof playerState === 'number') {
-        if (playerState === 3 && st !== 3) stall = Date.now()
+        if (playerState === 3 && st !== 3) {
+          window.clearTimeout(stall)
+          stall = window.setTimeout(() => st === 3 && show(false), STALL)
+        } else if (playerState !== 3) window.clearTimeout(stall)
         st = playerState
       }
       if (!ready && d && d > 0) {
@@ -102,29 +133,36 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
         b = Math.min(b, d - 0.4) // wrap before the end: the end screen never shows
         ready = true
         send('seekTo', [a, true])
-        if (seen.current && !document.hidden) send('playVideo')
+        if (seen.current && !document.hidden && st !== 1) toggle('playVideo')
         return
       }
       if (!ready) return
       if (st === 0 || t >= b) {
+        // a wrap: seek only. Already playing: no play command (that would draw YouTube's play
+        // bezel over the visible clip), so no cover flash either. Ended or paused at the edge:
+        // play behind the cover.
         send('seekTo', [a, true])
-        send('playVideo')
-        return // a wrap: keep showing what's there, no cover flash
+        if (st !== 1) toggle('playVideo')
+        return
       }
       const inWindow = t >= a - 0.05 && t < b + 0.3
       if (st === 1 && inWindow) {
-        // reveal only after ~0.4s of real playback: the first frames can be black
+        // reveal only after real, steady playback (the first frames can be black) and once the
+        // last play/pause bezel has long faded, and only while on screen
         if (steady === null || t < steady) steady = t
-        if (t - steady >= 0.35) show(true)
+        if (t - steady >= 0.35 && Date.now() - lastCmd.current >= QUIET && seen.current && !document.hidden) show(true)
       } else if (st === 3) {
-        if (Date.now() - stall > 1200) show(false) // a real stall, not a loop seek
+        steady = null // after buffering, prove steady playback again before any reveal
       } else if (st === 2 || st === -1 || st === 5) {
         steady = null
         show(false) // paused / not started: back to the cover (no pause icon, no end screen)
       }
     }
     window.addEventListener('message', onMsg)
-    return () => window.removeEventListener('message', onMsg)
+    return () => {
+      window.removeEventListener('message', onMsg)
+      window.clearTimeout(stall)
+    }
   }, [near, still, active, start, end])
 
   // the player renders at 1280x720 and is scaled to overscan the box by 30% on whichever side needs

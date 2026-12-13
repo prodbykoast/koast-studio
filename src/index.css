@@ -883,10 +883,12 @@ textarea.field-line {
   pointer-events: none;
   transform: translate(-50%, -50%) scale(var(--loop-k, 0.6));
   opacity: 0;
-  transition: opacity 600ms var(--ease-hover);
+  /* hiding is instant: YouTube's pause bezel / spinner must never show through a fade-out */
+  transition: none;
 }
 .loop-cover[data-live] .loop-cover-video {
   opacity: 1;
+  transition: opacity 600ms var(--ease-hover);
 }
 /* loop squares: heavy, moving film grain (hides the upscale, ties the clips to the site's film look).
    Baked: white and black specks with their own alpha, drawn with plain normal blending at one fixed
