@@ -1464,7 +1464,9 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
    live on the right. iOS sheet curve in, quicker out. */
 .lyrics-sheet {
   position: fixed;
-  z-index: 40;
+  z-index: 60; /* over the header (40) and the mini player (45); under cart/menu sheets (90+) */
+  isolation: isolate;
+  overscroll-behavior: contain;
   left: 0;
   right: 0;
   top: calc(var(--header-h) + env(safe-area-inset-top));
@@ -1477,6 +1479,45 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   background: var(--color-ink);
   box-shadow: 0 -24px 48px rgb(0 0 0 / 0.5);
   animation: lyrics-up 480ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  /* follows the keyboard (top/height set from visualViewport) with the keyboard's own curve */
+  transition:
+    top 250ms cubic-bezier(0.32, 0.72, 0, 1),
+    height 250ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-radius 250ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* solid ink floor under the sheet: nothing from the page shows in the keyboard's gap mid-animation */
+.lyrics-sheet::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 100vh;
+  background: var(--color-ink);
+  pointer-events: none;
+}
+/* covering the whole visible area (keyboard up, small phone): square top, nothing behind it */
+.lyrics-sheet[data-full] {
+  border-top-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+.lyrics-sheet[data-kb] {
+  padding-bottom: 0.625rem; /* the keyboard sits right under: no home-indicator inset */
+}
+.lyrics-play {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--color-bone);
+  color: var(--color-ink);
+  transition: transform 140ms var(--ease-hover);
+}
+.lyrics-play:active {
+  transform: scale(0.92);
 }
 .lyrics-sheet[data-closing] {
   animation: lyrics-down 260ms cubic-bezier(0.32, 0.72, 0, 1) both;

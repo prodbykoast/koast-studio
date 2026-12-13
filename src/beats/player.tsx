@@ -42,7 +42,7 @@ export function useEngine() {
 }
 
 /** True while the engine plays, without re-rendering on every engine event. */
-const usePlayingFlag = () => {
+export const usePlayingFlag = () => {
   const engine = audioEngine()
   return useSyncExternalStore(
     (fn) => engine.subscribe(fn),
@@ -63,6 +63,12 @@ const useTrackId = () => {
 let spaceDefault: (() => void) | null = null
 export function setSpaceDefault(fn: (() => void) | null) {
   spaceDefault = fn
+}
+/** Play/pause exactly as space does: the loaded track, else what this page offers (the beat's deck). */
+export function playPause() {
+  const engine = audioEngine()
+  if (engine.track) engine.toggle()
+  else spaceDefault?.()
 }
 
 // keys typed into these (or pressed while they have focus) are theirs, never play/pause

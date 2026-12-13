@@ -175,7 +175,10 @@ export class AudioEngine {
       for (const url of t.urls) {
         try {
           const res = await fetch(url, { mode: 'cors' })
-          if (!res.ok) throw new Error(`preview ${res.status}`)
+          if (!res.ok) {
+            res.body?.cancel().catch(() => {}) // don't leave the error body hanging open
+            throw new Error(`preview ${res.status}`)
+          }
           const buffer = await this.decode(await res.arrayBuffer())
           const { analyze } = await import('./loop/analyze.ts')
           const chans = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))

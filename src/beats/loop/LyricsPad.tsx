@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Beat } from '../feed.ts'
+import PlayGlyph from '../PlayGlyph.tsx'
+import { playPause, usePlayingFlag } from '../player.tsx'
 import { cachedRhymes, insertWord, rhymes, targetWord } from './rhymes.ts'
 
 const PAUSE = 600 // ms after the last keystroke before rhymes show
@@ -68,31 +70,49 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
 }
 
 function LyricsSheet({ beat, closing, onClose }: { beat: Beat; closing: boolean; onClose: () => void }) {
-  const [box, setBox] = useState<{ top: number; bottom: number } | null>(null)
+  const [box, setBox] = useState<{ top: number; height: number; full: boolean; kb: boolean } | null>(null)
   const phone = typeof window !== 'undefined' && window.matchMedia('(max-width: 767.98px)').matches
 
-  // phones: from the pinned deck's bottom down to the keyboard (visualViewport); the page behind holds still
+  // phones (iOS first): the sheet lives in the *visual* viewport, from under the pinned deck down to
+  // the keyboard's top edge. When that leaves too little room (keyboard up on a small phone) it takes
+  // the whole visible area instead, with its own play/pause. The page behind is locked the iOS way
+  // (body fixed at its scroll offset: overflow:hidden alone doesn't stop iOS scrolling to the caret).
   useLayoutEffect(() => {
     if (!phone) return
+    const y = window.scrollY
+    const body = document.body.style, html = document.documentElement.style
+    const was = { position: body.position, top: body.top, left: body.left, right: body.right, width: body.width, overflow: html.overflow }
+    body.position = 'fixed'
+    body.top = `-${y}px`
+    body.left = '0'
+    body.right = '0'
+    body.width = '100%'
+    html.overflow = 'hidden'
+
     const deck = document.querySelector<HTMLElement>('[data-testid=deck]')
     const vv = window.visualViewport
     const on = () => {
-      const top = Math.max(0, deck ? deck.getBoundingClientRect().bottom : 0)
-      const bottom = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0
-      setBox((b) => (b && b.top === top && b.bottom === bottom ? b : { top, bottom }))
+      const vTop = vv ? vv.offsetTop : 0
+      const vH = vv ? vv.height : window.innerHeight
+      // under the deck only while the whole deck is on screen (Safari pans the view to the caret: a
+      // half-visible deck reads as the sheet clipping); and only with room to write
+      const r = deck?.getBoundingClientRect()
+      const fits = !!r && r.top >= vTop - 1 && vTop + vH - r.bottom >= ROOM
+      const top = fits && r ? r.bottom : vTop
+      const next = { top: Math.round(top), height: Math.round(vTop + vH - top), full: top === vTop, kb: vH < window.innerHeight - 120 }
+      setBox((b) => (b && b.top === next.top && b.height === next.height && b.kb === next.kb ? b : next))
     }
     on()
     vv?.addEventListener('resize', on)
     vv?.addEventListener('scroll', on)
     window.addEventListener('resize', on)
-    const html = document.documentElement
-    const was = html.style.overflow
-    html.style.overflow = 'hidden'
     return () => {
       vv?.removeEventListener('resize', on)
       vv?.removeEventListener('scroll', on)
       window.removeEventListener('resize', on)
-      html.style.overflow = was
+      Object.assign(body, { position: was.position, top: was.top, left: was.left, right: was.right, width: was.width })
+      html.overflow = was.overflow
+      window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior })
     }
   }, [phone])
 
@@ -103,15 +123,38 @@ function LyricsSheet({ beat, closing, onClose }: { beat: Beat; closing: boolean;
       aria-label={`lyrics for ${beat.title.split('|')[0].trim()}`}
       className="lyrics-sheet"
       data-closing={closing || undefined}
-      style={phone && box ? { top: box.top, bottom: box.bottom } : undefined}
+      data-full={(phone && box?.full) || undefined}
+      data-kb={(phone && box?.kb) || undefined}
+      style={phone && box ? { top: box.top, height: box.height, bottom: 'auto' } : undefined}
       data-testid="lyrics-sheet"
     >
-      <Notepad beat={beat} onClose={onClose} />
+      <Notepad beat={beat} onClose={onClose} transport={phone && !!box?.full} />
     </div>
   )
 }
 
-function Notepad({ beat, onClose }: { beat: Beat; onClose: () => void }) {
+/** Header + a few lines + copy/clear: below this the sheet covers the deck instead of squeezing. */
+const ROOM = 300
+
+/** The sheet's own play/pause, for when it covers the deck (keyboard up on a small phone). */
+function SheetPlay() {
+  const playing = usePlayingFlag()
+  return (
+    <button
+      type="button"
+      onPointerDown={(e) => e.preventDefault()} // keep the keyboard up
+      onClick={playPause}
+      aria-label={playing ? 'pause' : 'play'}
+      aria-pressed={playing}
+      className="lyrics-play"
+      data-testid="lyrics-play"
+    >
+      <PlayGlyph playing={playing} size={10} />
+    </button>
+  )
+}
+
+function Notepad({ beat, onClose, transport = false }: { beat: Beat; onClose: () => void; transport?: boolean }) {
   const [text, setText] = useState(() => readLyrics(beat.id))
   const [saved, setSaved] = useState<'saved' | 'saving' | 'failed' | null>(null)
   const [caret, setCaret] = useState(0)
@@ -234,6 +277,7 @@ function Notepad({ beat, onClose }: { beat: Beat; onClose: () => void }) {
           lyrics
         </label>
         <div className="flex items-center gap-3">
+          {transport && <SheetPlay />}
           <p className="t-small text-dim tabular-nums" aria-live="polite" data-testid="lyrics-saved">
             {saved === 'saving' ? 'saving…' : saved === 'failed' ? "couldn't save on this device" : text ? 'saved' : ''}
           </p>
