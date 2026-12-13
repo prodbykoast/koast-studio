@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 /**
  * A release square that loops a muted stretch of its YouTube video, cropped to fill the square.
@@ -9,7 +9,17 @@ import { useEffect, useRef, useState } from 'react'
  * Driven over YouTube's iframe postMessage protocol (what their iframe_api script does), so no
  * extra script: "listening" subscribes to state/time updates; commands are seekTo/playVideo/pause.
  */
-type Props = { id: string; cover: string; title: string; start: number | null; end: number | null }
+type Props = {
+  id: string
+  cover: string
+  title: string
+  start: number | null
+  end: number | null
+  /** sizing: a square by default; phones pass a cinematic tile that fills its slot */
+  className?: string
+  /** drawn over the clip (title / artist on phones), above the grain, gone with the full player */
+  children?: ReactNode
+}
 
 const LEN = 12 // seconds looped when admin sets no end
 const ORIGIN = 'https://www.youtube-nocookie.com'
@@ -21,7 +31,7 @@ function quiet() {
   return !!c?.saveData || c?.effectiveType === '2g' || c?.effectiveType === 'slow-2g'
 }
 
-export default function LoopCover({ id, cover, title, start, end }: Props) {
+export default function LoopCover({ id, cover, title, start, end, className = 'aspect-square w-full', children }: Props) {
   const [active, setActive] = useState(false)
   const [near, setNear] = useState(false) // close to the viewport: mount the player
   const [live, setLive] = useState(false) // the loop is playing inside its window: show it
@@ -117,12 +127,15 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
     return () => window.removeEventListener('message', onMsg)
   }, [near, still, active, start, end])
 
-  // the player renders at 1280x720 and is scaled down to overscan the square by 30%: YouTube's chrome
-  // is fixed-size inside the player, so it shrinks with it and falls outside the crop
+  // the player renders at 1280x720 and is scaled to overscan the box by 30% on whichever side needs
+  // more (a square: its height; a wide phone tile: maybe its width): YouTube's chrome is fixed-size
+  // inside the player, so it shrinks with it and falls outside the crop
   useEffect(() => {
     const el = box.current
     if (!el || still || active) return
-    const ro = new ResizeObserver(([e]) => el.style.setProperty('--loop-k', String((e.contentRect.height * 1.3) / 720)))
+    const ro = new ResizeObserver(([e]) =>
+      el.style.setProperty('--loop-k', String(Math.max((e.contentRect.height * 1.3) / 720, (e.contentRect.width * 1.3) / 1280))),
+    )
     ro.observe(el)
     return () => ro.disconnect()
   }, [still, active])
@@ -139,7 +152,7 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
 
   if (active) {
     return (
-      <div className="frame clean aspect-square w-full bg-black">
+      <div className={`frame clean bg-black ${className}`}>
         <iframe
           src={`${ORIGIN}/embed/${id}?autoplay=1&rel=0`}
           title={`${title} (YouTube)`}
@@ -167,7 +180,7 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
   if (start !== null) params.set('start', String(Math.floor(start)))
 
   return (
-    <button ref={box} type="button" onClick={() => setActive(true)} aria-label={`play ${title} with sound`} className="loop-cover frame clean group block aspect-square w-full" data-live={live || undefined}>
+    <button ref={box} type="button" onClick={() => setActive(true)} aria-label={`play ${title} with sound`} className={`loop-cover frame clean group block ${className}`} data-live={live || undefined}>
       {cover ? <img draggable={false} src={cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" /> : null}
       {near && !still && (
         <iframe
@@ -183,6 +196,7 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
           className="loop-cover-video"
         />
       )}
+      {children}
       <span className="loop-cover-btn" aria-hidden="true">
         <svg width="8" height="9" viewBox="0 0 20 22" fill="currentColor">
           <path d="M0 0 20 11 0 22Z" />

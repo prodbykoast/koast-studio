@@ -5,7 +5,7 @@ import { useContent } from '../content/ContentContext.tsx'
 import { usePageMeta } from '../usePageMeta.ts'
 import { PAGES } from '../seo.ts'
 import { PlayDisc, VideoFrame } from '../components/InlineVideo.tsx'
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 export default function Music() {
   usePageMeta(PAGES.music)
@@ -22,12 +22,18 @@ export default function Music() {
       <div className="gutter">
         <PageHead title="music.">{subtitle || null}</PageHead>
 
-        {/* phones: compact rows (small cover, title / artist, play), like the beat rows */}
-        <ol className="border-t border-line md:hidden">
-          {RELEASES.map((r, i) => (
-            <ReleaseRow key={`${i}-${r.url}`} release={r} n={i + 1} />
-          ))}
-        </ol>
+        {/* phones: the first three as stacked cinematic loop tiles filling the first screen; any
+            more as compact rows after them */}
+        <div className="md:hidden">
+          <PhoneTiles releases={RELEASES.slice(0, 3)} />
+          {RELEASES.length > 3 && (
+            <ol className="mt-6 border-t border-line" start={4}>
+              {RELEASES.slice(3).map((r, i) => (
+                <ReleaseRow key={`${i}-${r.url}`} release={r} n={i + 4} />
+              ))}
+            </ol>
+          )}
+        </div>
 
         {/* tablet + desktop: the cover grid */}
         <ol className="hidden gap-x-4 gap-y-12 md:grid md:grid-cols-2 lg:grid-cols-3 lg:gap-x-6">
@@ -91,6 +97,52 @@ export default function Music() {
         </a>
       </div>
     </div>
+  )
+}
+
+/**
+ * Phones: up to three releases stacked, together exactly filling the screen under the page title
+ * (100svh minus where the stack starts), each a wide tile looping its video like the desktop squares.
+ */
+function PhoneTiles({ releases }: { releases: Release[] }) {
+  const ref = useRef<HTMLOListElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const set = () => el.style.setProperty('--tiles-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY)}px`)
+    set()
+    const ro = new ResizeObserver(set)
+    ro.observe(document.body)
+    return () => ro.disconnect()
+  }, [])
+  if (!releases.length) return null
+  return (
+    <ol ref={ref} className="music-tiles" data-testid="music-tiles">
+      {releases.map((r, i) => {
+        const label = `${r.artist} - ${r.title}`
+        const overlay = (
+          <span className="music-tile-info" aria-hidden="true">
+            <span className="t-small text-dim tabular-nums">{String(i + 1).padStart(2, '0')}</span>
+            <span className="music-tile-title">{r.title}</span>
+            <span className="music-tile-artist">{r.artist}</span>
+          </span>
+        )
+        return (
+          <li key={`${i}-${r.url}`} className="music-tile">
+            {r.id ? (
+              <LoopCover id={r.id} cover={r.cover} title={label} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} className="h-full w-full">
+                {overlay}
+              </LoopCover>
+            ) : (
+              <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label={`${label} (opens in a new tab)`} className="frame clean relative block h-full w-full">
+                {r.cover ? <img draggable={false} src={r.cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" /> : null}
+                {overlay}
+              </a>
+            )}
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
