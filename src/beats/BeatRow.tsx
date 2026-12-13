@@ -41,7 +41,7 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
           <span className={`clean pointer-events-none absolute inset-0 rounded-[6px] transition-colors duration-200 ease-hover ${active ? 'bg-ink/45' : 'bg-ink/20'}`} />
           <button
             type="button"
-            onClick={() => toggle(beat)}
+            onClick={() => toggle(beat, href)}
             aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
             aria-pressed={isPlaying}
             className="row-play absolute top-1/2 left-1/2 z-[38] grid h-11 w-11 -translate-x-1/2 -translate-y-1/2 place-items-center"
@@ -54,7 +54,7 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
       ) : (
         <button
           type="button"
-          onClick={() => toggle(beat)}
+          onClick={() => toggle(beat, href)}
           aria-label={`${isPlaying ? 'pause' : 'play'} ${name}`}
           aria-pressed={isPlaying}
           className="facade group relative block aspect-square w-full"
@@ -107,7 +107,7 @@ export default function BeatRow({ beat, index, href, storeUrl, activeTags, onTag
         ))}
       </ul>
       <div className="relative z-[38] hidden lg:block">
-        <Waveform src={playUrl(beat)} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r)} className="h-9" />
+        <Waveform src={playUrl(beat)} title={name} peaks={beat.peaks} active={active} progress={progress} onSeek={(r) => seek(beat, r, href)} className="h-9" />
       </div>
 
       {cart ? (

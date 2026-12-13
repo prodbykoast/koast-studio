@@ -6,8 +6,6 @@ import { beatPath, slugMap } from './catalog.ts'
 import { fetchPopularity } from './popularity.ts'
 import { Chip, FilterButton, FilterGroups, FilterSheet, SearchField, SortSelect } from './FilterControls.tsx'
 import { apply, BPM_BUCKETS, EMPTY, facets, filterCount, fromParams, isActive, SORTS, toParams, type Filters, type Group, type PopMap } from './filters.ts'
-import NowPlaying from './NowPlaying.tsx'
-import { BeatPlayerProvider } from './player.tsx'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
 import { revealBatch } from '../motion/useReveal.ts'
 
@@ -184,7 +182,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
           ))}
         </ul>
       ) : (
-        <BeatPlayerProvider>
+        <>
           {shown.length ? (
             <ol data-testid="beat-grid" aria-label="beats">
               {shown.map((b, i) => (
@@ -202,8 +200,7 @@ export default function BeatGrid({ storeUrl }: { storeUrl: string }) {
               </button>
             </div>
           )}
-          <NowPlaying storeUrl={storeUrl} />
-        </BeatPlayerProvider>
+        </>
       )}
 
       <FilterSheet open={sheetOpen} onClose={closeSheet} resultCount={shown.length} onClear={clearAll} canClear={nFilters > 0}>

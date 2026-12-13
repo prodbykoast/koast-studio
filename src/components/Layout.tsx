@@ -5,6 +5,10 @@ import Footer from './Footer.tsx'
 import Grain from './Grain.tsx'
 import { useReveal } from '../motion/useReveal.ts'
 import { CartProvider } from '../cart/CartContext.tsx'
+import NowPlaying from '../beats/NowPlaying.tsx'
+import { PlayerProvider } from '../beats/player.tsx'
+import { useContent } from '../content/ContentContext.tsx'
+import { beatstarsUrl } from '../content/defaults.ts'
 
 export default function Layout() {
   const { pathname } = useLocation()
@@ -19,9 +23,12 @@ export default function Layout() {
   useReveal(mainRef, pathname)
   // home is only the video: no top bar, no footer (the hamburger floats over it)
   const bare = pathname === '/'
+  const { beats } = useContent()
 
   return (
     <CartProvider>
+    {/* one player for the whole visit: it sits above the routes, so navigating never restarts it */}
+    <PlayerProvider>
     <div className="flex min-h-dvh flex-col">
       <a
         href="#main"
@@ -34,8 +41,10 @@ export default function Layout() {
         <Outlet />
       </main>
       {!bare && <Footer />}
+      <NowPlaying storeUrl={beatstarsUrl(beats.storeId)} />
       <Grain soft={!bare} />
     </div>
+    </PlayerProvider>
     </CartProvider>
   )
 }

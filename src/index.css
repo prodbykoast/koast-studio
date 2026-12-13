@@ -389,6 +389,8 @@
   height: 100vh;
   height: 100svh;
   height: 100dvh;
+  /* the mini player rides over the video's bottom edge; the logo group re-centres above it */
+  padding-bottom: var(--player-h);
 }
 /* the logo PNG carries 37/1056 of its width as transparent space above the ink; the icon row only
    ~10px of tap padding below the icons. Add the difference under the icons so the group centres optically. */
@@ -1356,4 +1358,18 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   .beat-row:has(.card-link:hover) .facade img {
     transform: scale(1.025);
   }
+}
+
+/* mini player: the title opens the beat's page */
+@media (hover: hover) and (pointer: fine) {
+  .mini-title:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .mini-close:hover {
+    color: var(--color-bone);
+  }
+}
+.mini-close {
+  transition: color 150ms var(--ease-hover, ease-out);
 }

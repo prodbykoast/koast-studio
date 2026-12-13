@@ -1,125 +1,149 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { playUrls } from './audio.ts'
+import { audioEngine, type Track } from './engine.ts'
 import type { Beat } from './feed.ts'
+import { splitTitle } from './format.ts'
 
-// One shared <audio> for the whole grid: starting a beat stops the previous one.
+/**
+ * Site-wide player state over the one audio engine (src/beats/engine.ts). Mounted once in the
+ * layout, so a beat keeps playing across every page and nothing restarts on navigation.
+ */
 type PlayerState = {
   current: string | null
   beat: Beat | null
+  /** the playing beat's own page */
+  href: string | null
   playing: boolean
   progress: number // 0..1
-  toggle: (beat: Beat) => void
-  seek: (beat: Beat, ratio: number) => void
+  looping: boolean
+  toggle: (beat: Beat, href?: string) => void
+  seek: (beat: Beat, ratio: number, href?: string) => void
+  /** this beat is now the one loaded (the beat page's deck plays through here too) */
+  claim: (beat: Beat, href?: string) => void
+  close: () => void
 }
 
 const PlayerContext = createContext<PlayerState | null>(null)
 
 export function usePlayer() {
   const ctx = useContext(PlayerContext)
-  if (!ctx) throw new Error('usePlayer outside BeatPlayerProvider')
+  if (!ctx) throw new Error('usePlayer outside PlayerProvider')
   return ctx
 }
 
-export function BeatPlayerProvider({ children }: { children: ReactNode }) {
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const [beat, setBeat] = useState<Beat | null>(null)
-  const current = beat?.id ?? null
-  const [playing, setPlaying] = useState(false)
-  const [progress, setProgress] = useState(0)
+export const trackOf = (b: Beat): Track => ({ id: b.id, urls: playUrls(b), bpm: b.bpm })
 
+/** Re-render on engine changes (play, pause, track, loop). Positions are read per frame elsewhere. */
+export function useEngine() {
+  const engine = audioEngine()
+  const [tick, setTick] = useState(0)
+  useEffect(() => engine.subscribe(() => setTick((n) => n + 1)), [engine])
+  return { engine, tick }
+}
+
+/** True while the engine plays, without re-rendering on every engine event. */
+const usePlayingFlag = () => {
+  const engine = audioEngine()
+  return useSyncExternalStore(
+    (fn) => engine.subscribe(fn),
+    () => engine.playing,
+    () => false,
+  )
+}
+const useTrackId = () => {
+  const engine = audioEngine()
+  return useSyncExternalStore(
+    (fn) => engine.subscribe(fn),
+    () => engine.track?.id ?? null,
+    () => null,
+  )
+}
+
+export function PlayerProvider({ children }: { children: ReactNode }) {
+  const engine = audioEngine()
+  const [beat, setBeat] = useState<Beat | null>(null)
+  const [href, setHref] = useState<string | null>(null)
+  const playing = usePlayingFlag()
+  const trackId = useTrackId()
+  const [progress, setProgress] = useState(0)
+  const [looping, setLooping] = useState(false)
+  const current = trackId && beat?.id === trackId ? trackId : null
+
+  // engine closed (or switched by someone holding a stale beat): forget the beat
   useEffect(() => {
-    const a = new Audio()
-    a.preload = 'none'
-    audioRef.current = a
+    if (!trackId) setBeat(null)
+  }, [trackId])
+
+  // playhead for the bars: read the engine each frame while playing
+  useEffect(() => {
+    const read = () => {
+      const d = engine.duration()
+      setProgress(d > 0 ? Math.min(1, engine.position() / d) : 0)
+      setLooping(!!engine.loop())
+    }
+    read()
+    if (!playing) return engine.subscribe(read)
     let raf = 0
     const tick = () => {
-      if (a.duration > 0) setProgress(a.currentTime / a.duration)
+      read()
       raf = requestAnimationFrame(tick)
     }
-    const onPlay = () => {
-      setPlaying(true)
-      cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(tick)
-    }
-    const onPause = () => {
-      setPlaying(false)
-      cancelAnimationFrame(raf)
-    }
-    // our preview route failed (not deployed, upstream down): the BeatStars URL, once
-    const onError = () => {
-      const next = a.dataset.fallback
-      if (next && a.src !== next) {
-        a.dataset.fallback = ''
-        a.src = next
-        a.play().catch(() => setPlaying(false))
-        return
-      }
-      onPause()
-    }
-    const onEnded = () => {
-      setPlaying(false)
-      setProgress(0)
-      cancelAnimationFrame(raf)
-    }
-    a.addEventListener('play', onPlay)
-    a.addEventListener('pause', onPause)
-    a.addEventListener('ended', onEnded)
-    a.addEventListener('error', onError)
-    return () => {
-      cancelAnimationFrame(raf)
-      a.pause()
-      a.removeAttribute('src')
-      a.removeEventListener('play', onPlay)
-      a.removeEventListener('pause', onPause)
-      a.removeEventListener('ended', onEnded)
-      a.removeEventListener('error', onError)
-      audioRef.current = null
-    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [playing, engine])
+
+  const claim = useCallback((b: Beat, h?: string) => {
+    setBeat((prev) => (prev?.id === b.id && prev === b ? prev : b))
+    if (h) setHref(h)
   }, [])
 
-  const load = useCallback(
-    (next: Beat) => {
-      const a = audioRef.current
-      if (!a) return null
-      if (current !== next.id) {
-        const [first, second] = playUrls(next)
-        a.dataset.fallback = second ?? ''
-        a.src = first
-        setBeat(next)
-        setProgress(0)
-      }
-      return a
-    },
-    [current],
-  )
-
   const toggle = useCallback(
-    (next: Beat) => {
-      const a = load(next)
-      if (!a) return
-      if (current === next.id && !a.paused) a.pause()
-      else a.play().catch(() => setPlaying(false))
+    (b: Beat, h?: string) => {
+      claim(b, h)
+      if (engine.track?.id === b.id) engine.toggle()
+      else engine.play(trackOf(b), { from: 0 })
     },
-    [current, load],
+    [engine, claim],
   )
 
   const seek = useCallback(
-    (next: Beat, ratio: number) => {
-      const a = load(next)
-      if (!a) return
-      const apply = () => {
-        if (a.duration > 0) {
-          a.currentTime = ratio * a.duration
-          setProgress(ratio)
-        }
-      }
-      if (a.readyState >= 1) apply()
-      else a.addEventListener('loadedmetadata', apply, { once: true })
-      if (a.paused) a.play().catch(() => setPlaying(false))
+    (b: Beat, ratio: number, h?: string) => {
+      claim(b, h)
+      if (engine.track?.id !== b.id) engine.play(trackOf(b), { from: 0 })
+      engine.seekRatio(ratio)
+      if (!engine.playing) engine.play()
     },
-    [load],
+    [engine, claim],
   )
 
-  const value = useMemo(() => ({ current, beat, playing, progress, toggle, seek }), [current, beat, playing, progress, toggle, seek])
+  const close = useCallback(() => {
+    engine.close()
+    setBeat(null)
+    setHref(null)
+  }, [engine])
+
+  // lock screen / headphone controls
+  useEffect(() => {
+    const ms = 'mediaSession' in navigator ? navigator.mediaSession : null
+    if (!ms) return
+    if (!beat) {
+      ms.metadata = null
+      return
+    }
+    const { name } = splitTitle(beat.title)
+    try {
+      ms.metadata = new MediaMetadata({ title: name, artist: 'koast', artwork: beat.artwork ? [{ src: beat.artwork, sizes: '500x500' }] : [] })
+      ms.setActionHandler('play', () => engine.play())
+      ms.setActionHandler('pause', () => engine.pause())
+      ms.setActionHandler('stop', () => close())
+    } catch {
+      // older browsers: no media session actions
+    }
+  }, [beat, engine, close])
+
+  const value = useMemo(
+    () => ({ current, beat: current ? beat : null, href: current ? href : null, playing: !!current && playing, progress: current ? progress : 0, looping: !!current && looping, toggle, seek, claim, close }),
+    [current, beat, href, playing, progress, looping, toggle, seek, claim, close],
+  )
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
 }

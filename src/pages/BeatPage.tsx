@@ -7,8 +7,6 @@ import { beatPath, findBySlug, related, slugMap, typeLabel } from '../beats/cata
 import type { Beat } from '../beats/feed.ts'
 import { cleanBeat, EMPTY, toParams } from '../beats/filters.ts'
 import { priceOf, splitTitle } from '../beats/format.ts'
-import NowPlaying from '../beats/NowPlaying.tsx'
-import { BeatPlayerProvider } from '../beats/player.tsx'
 import { useCatalog } from '../beats/useCatalog.ts'
 import { useCart } from '../cart/CartContext.tsx'
 import { useContent } from '../content/ContentContext.tsx'
@@ -77,7 +75,7 @@ export default function BeatPage() {
   }
 
   return (
-    <BeatPlayerProvider>
+    <>
       <div ref={rootRef} className="gutter page page--tight">
         <nav aria-label="breadcrumb" className="pt-[var(--space-head-bottom)] pb-5">
           <Link to="/beats" className="link-quiet t-small text-mute lowercase">
@@ -96,8 +94,7 @@ export default function BeatPage() {
           </section>
         )}
       </div>
-      <NowPlaying storeUrl={storeUrl} />
-    </BeatPlayerProvider>
+    </>
   )
 }
 
