@@ -27,23 +27,26 @@ const LEN = 12 // seconds looped when admin sets no end
 // YouTube draws its own center chrome over the clip (a pause icon when playback stops, a bezel on
 // commands), and a player can freeze without saying so. So the cover is the default, safe state and
 // the clip is shown only while it is PROVEN to be playing:
+//  - the cover is an opaque layer ABOVE the player. Masked = cover fully opaque, instantly; the
+//    player itself never fades, so nothing YouTube draws can show through a half-transparent clip.
+//    Revealing fades the cover out; any doubt during that fade snaps it back opaque.
 //  - proof: consecutive time reports, each advancing at real-time rate against the wall clock, for
-//    PROOF ms (at least MIN_GOOD reports), all received after QUIET ms of no commands
+//    PROOF ms (at least MIN_GOOD reports), all received QUIET ms after the last disturbance of any
+//    kind: our commands and seeks, every state change (autoplay starting included), any doubt
 //  - any doubt (a non-playing state, a report off the clock, a jump, a late report) hides it at once
 //  - we never pause: leaving the screen unmounts the player, coming back mounts a fresh one, so no
 //    pause command (and no pause icon) ever comes from us. Play is sent at most MAX_PLAYS times per
 //    tile per visit, only when autoplay didn't start it.
 //  - a tile that keeps failing gives up for the visit: player unmounted, cover + listen, nothing
 //    left that could freeze on screen
-//  - the loop wrap seeks behind the cover (a short planned fade), then proves itself again
-const PROOF = 2000
-const MIN_GOOD = 5
-const QUIET = 2000
+//  - every command (the wrap's seek included) is sent only after the opaque cover has painted
+const PROOF = 2500
+const MIN_GOOD = 6
+const QUIET = 3000 // longer than YouTube's bezel / start icon lives
 const MAX_PLAYS = 2
 const PATIENCE = 8000 // ms to prove steady playback once it is wanted, before that try counts as a miss
 const MISSES = 2 // misses in a row (never proven) before giving up
 const STRIKES = 2 // times it had to be pulled while visible before giving up
-const FADE = 200 // ms: the wrap's fade to the cover, before its seek
 const LEAD = 0.15 // s before the window ends to start that fade (plus one report gap)
 const ORIGIN = 'https://www.youtube-nocookie.com'
 
@@ -65,32 +68,39 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
   const frame = useRef<HTMLIFrameElement>(null)
   const seen = useRef(false)
   const shown = useRef(false) // the clip is visible (mirrors `live`, but synchronous)
-  const lastCmd = useRef(0) // performance.now() of the last command (seeks included)
+  const lastDist = useRef(0) // performance.now() of the last disturbance (commands, seeks, state changes, doubts)
   const plays = useRef(0) // play commands sent, per visit (never reset)
   const strikes = useRef(0) // pulled while visible, per visit (never reset)
   const misses = useRef(0) // tries that never proved, in a row
   const [quietMode] = useState(quiet)
   const still = quietMode || !loop || gaveUp
 
-  const send = (func: string, args: unknown[] = []) => {
-    lastCmd.current = performance.now()
+  const disturbed = () => (lastDist.current = performance.now())
+  const post = (func: string, args: unknown[]) => {
+    disturbed()
     frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args, id, channel: 'widget' }), ORIGIN)
   }
-  // show / hide the clip, written straight to the DOM so it takes effect before anything else.
-  // Hiding is instant, except the wrap's planned fade (`soft`)
-  const show = (v: boolean, soft = false) => {
+  // show / hide the clip by fading / snapping the cover above it, written straight to the DOM so it
+  // takes effect before anything else. Hiding (cover opaque) is instant, no transition.
+  const show = (v: boolean) => {
     if (v === shown.current) return
     shown.current = v
-    const el = box.current
-    if (el) {
-      if (soft) {
-        el.setAttribute('data-soft', '')
-        window.setTimeout(() => el.removeAttribute('data-soft'), FADE + 50)
-      }
-      if (v) el.setAttribute('data-live', '')
-      else el.removeAttribute('data-live')
-    }
+    if (v) box.current?.setAttribute('data-live', '')
+    else box.current?.removeAttribute('data-live')
     setLive(v)
+  }
+  // every command: cover opaque first, then send once that frame has painted (two animation frames;
+  // in a background tab nothing paints, so right away)
+  const send = (func: string, args: unknown[] = []) => {
+    show(false)
+    disturbed()
+    if (document.hidden) return post(func, args)
+    let done = false
+    const go = () => {
+      if (!done) (done = true), post(func, args)
+    }
+    requestAnimationFrame(() => requestAnimationFrame(go))
+    window.setTimeout(() => document.hidden && go(), 500) // went to the background meanwhile
   }
 
   // the player exists only on (or near) the screen; leaving unmounts it (no pause command, ever)
@@ -131,7 +141,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     let wrapAt = 0
     let needSince = 0 // hidden while wanted since (0: shown, or not wanted)
     let late = 0
-    const born = performance.now()
+    const born = disturbed() // a fresh player: its autoplay start is a disturbance too
     const want = () => seen.current && !document.hidden
     const giveUp = () => {
       show(false)
@@ -141,6 +151,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
     const doubt = () => {
       proofFrom = 0
       good = 0
+      disturbed()
       window.clearTimeout(late)
       if (!shown.current) return
       show(false)
@@ -152,14 +163,11 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       proofFrom = 0
       good = 0
       window.clearTimeout(late)
-      if (shown.current) {
-        show(false, true) // planned: a short fade, the seek only once it's covered
-        window.setTimeout(() => send('seekTo', [a, true]), FADE + 20)
-      } else send('seekTo', [a, true])
+      send('seekTo', [a, true]) // cover snaps opaque, the seek goes once that has painted
     }
     const reveal = (now: number) => {
       if (shown.current || !ready || wrapping || st !== 1 || !proofFrom || !want()) return
-      if (good < MIN_GOOD || now - proofFrom < PROOF || now - lastCmd.current < QUIET) return
+      if (good < MIN_GOOD || now - proofFrom < PROOF || now - lastDist.current < QUIET) return
       if (now - lastAt > gap + 100) return
       if (t < a - 0.05 || t > b - 1.5) return // in its window, and not about to wrap
       show(true)
@@ -182,6 +190,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       const { currentTime: nt, duration: d, playerState: ns } = info
       if (typeof ns === 'number' && ns !== st) {
         st = ns
+        disturbed() // any state change (autoplay starting too) may draw YouTube's icon: wait it out
         if (st !== 1) doubt() // paused, buffering, ended, cued, unstarted
       }
       if (typeof nt === 'number') {
@@ -192,8 +201,8 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
         if (onClock) {
           dev = dev * 0.8 + Math.abs(dw - gap) * 0.2
           gap = gap * 0.8 + dw * 0.2
-          // only reports that arrive after the last command settled count toward the proof
-          if (!proofFrom && now - lastCmd.current >= 400) (proofFrom = now), (good = 0)
+          // only reports that arrive after the last disturbance settled count toward the proof
+          if (!proofFrom && now - lastDist.current >= 400) (proofFrom = now), (good = 0)
           if (proofFrom) good++
           // the next report is due: if it's late, the frame may be frozen (maybe under a pause icon)
           window.clearTimeout(late)
@@ -224,7 +233,7 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
       }
       // autoplay didn't start it (or something stopped it): play, behind the cover, a capped few times
       const stopped = st === 2 || st === 5 || st === 0 || (st === -1 && now - born > 3000)
-      if (stopped && plays.current < MAX_PLAYS && now - lastCmd.current > 1500) {
+      if (stopped && plays.current < MAX_PLAYS && now - lastDist.current > 1500) {
         plays.current++
         send('playVideo')
       }
@@ -299,7 +308,6 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
 
   return (
     <button ref={box} type="button" onClick={() => setActive(true)} aria-label={`play ${title} with sound`} className={`loop-cover frame clean group block ${className}`} data-live={live || undefined}>
-      {cover ? <img draggable={false} src={cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" /> : null}
       {near && !still && (
         <iframe
           ref={frame}
@@ -313,6 +321,12 @@ export default function LoopCover({ id, cover, title, start, end, className = 'a
           onLoad={listen}
           className="loop-cover-video"
         />
+      )}
+      {/* the cover: an opaque mask above the player, faded out only once the clip is proven */}
+      {cover ? (
+        <img draggable={false} src={cover} alt="" width={1080} height={1080} loading="lazy" className="loop-cover-mask h-full w-full object-cover" />
+      ) : (
+        <span className="loop-cover-mask bg-ink-3" aria-hidden="true" />
       )}
       {children}
       <span className="loop-cover-btn" aria-hidden="true">

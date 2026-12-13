@@ -866,7 +866,7 @@ textarea.field-line {
 }
 /* music: a release square loops a muted stretch of its video, cropped to fill (16:9 -> square,
    a touch oversized so YouTube's edge chrome falls outside). The cover shows until the clip is
-   really playing in its window, then the video fades in over it. */
+   really playing in its window, then the cover fades out over it. */
 .loop-cover {
   position: relative;
   overflow: hidden;
@@ -882,17 +882,22 @@ textarea.field-line {
   border: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(var(--loop-k, 0.6));
-  opacity: 0;
-  /* hiding is instant: YouTube's pause bezel / spinner must never show through a fade-out */
-  transition: none;
 }
-.loop-cover[data-live] .loop-cover-video {
+/* the cover is an opaque mask ABOVE the player: masking is binary (opaque, instantly), the player
+   itself never fades, so nothing YouTube draws can show through. Revealing fades the cover out. */
+.loop-cover-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
   opacity: 1;
-  transition: opacity 600ms var(--ease-hover);
+  transition: transform 400ms var(--ease-out-quint); /* the hover zoom; opacity snaps */
 }
-/* the one planned hide: the loop wrap fades to the cover just before its seek */
-.loop-cover[data-soft]:not([data-live]) .loop-cover-video {
-  transition: opacity 200ms linear;
+.loop-cover[data-live] .loop-cover-mask {
+  opacity: 0;
+  transition:
+    opacity 600ms var(--ease-hover),
+    transform 400ms var(--ease-out-quint);
 }
 /* loop squares: heavy, moving film grain (hides the upscale, ties the clips to the site's film look).
    Baked: white and black specks with their own alpha, drawn with plain normal blending at one fixed
