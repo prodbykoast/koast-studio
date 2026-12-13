@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { Region as Secs } from '../engine.ts'
 import type { Beat } from '../feed.ts'
@@ -7,6 +7,7 @@ import { trackOf, useEngine, usePlayer } from '../player.tsx'
 import { useContent } from '../../content/ContentContext.tsx'
 import { fullPoints, sectionPoints, shiftGrid, type Grid } from './analyze.ts'
 import { countAt } from './count.ts'
+import DeckWave from './DeckWave.tsx'
 
 /**
  * The beat page's player: play, one waveform, loop. It drives the site's one audio engine, so a
@@ -19,7 +20,6 @@ type Size = 4 | 8 | 16 | 'full'
 type Len = 'off' | Size // the loop that plays: off, or a size
 type Region = [number, number] // samples
 const LENS: Size[] = [4, 8, 16, 'full']
-const WAVE = 64
 // the loop you picked per beat, for this visit: leave the page and come back, it's still set
 const picks = new Map<string, { size: Size; on: boolean; start: number }>()
 
@@ -152,14 +152,20 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
     if (current) engine.setLoop(secs(regionFor(l, s)), barGrid)
   }
 
-  const moveTo = (sample: number) => {
-    if (typeof len === 'number' && exact && grid) {
-      const s = Math.max(0, Math.min(Math.floor(Math.max(0, barAt(sample)) / len) * len, grid.bars - len))
-      if (s === start) return
-      remember(len, s)
-      if (current) engine.setLoop(secs(regionFor(len, s)), barGrid)
-      return
-    }
+  const loopMode = typeof len === 'number' && exact && !!grid
+  // loop start for a tap at `sample`: the nearest bar line, kept so the whole loop fits
+  const snapStart = (sample: number) =>
+    grid && typeof len === 'number' ? Math.max(0, Math.min(Math.round((sample - grid.t0) / grid.bar), grid.bars - len)) : 0
+  // a plain seek also lands on the nearest bar line once the grid is locked
+  const snapSeek = (sample: number) =>
+    exact && grid ? Math.max(0, Math.min(total - 1, grid.t0 + Math.round((sample - grid.t0) / grid.bar) * grid.bar)) : sample
+
+  const commit = (s: number) => {
+    if (typeof len !== 'number' || s === start) return
+    remember(len, s)
+    if (current) engine.setLoop(secs(regionFor(len, s)), barGrid)
+  }
+  const seekTo = (sample: number) => {
     if (current) {
       engine.seek(sample / sr)
       if (!engine.playing) engine.play()
@@ -169,34 +175,88 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
     }
     setPos(sample)
   }
-  const onWave = (e: PointerEvent<HTMLDivElement>) => {
-    if (!total) return
-    const r = e.currentTarget.getBoundingClientRect()
-    moveTo(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total)
+
+  // tap or drag: in loop mode a ghost follows the finger bar by bar and the loop moves on release
+  const [ghost, setGhost] = useState<number | null>(null)
+  const [tag, setTag] = useState<number | null>(null) // bar shown in the snap tag (1-based)
+  const dragging = useRef(false)
+  const lastSeek = useRef(-1)
+  const tagTimer = useRef(0)
+  const showTag = (barIndex: number | null) => {
+    window.clearTimeout(tagTimer.current)
+    if (barIndex === null) tagTimer.current = window.setTimeout(() => setTag(null), 650)
+    else setTag(barIndex + 1)
   }
+  const sampleAt = (e: PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total
+  }
+  const track1 = (e: PointerEvent<HTMLDivElement>, first: boolean) => {
+    const sample = sampleAt(e)
+    if (loopMode) {
+      const s = snapStart(sample)
+      if (s !== ghost) {
+        if (!first) navigator.vibrate?.(6)
+        setGhost(s)
+        showTag(s)
+      }
+      return
+    }
+    const to = snapSeek(sample)
+    if (Math.abs(to - lastSeek.current) < 1) return
+    lastSeek.current = to
+    seekTo(to)
+    if (exact && grid) showTag(Math.round((to - grid.t0) / grid.bar))
+  }
+  const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!total || e.button > 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragging.current = true
+    lastSeek.current = -1
+    track1(e, true)
+  }
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (dragging.current) track1(e, false)
+  }
+  const onUp = () => {
+    if (!dragging.current) return
+    dragging.current = false
+    if (ghost !== null) commit(ghost)
+    setGhost(null)
+    showTag(null)
+  }
+  const onCancel = () => {
+    dragging.current = false
+    setGhost(null)
+    showTag(null)
+  }
+  useEffect(() => () => window.clearTimeout(tagTimer.current), [])
+
   const onWaveKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!total) return
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
     if (!dir) return
     e.preventDefault()
-    const step = typeof len === 'number' && exact && grid ? len * grid.bar : total / 20
-    moveTo(Math.max(0, Math.min(total - 1, (typeof len === 'number' && region ? region[0] : pos) + dir * step)))
+    if (loopMode && grid && typeof len === 'number') {
+      commit(Math.max(0, Math.min(start + dir * (e.shiftKey ? len : 1), grid.bars - len)))
+      return
+    }
+    const step = exact && grid ? grid.bar * (e.shiftKey ? 4 : 1) : total / 20
+    seekTo(snapSeek(Math.max(0, Math.min(total - 1, pos + dir * step))))
   }
 
   // the loop you hear (a queued jump counts once it's audible), counted from its own start
   const sounding = playing ? toSamples(engine.heardLoop(), sr) : null
   const count = grid?.verified && playing ? countAt(pos, grid, sounding) : null
 
-  const decoded = info?.mode === 'buffer' ? info.peaks : null
-  const peaks = useMemo(() => {
-    const src = beat.peaks?.length ? beat.peaks : decoded
-    if (!src?.length) return Array.from({ length: WAVE }, () => 0.14)
-    const top = Math.max(...src) || 1
-    return Array.from({ length: WAVE }, (_, i) => (src[Math.floor((i / WAVE) * src.length)] ?? 0) / top)
-  }, [beat.peaks, decoded])
+  const wave = info?.mode === 'buffer' ? info.wave : null
+  const ticks = useMemo(() => (grid?.verified ? { t0: grid.t0, bar: grid.bar, bars: grid.bars } : null), [grid])
   const pct = (s: number) => (total ? Math.max(0, Math.min(100, (s / total) * 100)) : 0)
   const showRegion = region && len !== 'off' && total > 0
   const at = pct(pos)
+  const ghostRegion = ghost !== null && typeof len === 'number' ? regionFor(len, ghost) : null
+  const lit: [number, number] | null = showRegion ? [pct(region![0]), pct(region![1])] : at > 0 ? [0, at] : null
+  const tagAt = grid && tag !== null ? pct(grid.t0 + (tag - 1) * grid.bar) : 0
 
   return (
     <div className="deck" data-testid="deck" data-exact={exact || undefined} data-playing={playing || undefined}>
@@ -219,18 +279,25 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
           aria-valuemax={100}
           aria-valuenow={Math.round(at)}
           aria-valuetext={typeof len === 'number' && exact && grid ? `bars ${start + 1} to ${start + len}` : `${Math.round(at)}%`}
-          onPointerDown={onWave}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onCancel}
           onKeyDown={onWaveKey}
-          className="deck-wave relative flex h-12 min-w-0 flex-1 cursor-pointer touch-none items-center gap-[2px]"
+          className="deck-wave relative min-w-0 flex-1 cursor-pointer touch-none"
           data-testid="deck-wave"
         >
-          {peaks.map((v, i) => {
-            const x = ((i + 0.5) / WAVE) * 100
-            const lit = showRegion ? x >= pct(region![0]) && x <= pct(region![1]) : x <= at
-            return <span key={i} aria-hidden="true" className={`block min-w-px flex-1 rounded-full ${lit ? 'bg-bone' : 'bg-dim/40'}`} style={{ height: `${Math.max(8, v * 100)}%` }} />
-          })}
-          {showRegion && <span aria-hidden="true" className="loop-region pointer-events-none absolute inset-y-[-4px] rounded-[6px]" style={{ left: `${pct(region![0])}%`, width: `${pct(region![1]) - pct(region![0])}%` }} />}
-          {(playing || pos > 0) && <span aria-hidden="true" className="deck-head pointer-events-none absolute inset-y-[-4px] w-px bg-bone" style={{ left: `${at}%` }} />}
+          <DeckWave wave={wave} peaks={beat.peaks} total={total} ticks={ticks} lit={lit} />
+          {showRegion && (
+            <span aria-hidden="true" className="loop-region" style={{ left: `${pct(region![0])}%`, width: `${pct(region![1]) - pct(region![0])}%` }} />
+          )}
+          {ghostRegion && ghost !== start && (
+            <span aria-hidden="true" className="loop-region" data-ghost="" style={{ left: `${pct(ghostRegion[0])}%`, width: `${pct(ghostRegion[1]) - pct(ghostRegion[0])}%` }} />
+          )}
+          {(playing || pos > 0) && <span aria-hidden="true" className="deck-head" style={{ left: `${at}%` }} />}
+          <span aria-hidden="true" className="deck-tag" data-show={tag !== null || undefined} style={{ left: `min(${tagAt}%, calc(100% - 3.75rem))` }}>
+            bar {tag ?? 1}
+          </span>
         </div>
       </div>
 

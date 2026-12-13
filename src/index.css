@@ -1265,12 +1265,58 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   background: var(--color-bone);
   transform: scale(1.35);
 }
+.deck-wave {
+  height: 3.5rem;
+}
+/* the loop: exact bone edges on the bar lines, faint fill; the ghost follows a drag bar by bar */
 .loop-region {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-bone) 55%, transparent);
-  background: color-mix(in srgb, var(--color-bone) 6%, transparent);
+  position: absolute;
+  top: -3px;
+  bottom: 2px;
+  pointer-events: none;
+  border-inline: 1px solid var(--color-bone);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-bone) 7%, transparent);
   transition:
     left var(--dur-spring) var(--ease-spring),
     width var(--dur-spring) var(--ease-spring);
+}
+.loop-region[data-ghost] {
+  border-color: color-mix(in srgb, var(--color-bone) 45%, transparent);
+  background: color-mix(in srgb, var(--color-bone) 4%, transparent);
+  transition: none;
+}
+.deck-head {
+  position: absolute;
+  top: -3px;
+  bottom: 2px;
+  width: 1px;
+  pointer-events: none;
+  background: var(--color-bone);
+}
+/* snap feedback: the bar it lands on, just inside the loop start */
+.deck-tag {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-bone);
+  color: var(--color-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transform: translate(5px, -2px);
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease-hover),
+    transform 160ms var(--ease-hover);
+}
+.deck-tag[data-show] {
+  opacity: 1;
+  transform: translate(5px, 0);
 }
 
 /* lyrics: a ruled page. 16px type (no iOS zoom), one rule per line so a line reads as a bar */
@@ -1348,6 +1394,7 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 @media (prefers-reduced-motion: reduce) {
   .beat-dot,
   .loop-region,
+  .deck-tag,
   .deck-play {
     transition: none;
   }

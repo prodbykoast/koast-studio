@@ -17,7 +17,7 @@ import type { Grid } from './loop/analyze.ts'
  */
 export type Region = [number, number]
 export type Track = { id: string; urls: string[]; bpm: number | null }
-export type Prepared = { mode: 'buffer'; grid: Grid; duration: number; peaks: number[] } | { mode: 'element'; reason: string }
+export type Prepared = { mode: 'buffer'; grid: Grid; duration: number; peaks: number[]; wave: Float32Array } | { mode: 'element'; reason: string }
 type BarGrid = { t0: number; bar: number } // seconds
 
 type Seg = { when: number; from: number; loop: Region | null }
@@ -180,7 +180,7 @@ export class AudioEngine {
           const { analyze } = await import('./loop/analyze.ts')
           const chans = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))
           const grid = analyze(chans, buffer.sampleRate, t.bpm)
-          const info: Prepared = { mode: 'buffer', grid, duration: buffer.duration, peaks: peaksOf(buffer, 64) }
+          const info: Prepared = { mode: 'buffer', grid, duration: buffer.duration, peaks: peaksOf(buffer, 64), wave: waveOf(buffer, WAVE_POINTS) }
           this.keep(t.id, { buffer, info })
           return info
         } catch (e) {
@@ -606,6 +606,37 @@ export class AudioEngine {
     this.elPause()
     this.emit()
   }
+}
+
+/** Points in the beat page's waveform: plenty for a 1440 screen at device resolution. */
+const WAVE_POINTS = 2048
+
+/**
+ * Detailed waveform: per point, the peak (max |sample| over all channels) and the body (RMS),
+ * interleaved [peak0, rms0, peak1, rms1, ...] and scaled so the loudest peak is 1.
+ */
+function waveOf(b: AudioBuffer, n: number): Float32Array {
+  const chans = Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i))
+  const len = b.length
+  const out = new Float32Array(n * 2)
+  let top = 0
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor((i * len) / n), z = Math.max(a + 1, Math.floor(((i + 1) * len) / n))
+    let pk = 0, sq = 0
+    for (const d of chans) {
+      for (let j = a; j < z; j++) {
+        const v = d[j]
+        const m = v < 0 ? -v : v
+        if (m > pk) pk = m
+        sq += v * v
+      }
+    }
+    out[i * 2] = pk
+    out[i * 2 + 1] = Math.sqrt(sq / ((z - a) * chans.length))
+    if (pk > top) top = pk
+  }
+  if (top > 0) for (let i = 0; i < out.length; i++) out[i] /= top
+  return out
 }
 
 function peaksOf(b: AudioBuffer, n: number): number[] {
