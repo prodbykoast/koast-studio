@@ -1365,8 +1365,30 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   display: grid;
   place-items: center;
   width: 3rem;
+  min-height: 2.75rem;
   flex-shrink: 0;
-  transition: color 200ms var(--ease-hover);
+  border-radius: var(--radius-pill);
+  color: var(--color-dim);
+  transition:
+    color 200ms var(--ease-hover),
+    transform 150ms var(--ease-hover);
+}
+/* the master switch: bright on, dim off */
+.deck-loop-icon[aria-pressed="true"] {
+  color: var(--color-bone);
+}
+.deck-loop-icon:active {
+  transform: scale(0.94);
+}
+@media (hover: hover) and (pointer: fine) {
+  .deck-loop-icon[aria-pressed="false"]:hover {
+    color: var(--color-mute);
+  }
+}
+/* the size the switch will loop when it's off */
+.chip[data-picked] {
+  border-color: color-mix(in srgb, var(--color-bone) 35%, transparent);
+  color: var(--color-bone);
 }
 /* grid cards: the beat name's link covers the whole row (cover, name, details), above the art
    (.clean is 36); play, tags, the waveform and buy are lifted above it (38) */

@@ -14,12 +14,13 @@ import { countAt } from './count.ts'
  * one; all loops the beat. Tap the wave: loop off seeks, a section loop moves to the section you
  * tapped (on the next bar).
  */
-type Len = 'off' | 4 | 8 | 16 | 'full'
+type Size = 4 | 8 | 16 | 'full'
+type Len = 'off' | Size // the loop that plays: off, or a size
 type Region = [number, number] // samples
-const LENS: Len[] = [4, 8, 16, 'full']
+const LENS: Size[] = [4, 8, 16, 'full']
 const WAVE = 64
 // the loop you picked per beat, for this visit: leave the page and come back, it's still set
-const picks = new Map<string, { len: Len; start: number }>()
+const picks = new Map<string, { size: Size; on: boolean; start: number }>()
 
 export type DeckApi = { toggle: () => void; playing: boolean }
 
@@ -32,7 +33,10 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
   const track = useMemo(() => trackOf(beat), [beat.id, beat.preview])
   const [info, setInfo] = useState(() => engine.prepared(beat.id))
   const pick = picks.get(beat.id)
-  const [len, setLen] = useState<Len>(pick?.len ?? 'off')
+  // the loop icon is the master switch; the pills pick the size it loops
+  const [size, setSize] = useState<Size>(pick?.size ?? 4)
+  const [on, setOn] = useState(pick?.on ?? false)
+  const len: Len = on ? size : 'off'
   const [start, setStart] = useState(pick?.start ?? 0) // first bar of the section
   const [pos, setPos] = useState(0) // samples
   const current = engine.track?.id === beat.id
@@ -88,9 +92,12 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
   const region = regionFor(len, start)
 
   const remember = (l: Len, s: number) => {
-    setLen(l)
+    const nextOn = l !== 'off'
+    const nextSize = l === 'off' ? size : l
+    setOn(nextOn)
+    setSize(nextSize)
     setStart(s)
-    picks.set(beat.id, { len: l, start: s })
+    picks.set(beat.id, { size: nextSize, on: nextOn, start: s })
   }
 
   // one tap: never awaits before the engine starts (iOS)
@@ -125,6 +132,9 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
   // 0-based bar holding sample `s`, same half-sample rule as the counter (count.ts)
   const barAt = (s: number) => (grid && grid.bar > 0 ? Math.floor((s - grid.t0 + 0.5) / grid.bar) : 0)
 
+  const usable = (l: Size) => l === 'full' || (exact && !!grid && grid.bars >= l)
+
+  /** Set the loop that plays: a size (turns the loop on) or 'off'. */
   const choose = (l: Len) => {
     if (l === len) return
     let s = start
@@ -221,22 +231,30 @@ export default function BeatDeck({ beat, name, onApi }: { beat: Beat; name: stri
       </div>
 
       <div className="mt-3 flex items-center gap-3">
-        <span className={`deck-loop-icon ${len !== 'off' ? 'text-bone' : 'text-dim'}`} aria-hidden="true">
+        <button
+          type="button"
+          className="deck-loop-icon"
+          aria-pressed={on}
+          aria-label="loop"
+          data-testid="deck-loop"
+          onClick={() => choose(on ? 'off' : usable(size) ? size : 'full')}
+        >
           <LoopGlyph />
-        </span>
+        </button>
         <ul className="chip-group grid flex-1 grid-cols-4 gap-1.5" aria-label="loop">
           {LENS.map((l) => {
-            const ok = l === 'full' || (exact && !!grid && typeof l === 'number' && grid.bars >= l)
-            const on = len === l
+            const ok = usable(l)
+            const lit = on && size === l
             return (
               <li key={String(l)}>
                 <button
                   type="button"
                   className="chip inline-flex min-h-10 w-full items-center justify-center rounded-full border text-sm tabular-nums"
-                  aria-pressed={on}
+                  aria-pressed={lit}
+                  data-picked={(!on && size === l && ok) || undefined}
                   aria-label={l === 'full' ? 'loop the whole beat' : `loop ${l} bars`}
                   disabled={!ok}
-                  onClick={() => choose(on ? 'off' : l)}
+                  onClick={() => choose(l)}
                 >
                   {l === 'full' ? 'all' : l}
                 </button>
