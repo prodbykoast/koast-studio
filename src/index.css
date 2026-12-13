@@ -1256,7 +1256,7 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   margin-inline: calc(-1 * max(var(--gutter), env(safe-area-inset-left)));
   padding: 0.75rem max(var(--gutter), env(safe-area-inset-left));
   border-block: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-ink) 90%, transparent);
+  background: var(--color-ink); /* solid: anything scrolling under it (the bone buy button) must not show through */
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
