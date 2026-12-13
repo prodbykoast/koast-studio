@@ -106,11 +106,12 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
 
   return (
     <div className="lyrics" data-testid="lyrics-pad">
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={`lyrics-${beat.id}`} className="t-label">
+      <div className="flex items-end justify-between gap-3">
+        {/* same type as the beat's title */}
+        <label htmlFor={`lyrics-${beat.id}`} className="beat-display" data-testid="lyrics-title">
           lyrics
         </label>
-        <p className="t-small text-dim tabular-nums" aria-live="polite" data-testid="lyrics-saved">
+        <p className="t-small pb-[0.2em] text-dim tabular-nums" aria-live="polite" data-testid="lyrics-saved">
           {saved === 'saving' ? 'saving…' : saved === 'failed' ? "couldn't save on this device" : text ? 'saved' : ''}
         </p>
       </div>
@@ -133,7 +134,7 @@ export default function LyricsPad({ beat }: { beat: Beat }) {
         onBlur={() => setFocused(false)}
         spellCheck
         autoCapitalize="off"
-        className="lyrics-area mt-2"
+        className="lyrics-area mt-4 md:mt-5"
         data-testid="lyrics-input"
       />
       <RhymeBar word={touched && text ? targetWord(text, caret) : null} focused={focused} onPick={insert} />

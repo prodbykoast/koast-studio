@@ -1274,31 +1274,31 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
 
 /* lyrics: a ruled page. 16px type (no iOS zoom), one rule per line so a line reads as a bar */
 .lyrics-area {
-  --lh: 2rem;
+  /* clean dark pad: solid ink, hairline border, no ruled lines; one line = one bar */
   display: block;
   width: 100%;
   min-height: max(22rem, 52svh);
-  padding: calc(var(--lh) * 0.25) 0.875rem;
+  padding: 1rem 1.125rem;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-btn);
-  background-color: var(--color-ink-3);
-  background-image: linear-gradient(to bottom, transparent calc(var(--lh) - 1px), color-mix(in srgb, var(--color-bone) 7%, transparent) calc(var(--lh) - 1px));
-  background-size: 100% var(--lh);
-  background-position: 0 calc(var(--lh) * 0.25);
-  background-attachment: local;
+  background: var(--color-ink-3);
   color: var(--color-bone);
-  font-size: 1rem;
-  line-height: var(--lh);
+  font-size: 1.0625rem; /* >= 16px: no iOS zoom on focus */
+  line-height: 1.85;
   resize: vertical;
   caret-color: var(--color-bone);
+  scrollbar-width: thin;
   transition: border-color var(--dur-hover) var(--ease-hover);
 }
 .lyrics-area::placeholder {
   color: var(--color-dim);
 }
 .lyrics-area:focus {
-  border-color: color-mix(in srgb, var(--color-bone) 45%, transparent);
+  border-color: color-mix(in srgb, var(--color-bone) 35%, transparent);
   outline: none;
+}
+.lyrics-area::selection {
+  background: color-mix(in srgb, var(--color-bone) 22%, transparent);
 }
 
 /* outline pills that confirm (copied ✓) or ask first (tap to clear) invert to solid bone */
