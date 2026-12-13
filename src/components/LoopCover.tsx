@@ -183,7 +183,6 @@ export default function LoopCover({ id, cover, title, start, end }: Props) {
           className="loop-cover-video"
         />
       )}
-      {near && !still && <span aria-hidden="true" className="loop-cover-veil" />}
       <span className="loop-cover-btn" aria-hidden="true">
         <svg width="8" height="9" viewBox="0 0 20 22" fill="currentColor">
           <path d="M0 0 20 11 0 22Z" />
