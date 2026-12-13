@@ -864,6 +864,66 @@ textarea.field-line {
   mix-blend-mode: screen;
   animation: grain 0.6s steps(3) infinite;
 }
+/* music: a release square loops a muted stretch of its video, cropped to fill (16:9 -> square,
+   a touch oversized so YouTube's edge chrome falls outside). The cover shows until the clip is
+   really playing in its window, then the video fades in over it. */
+.loop-cover {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.loop-cover-video {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 112%;
+  aspect-ratio: 16 / 9;
+  transform: translate(-50%, -50%);
+  border: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 400ms var(--ease-hover);
+}
+.loop-cover[data-live] .loop-cover-video {
+  opacity: 1;
+}
+/* the corner "listen" pill: tap anywhere on the square plays it with sound, right here */
+.loop-cover-btn {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.75rem 0.35rem 0.65rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-ink) 62%, transparent);
+  color: var(--color-bone);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition:
+    background-color 160ms var(--ease-hover),
+    color 160ms var(--ease-hover),
+    transform 160ms var(--ease-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .loop-cover:hover .loop-cover-btn {
+    background: var(--color-bone);
+    color: var(--color-ink);
+  }
+}
+.loop-cover:active .loop-cover-btn {
+  transform: scale(0.96);
+}
+.loop-cover:focus-visible .loop-cover-btn {
+  outline: 2px solid var(--color-bone);
+  outline-offset: 2px;
+}
+
 /* artwork grain: covers sit above the page grain (.clean), so they get their own fine film grain,
    blended into the image (soft-light) rather than laid on top: texture, not a grey veil. Static. */
 :where(.clean, .frame):has(> img.object-cover)::after {

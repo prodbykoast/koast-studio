@@ -1,5 +1,5 @@
 import PageHead from '../components/PageHead.tsx'
-import VideoFacade from '../components/VideoFacade.tsx'
+import LoopCover, { seconds } from '../components/LoopCover.tsx'
 import { appleMusicEmbed, youtubeId } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageMeta } from '../usePageMeta.ts'
@@ -34,7 +34,7 @@ export default function Music() {
           {RELEASES.map((r, i) => (
             <li key={`${i}-${r.url}`} data-reveal>
               {r.id ? (
-                <VideoFacade id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} />
+                <LoopCover id={r.id} cover={r.cover} title={`${r.artist} - ${r.title}`} start={seconds(r.loopStart)} end={seconds(r.loopEnd)} />
               ) : r.cover ? (
                 <span className="frame clean block aspect-square">
                   <img draggable={false} src={r.cover} alt={`${r.artist} - ${r.title} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" />
@@ -94,7 +94,7 @@ export default function Music() {
   )
 }
 
-type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined }
+type Release = { title: string; artist: string; cover: string; url: string; id: string | null | undefined; loopStart: string; loopEnd: string }
 
 function ReleaseRow({ release: r, n }: { release: Release; n: number }) {
   const [open, setOpen] = useState(false)

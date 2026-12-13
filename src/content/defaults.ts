@@ -2,7 +2,8 @@
 // The /admin page can override any section; overrides live in D1 (site_content table).
 
 export type Tier = { name: string; description: string; features: string[] }
-export type Release = { title: string; artist: string; url: string; cover: string }
+// loopStart/loopEnd: the muted clip on the music page, in seconds or m:ss. empty = automatic (mid-video).
+export type Release = { title: string; artist: string; url: string; cover: string; loopStart: string; loopEnd: string }
 export type Photo = { src: string; alt: string }
 export type Stat = { big: string; label: string }
 export type Social = { label: string; href: string }
@@ -129,9 +130,9 @@ export const DEFAULTS: SiteContent = {
     playlistUrl: APPLE_MUSIC_PLAYLIST_URL,
     releases: [
       // IDs corrected: HiFo3DJ1cn4 is K CAMP "Life Has Changed", -vRAWtYTOhY is Shordie Shordie "Bonita".
-      { artist: 'K CAMP x PnB Rock', title: 'Life Has Changed', cover: '/assets/music-kcamp-pnb.webp', url: 'https://youtu.be/HiFo3DJ1cn4' },
-      { artist: 'Shordie Shordie', title: 'Bonita', cover: '/assets/music-shordie.jpg', url: 'https://youtu.be/-vRAWtYTOhY' },
-      { artist: 'Yhung T.O.', title: 'Slidin', cover: '/assets/music-yhung.webp', url: 'https://youtu.be/fZ__YHzrZGk' },
+      { artist: 'K CAMP x PnB Rock', title: 'Life Has Changed', cover: '/assets/music-kcamp-pnb.webp', url: 'https://youtu.be/HiFo3DJ1cn4', loopStart: '', loopEnd: '' },
+      { artist: 'Shordie Shordie', title: 'Bonita', cover: '/assets/music-shordie.jpg', url: 'https://youtu.be/-vRAWtYTOhY', loopStart: '', loopEnd: '' },
+      { artist: 'Yhung T.O.', title: 'Slidin', cover: '/assets/music-yhung.webp', url: 'https://youtu.be/fZ__YHzrZGk', loopStart: '', loopEnd: '' },
     ],
   },
   about: {

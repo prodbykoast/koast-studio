@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { appleMusicEmbed, DEFAULTS, SECTION_KEYS, youtubeId, type SectionKey, type SiteContent } from '../content/defaults.ts'
 import { mergeContent } from '../content/merge.ts'
+import { seconds } from '../components/LoopCover.tsx'
 import { useCatalog } from '../beats/useCatalog.ts'
 import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError, type Message } from './api.ts'
@@ -550,9 +551,35 @@ function MusicEditor({ value, onChange }: { value: SiteContent['music']; onChang
               problem={r.url && !youtubeId(r.url) ? "that doesn't look like a youtube video link." : undefined}
             />
             <Upload label="cover image" kind="image" square value={r.cover} onChange={(cover) => setItem(i, { cover })} />
+            <Pair>
+              <Field
+                label="loop start"
+                value={r.loopStart}
+                placeholder="auto"
+                inputMode="decimal"
+                onChange={(loopStart) => setItem(i, { loopStart: loopStart.trim() })}
+                problem={r.loopStart && seconds(r.loopStart) === null ? 'seconds or m:ss, e.g. 1:05' : undefined}
+                hint="the muted loop on the square. seconds or m:ss. empty = from about a third in."
+              />
+              <Field
+                label="loop end"
+                value={r.loopEnd}
+                placeholder="auto"
+                inputMode="decimal"
+                onChange={(loopEnd) => setItem(i, { loopEnd: loopEnd.trim() })}
+                problem={
+                  r.loopEnd && seconds(r.loopEnd) === null
+                    ? 'seconds or m:ss, e.g. 1:17'
+                    : seconds(r.loopEnd) !== null && seconds(r.loopStart) !== null && seconds(r.loopEnd)! <= seconds(r.loopStart)!
+                      ? 'end has to be after the start.'
+                      : undefined
+                }
+                hint="empty = 12 seconds after the start."
+              />
+            </Pair>
           </Card>
         ))}
-        <button type="button" className="btn-line justify-self-start" onClick={() => setList([...list, { title: '', artist: '', url: '', cover: '' }])}>
+        <button type="button" className="btn-line justify-self-start" onClick={() => setList([...list, { title: '', artist: '', url: '', cover: '', loopStart: '', loopEnd: '' }])}>
           + add release
         </button>
       </Group>
