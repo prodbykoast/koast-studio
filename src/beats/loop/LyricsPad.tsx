@@ -331,8 +331,12 @@ function Notepad({ beat, onClose, transport = false }: { beat: Beat; onClose: ()
           if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
           setScrolls((n) => n + 1)
         }}
-        spellCheck
+        // no iOS typing aids: inline next-word predictions sit exactly where the ghost rhymes go
+        spellCheck={false}
+        autoCorrect="off"
+        autoComplete="off"
         autoCapitalize="off"
+        {...{ writingsuggestions: 'false' }}
         placeholder="start writing..."
         className="lyrics-area"
         data-testid="lyrics-input"
