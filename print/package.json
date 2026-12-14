@@ -1,0 +1,18 @@
+{
+  "name": "koast-print",
+  "version": "1.0.0",
+  "description": "koast.studio print drafts: flyers + business cards",
+  "scripts": {
+    "prep": "python3 src/prep.py",
+    "build": "node build.cjs",
+    "qc": "python3 qc.py"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@fontsource/inter-tight": "^5.3.1",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "qrcode": "^1.5.4"
+  },
+  "private": true
+}
