@@ -137,7 +137,7 @@ function PhoneTiles({ releases, loop }: { releases: Release[]; loop: boolean }) 
               </LoopCover>
             ) : (
               <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label={`${label} (opens in a new tab)`} className="frame clean relative block h-full w-full">
-                {r.cover ? <img draggable={false} src={r.cover} alt="" width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" /> : null}
+                {r.cover ? <img draggable={false} src={r.cover} alt={`${label} cover art`} width={1080} height={1080} loading="lazy" className="h-full w-full object-cover" /> : null}
                 {overlay}
               </a>
             )}

@@ -71,7 +71,7 @@ function KitCard({ kit }: { kit: Kit }) {
     <li>
       <Link to={kitPath(kit)} className="kit-card group block">
         <span className="frame clean block aspect-square w-full">
-          <KitCover src={kit.cover} lazy />
+          <KitCover src={kit.cover} lazy alt={`${nameOf(kit)} cover art`} />
         </span>
         <span className="mt-3 flex items-baseline justify-between gap-3">
           <span className="min-w-0 truncate text-lg leading-tight font-extrabold tracking-[-0.02em] lowercase sm:text-xl">{nameOf(kit)}</span>
@@ -136,7 +136,7 @@ function FeaturedKit({ kit, n }: { kit: Kit; n: number }) {
     <section aria-labelledby={titleId} data-reveal className="feat-kit grid grid-cols-[minmax(0,44%)_minmax(0,1fr)] items-end gap-x-4 gap-y-5 border-t border-line pt-5 sm:gap-x-6 md:grid-cols-12 md:items-start md:gap-x-10 md:pt-8">
       <a href={kit.href} target="_blank" rel="noopener noreferrer" aria-label={ctaOf(kit)} className="block md:col-span-5 md:row-span-2">
         <span className="frame clean block aspect-square w-full">
-          <KitCover src={kit.cover} lazy />
+          <KitCover src={kit.cover} alt={`${nameOf(kit)} cover art`} priority />
         </span>
       </a>
       <div className="min-w-0 md:col-span-7">
@@ -185,16 +185,17 @@ function CreditCover({ cover, kit }: { cover: string; kit: Kit | null }) {
 /* Kit artwork. A dropped request (flaky mobile data) retries once with a cache-busting URL; if that
    fails too, or there is no image, the frame stays a clean ink tile, never a broken-image icon.
    Covers sit in fixed square frames, so the 1200 size hint can't shift layout whatever the file is. */
-function KitCover({ src, lazy }: { src: string; lazy?: boolean }) {
+function KitCover({ src, lazy, alt = '', priority }: { src: string; lazy?: boolean; alt?: string; priority?: boolean }) {
   const [tries, setTries] = useState(0)
   if (!src || tries > 1) return <span aria-hidden="true" className="block h-full w-full bg-ink-3" data-cover-failed />
   return (
     <img draggable={false}
       src={tries ? `${src}${src.includes('?') ? '&' : '?'}r=1` : src}
-      alt=""
+      alt={alt}
       width={1200}
       height={1200}
       loading={lazy ? 'lazy' : undefined}
+      fetchPriority={priority ? 'high' : undefined}
       decoding="async"
       onError={() => setTries((t) => t + 1)}
       className="h-full w-full object-cover"

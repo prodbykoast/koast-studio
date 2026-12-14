@@ -23,6 +23,9 @@ export function usePageMeta(page: PageMeta | null) {
   const description = page?.description
   const path = page?.path
   const noindex = page?.noindex ?? false
+  const image = page?.image ?? OG_IMAGE
+  const imageAlt = page?.imageAlt ?? 'koast.studio logo'
+  const ogType = page?.ogType ?? 'website'
   useEffect(() => {
     if (!title || !description || !path) return
     const url = `${SITE}${path === '/' ? '/' : path}`
@@ -31,7 +34,10 @@ export function usePageMeta(page: PageMeta | null) {
     meta('property', 'og:title', share ?? title)
     meta('property', 'og:description', description)
     meta('property', 'og:url', url)
-    meta('property', 'og:image', OG_IMAGE)
+    meta('property', 'og:type', ogType)
+    meta('property', 'og:image', image)
+    meta('property', 'og:image:alt', imageAlt)
+    meta('name', 'twitter:image', image)
     meta('name', 'twitter:title', share ?? title)
     meta('name', 'twitter:description', description)
     const canonical = tag('link[rel="canonical"]', () => Object.assign(document.createElement('link'), { rel: 'canonical' }))
@@ -45,5 +51,5 @@ export function usePageMeta(page: PageMeta | null) {
       m.dataset.page = ''
       document.head.appendChild(m)
     } else if (!noindex) robots?.remove()
-  }, [title, share, description, path, noindex])
+  }, [title, share, description, path, noindex, image, imageAlt, ogType])
 }

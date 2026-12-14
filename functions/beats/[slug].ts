@@ -11,6 +11,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params, w
   const url = new URL(request.url)
   const raw = String(params.slug ?? '')
   const slug = raw.toLowerCase().replace(/\.html$/, '')
+  if (!slug) return Response.redirect(new URL(`/beats${url.search}`, url.origin).toString(), 301)
   // one URL per beat: /beats/ALL-FOR-ME and /beats/all-for-me.html go to /beats/all-for-me
   if (raw !== slug) return Response.redirect(new URL(`/beats/${slug}${url.search}`, url.origin).toString(), 301)
   const tpl = await env.ASSETS.fetch(new URL('/beats', url.origin))
@@ -33,7 +34,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params, w
     const slugs = slugMap(beats)
     const canonical = slugs.get(beat.id)!
     if (canonical !== slug) return Response.redirect(new URL(`/beats/${canonical}`, url.origin).toString(), 301)
-    return html(renderHead(template, beatMeta(beat, canonical), { graphs: [beatGraph(beat, canonical)], extra: embedBeat({ slug: canonical, beat, related: related(beat, beats, 5).map((r) => ({ slug: slugs.get(r.id), beat: r })) }) }), 200, source)
+    return html(renderHead(template, beatMeta(beat, canonical), { graphs: [beatGraph(beat, canonical)], preloadImage: beat.artwork || undefined, extra: embedBeat({ slug: canonical, beat, related: related(beat, beats, 5).map((r) => ({ slug: slugs.get(r.id), beat: r })) }) }), 200, source)
   } catch (e) {
     // no catalog at all: hand over the built page (prerendered at deploy) or the app shell
     console.warn('[beats/slug] catalog unavailable', e)

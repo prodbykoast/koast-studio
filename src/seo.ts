@@ -13,6 +13,8 @@ import { splitTitle } from './beats/format.ts'
 
 export const SITE = 'https://koast.studio'
 export const OG_IMAGE = `${SITE}/og-image.png`
+/** absolute URL for a site path; an admin-set full URL stays as it is */
+const abs = (u: string) => (/^https?:\/\//i.test(u) ? u : `${SITE}${u.startsWith('/') ? '' : '/'}${u}`)
 
 export type PageMeta = {
   path: string
@@ -113,7 +115,7 @@ export function siteGraph(content: SiteContent = DEFAULTS) {
         '@id': PERSON_ID,
         name: 'Koast',
         url: `${SITE}/`,
-        image: `${SITE}${content.about.photo.src}`,
+        image: abs(content.about.photo.src),
         jobTitle: 'Music Producer',
         description: 'Music producer, songwriter, and engineer from San Jose, California, based in Los Angeles.',
         homeLocation: { '@type': 'Place', name: 'Los Angeles, California' },
@@ -137,7 +139,7 @@ export function kitGraph(k: Kit) {
         name: k.name.trim().toUpperCase(),
         category: k.type.trim(),
         description: k.description.join(' '),
-        image: `${SITE}${k.cover}`,
+        ...(k.cover ? { image: abs(k.cover) } : {}),
         url: `${SITE}${m.path}`,
         brand: { '@id': `${SITE}/#makewavs` },
         ...(Number.isFinite(price) && k.href

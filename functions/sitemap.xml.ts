@@ -20,7 +20,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     // no catalog: fall back to the built sitemap, which has the beats from deploy time
     return env.ASSETS.fetch(new URL('/sitemap.xml', origin))
   }
-  const today = new Date().toISOString().slice(0, 10)
   const pages = [
     { path: PAGES.home.path, prio: '1.0' },
     { path: PAGES.beats.path, prio: '0.9' },
@@ -32,7 +31,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     { path: PAGES.contact.path, prio: '0.7' },
   ] as { path: string; prio: string; lastmod?: string }[]
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages
-    .map((p) => `  <url><loc>${SITE}${p.path}</loc><lastmod>${p.lastmod ?? today}</lastmod><priority>${p.prio}</priority></url>`)
+    .map((p) => `  <url><loc>${SITE}${p.path}</loc>${p.lastmod ? `<lastmod>${p.lastmod}</lastmod>` : ''}<priority>${p.prio}</priority></url>`)
     .join('\n')}\n</urlset>\n`
   return new Response(xml, { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } })
 }
