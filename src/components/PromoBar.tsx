@@ -44,8 +44,8 @@ export default function PromoBar({ text }: { text: string }) {
 
   return (
     <div ref={barRef} className="promo-bar" role="note" aria-label={text}>
-      <div aria-hidden="true" className="promo-track py-2 text-xs font-bold lowercase" style={{ ['--promo-dur' as string]: `${dur}s` }}>
-        {still ? <span className="whitespace-nowrap px-5">{text}</span> : [...half(0), ...half(1)]}
+      <div aria-hidden="true" className="promo-track t-label py-2.5 text-ink" style={{ ['--promo-dur' as string]: `${dur}s` }}>
+        {still ? <span className="px-5 text-center">{text}</span> : [...half(0), ...half(1)]}
       </div>
     </div>
   )
