@@ -8,6 +8,7 @@ import Music from './pages/Music.tsx'
 import About from './pages/About.tsx'
 import Contact from './pages/Contact.tsx'
 import NotFound from './pages/NotFound.tsx'
+import Privacy from './pages/Privacy.tsx'
 
 // Hidden admin (not linked anywhere). Own chunk so the public bundle stays the same size.
 const Admin = lazy(() => import('./admin/Admin.tsx'))
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/music" element={<Music />} />
         <Route path="/about" element={<About />} />
         <Route path="/contact" element={<Contact />} />
+        <Route path="/privacy" element={<Privacy />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

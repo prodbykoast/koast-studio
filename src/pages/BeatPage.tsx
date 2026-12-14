@@ -9,6 +9,7 @@ import { cleanBeat, EMPTY, toParams } from '../beats/filters.ts'
 import { priceOf, splitTitle } from '../beats/format.ts'
 import { useCatalog } from '../beats/useCatalog.ts'
 import { useCart } from '../cart/CartContext.tsx'
+import { fetchLicenses, formatMoney } from '../cart/api.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
@@ -109,6 +110,8 @@ function BeatHero({ beat }: { beat: Beat }) {
   const facts = [beat.bpm ? `${Math.round(beat.bpm)} bpm` : null, beat.key].filter(Boolean).join(' · ')
   const [isPlaying, setPlaying] = useState(false)
   const onApi = useCallback((api: DeckApi) => setPlaying(api.playing), [])
+  const bulk = useContent().beats.bulkDeals.trim()
+  const wav = useWavPrice(beat.id)
 
   return (
     <section
@@ -128,9 +131,17 @@ function BeatHero({ beat }: { beat: Beat }) {
           {name}
         </h1>
         {type && <p className="t-small mt-2 text-mute md:mt-3 md:text-base">{type}</p>}
-        <p className="mt-2 font-bold tabular-nums md:mt-3 md:text-lg">
-          <span className="t-small mr-1.5 font-normal text-mute">from</span>
-          {price}
+        <p className="mt-2 flex flex-wrap items-baseline gap-x-3 font-bold tabular-nums md:mt-3 md:text-lg">
+          <span className="whitespace-nowrap">
+            <span className="t-small mr-1.5 font-normal text-mute">from</span>
+            {price}
+          </span>
+          {wav && (
+            <span className="whitespace-nowrap">
+              <span className="t-small mr-1.5 font-normal text-mute">wav</span>
+              {wav}
+            </span>
+          )}
         </p>
       </div>
 
@@ -146,6 +157,7 @@ function BeatHero({ beat }: { beat: Beat }) {
         >
           buy · from {price}
         </button>
+        {bulk && <p className="t-small mt-2.5 text-center text-mute lowercase">{bulk}</p>}
         <LyricsPad beat={beat} />
 
         {beat.tags.length > 0 && (
@@ -163,6 +175,25 @@ function BeatHero({ beat }: { beat: Beat }) {
       </div>
     </section>
   )
+}
+
+/** This beat's live WAV lease price from BeatStars, or null (no WAV lease, or the lookup failed). */
+function useWavPrice(id: string) {
+  const [wav, setWav] = useState<{ id: string; text: string } | null>(null)
+  useEffect(() => {
+    let alive = true
+    fetchLicenses(id).then(
+      ({ licenses }) => {
+        const l = licenses.find((x) => /\bwav\b/i.test(x.title) && !x.exclusive && !x.offerOnly && x.price !== null)
+        if (alive) setWav(l?.price != null ? { id, text: formatMoney({ amount: l.price, currency: 'USD' }) } : null)
+      },
+      () => alive && setWav(null),
+    )
+    return () => {
+      alive = false
+    }
+  }, [id])
+  return wav?.id === id ? wav.text : null
 }
 
 function RelatedList({ beats, slugs, storeUrl }: { beats: Beat[]; slugs: Map<string, string>; storeUrl: string }) {

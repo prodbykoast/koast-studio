@@ -66,6 +66,11 @@ export const PAGES = {
     title: 'Contact Koast | Collaborations, Custom Beats & Mixing',
     description: "contact koast's team for collaborations, custom production, mixing, licensing, placements and other inquiries.",
   },
+  privacy: {
+    path: '/privacy',
+    title: 'Privacy | koast.studio',
+    description: 'what koast.studio collects and why: analytics and ad tags, the beatstars cart, the contact form and what stays on your device.',
+  },
   notFound: { path: '/404', title: 'Not Found | koast.studio', description: 'This page does not exist on koast.studio.', noindex: true },
 } satisfies Record<string, PageMeta>
 

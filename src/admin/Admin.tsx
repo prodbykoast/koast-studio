@@ -6,6 +6,7 @@ import { useCatalog } from '../beats/useCatalog.ts'
 import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError, type Message } from './api.ts'
 import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
+import { ID_FORMAT } from '../analytics.ts'
 
 type Status = 'checking' | 'locked' | 'open' | 'unavailable'
 
@@ -1053,6 +1054,23 @@ function SettingsEditor({ value, onChange }: { value: SiteContent['settings']; o
           )
         })}
       </Group>
+      <Group title="tracking" hint="paste the IDs from each dashboard. empty = that tag never loads. listed on the privacy page.">
+        <Field label="google analytics 4 id" value={value.ga4Id} placeholder="G-…" onChange={(ga4Id) => onChange({ ...value, ga4Id: ga4Id.trim() })} problem={badId('ga4Id', value.ga4Id, 'starts with G-')} />
+        <Field label="meta pixel id" value={value.metaPixelId} inputMode="decimal" onChange={(metaPixelId) => onChange({ ...value, metaPixelId: metaPixelId.trim() })} problem={badId('metaPixelId', value.metaPixelId, 'numbers only')} />
+        <Field label="google ads tag id" value={value.googleAdsId} placeholder="AW-…" onChange={(googleAdsId) => onChange({ ...value, googleAdsId: googleAdsId.trim() })} problem={badId('googleAdsId', value.googleAdsId, 'starts with AW-')} />
+        <Field
+          label="google ads checkout conversion label"
+          value={value.googleAdsCheckoutLabel}
+          onChange={(googleAdsCheckoutLabel) => onChange({ ...value, googleAdsCheckoutLabel: googleAdsCheckoutLabel.trim() })}
+          problem={badId('googleAdsCheckoutLabel', value.googleAdsCheckoutLabel, 'letters, numbers, - and _ only')}
+          hint="optional. the part after the slash in send_to. fires on checkout click."
+        />
+      </Group>
     </>
   )
+}
+
+/** An ID that won't load: say so (the site ignores it until it's fixed). */
+function badId(key: keyof typeof ID_FORMAT, v: string, rule: string) {
+  return v.trim() && !ID_FORMAT[key].test(v.trim()) ? `not a valid id (${rule}), so it won't load.` : undefined
 }

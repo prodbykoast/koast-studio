@@ -4,6 +4,7 @@ import Artwork from '../beats/Artwork.tsx'
 import { splitTitle } from '../beats/format.ts'
 import { errorRef, fetchLicenses, formatMoney, licenseTitle, type CartItem, type License } from './api.ts'
 import { useCart } from './CartContext.tsx'
+import { trackAddToCart, trackBuyLink, trackCheckout } from '../analytics.ts'
 
 /* Bottom sheet on phones, right-hand drawer on desktop: the same shell (and motion) as the filters. */
 function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode }) {
@@ -109,6 +110,7 @@ export function LicensePicker() {
     setAddErr(null)
     try {
       await add(itemId, l.id)
+      trackAddToCart({ id: beat.id, name, license: l.title, price: l.price })
       // the button inverts to "added ✓" for a beat, then the cart opens
       setBusy(null)
       setAdded(l.id)
@@ -123,7 +125,7 @@ export function LicensePicker() {
   }
 
   const fallback = (
-    <a href={beatUrl} target="_blank" rel="noopener noreferrer" className="btn-solid mt-5 w-full">
+    <a href={beatUrl} target="_blank" rel="noopener noreferrer" className="btn-solid mt-5 w-full" onClick={() => trackBuyLink({ id: beat.id, name })}>
       buy on beatstars ↗
     </a>
   )
@@ -254,6 +256,7 @@ export function CartDrawer() {
   const onCheckout = async () => {
     setGoing(true)
     setErr(null)
+    trackCheckout(cart.items.map((i) => ({ id: i.itemId, name: i.title, price: (i.salePrice ?? i.price)?.amount ?? null })))
     try {
       await checkout()
     } catch (e) {

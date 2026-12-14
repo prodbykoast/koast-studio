@@ -26,7 +26,15 @@ export type SiteContent = {
   sounds: { kits: Kit[]; credits: Credit[] }
   about: { bio: string[]; photo: Photo & { caption: string }; stats: Stat[]; sync: SyncLogos; workedWith: string[]; geniusUrl: string }
   contact: { email: string; socials: Social[] }
-  settings: { favicon: string; footerSocials: FooterSocial[] }
+  settings: {
+    favicon: string
+    footerSocials: FooterSocial[]
+    /** tracking IDs, all empty = no tags load (src/analytics.ts) */
+    ga4Id: string
+    metaPixelId: string
+    googleAdsId: string
+    googleAdsCheckoutLabel: string
+  }
 }
 
 export type SectionKey = keyof SiteContent
@@ -196,7 +204,7 @@ export const DEFAULTS: SiteContent = {
     ],
   },
   contact: { email: '', socials: SOCIALS },
-  settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })) },
+  settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })), ga4Id: '', metaPixelId: '', googleAdsId: '', googleAdsCheckoutLabel: '' },
 }
 
 export function beatstarsUrl(storeId: string) {

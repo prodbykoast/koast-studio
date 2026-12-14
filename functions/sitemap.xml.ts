@@ -29,6 +29,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     { path: PAGES.music.path, prio: '0.7' },
     { path: PAGES.about.path, prio: '0.7' },
     { path: PAGES.contact.path, prio: '0.7' },
+    { path: PAGES.privacy.path, prio: '0.3' },
   ] as { path: string; prio: string; lastmod?: string }[]
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages
     .map((p) => `  <url><loc>${SITE}${p.path}</loc>${p.lastmod ? `<lastmod>${p.lastmod}</lastmod>` : ''}<priority>${p.prio}</priority></url>`)

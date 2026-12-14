@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import Header from './Header.tsx'
 import Footer from './Footer.tsx'
 import Grain from './Grain.tsx'
+import Analytics from './Analytics.tsx'
 import { useReveal } from '../motion/useReveal.ts'
 import { CartProvider } from '../cart/CartContext.tsx'
 import NowPlaying from '../beats/NowPlaying.tsx'
@@ -29,6 +30,7 @@ export default function Layout() {
     <CartProvider>
     {/* one player for the whole visit: it sits above the routes, so navigating never restarts it */}
     <PlayerProvider>
+    <Analytics />
     <div className="flex min-h-dvh flex-col">
       <a
         href="#main"

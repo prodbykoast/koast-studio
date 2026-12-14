@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { NAV } from '../links.ts'
 import { useContent } from '../content/ContentContext.tsx'
 
@@ -39,6 +39,9 @@ export default function Footer() {
       </div>
       <div className="t-small mt-14 flex flex-wrap justify-between gap-x-6 gap-y-2 border-t border-line pt-6 text-dim lowercase">
         <p>© {new Date().getFullYear()} koast.studio</p>
+        <Link to="/privacy" className="link-quiet text-dim">
+          privacy
+        </Link>
       </div>
     </footer>
   )

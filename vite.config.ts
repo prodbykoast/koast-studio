@@ -74,6 +74,7 @@ function seo(): Plugin {
         { file: 'music.html', page: PAGES.music, graphs: [musicGraph()] },
         { file: 'about.html', page: PAGES.about },
         { file: 'contact.html', page: PAGES.contact },
+        { file: 'privacy.html', page: PAGES.privacy },
       ]
       for (const r of routes) out(r.file, renderHead(template, r.page, r))
       // any URL with no file: a real 404 (noindex) instead of the home page with status 200.
@@ -81,7 +82,7 @@ function seo(): Plugin {
       out('404.html', renderHead(template, PAGES.notFound))
 
       // lastmod only where it's known (a beat's release date): a build date on every page is noise
-      const prio = (p: string) => (p === '/' ? '1.0' : p === '/beats' ? '0.9' : p.startsWith('/beats/') ? '0.8' : p.startsWith('/sounds/') ? '0.6' : '0.7')
+      const prio = (p: string) => (p === '/' ? '1.0' : p === '/beats' ? '0.9' : p.startsWith('/beats/') ? '0.8' : p.startsWith('/sounds/') ? '0.6' : p === '/privacy' ? '0.3' : '0.7')
       out(
         'sitemap.xml',
         `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes

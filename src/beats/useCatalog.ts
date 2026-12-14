@@ -87,6 +87,11 @@ export function loadCatalog(retry = false): Promise<Catalog> {
   return pending
 }
 
+/** The catalog if it has already loaded this visit, else null (never fetches). */
+export function loadedCatalog(): Catalog | null {
+  return settled
+}
+
 type State = { status: 'loading' } | { status: 'ready'; catalog: Catalog } | { status: 'failed' }
 
 export function useCatalog(attempt = 0): State {
