@@ -109,7 +109,6 @@ function BeatHero({ beat }: { beat: Beat }) {
   const facts = [beat.bpm ? `${Math.round(beat.bpm)} bpm` : null, beat.key].filter(Boolean).join(' · ')
   const [isPlaying, setPlaying] = useState(false)
   const onApi = useCallback((api: DeckApi) => setPlaying(api.playing), [])
-  const bulk = useContent().beats.bulkDeals.trim()
 
   return (
     <section
@@ -149,7 +148,6 @@ function BeatHero({ beat }: { beat: Beat }) {
         >
           buy · from {price}
         </button>
-        {bulk && <BulkDeal text={bulk} />}
         <LyricsPad beat={beat} />
 
         {beat.tags.length > 0 && (
@@ -166,26 +164,6 @@ function BeatHero({ beat }: { beat: Beat }) {
 
       </div>
     </section>
-  )
-}
-
-/* The bulk-deal line as a small pill centred under the buy button. Text is admin-editable; when it
-   has a "label: deals" shape the two halves never break mid-phrase, so a narrow phone wraps it
-   cleanly at the colon instead of mid-sentence. */
-function BulkDeal({ text }: { text: string }) {
-  const i = text.indexOf(':')
-  const parts = i > 0 && i < text.length - 1 ? [text.slice(0, i + 1), text.slice(i + 1).trim()] : [text]
-  return (
-    <p className="mt-3 flex justify-center">
-      <span className="bulk-pill inline-flex max-w-full flex-wrap items-center justify-center gap-x-1 rounded-2xl border px-3 py-1.5 text-center text-xs leading-snug lowercase">
-        <span aria-hidden="true" className="bulk-pill-dot mr-1 inline-block size-1.5 shrink-0 rounded-full" />
-        {parts.map((t) => (
-          <span key={t} className={parts.length > 1 ? 'whitespace-nowrap' : undefined}>
-            {t}
-          </span>
-        ))}
-      </span>
-    </p>
   )
 }
 

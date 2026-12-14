@@ -247,8 +247,10 @@ export function CartDrawer() {
     setErr(null)
     try {
       await remove(item.itemId)
+      return true
     } catch (e) {
       setErr({ kind: 'remove', ref: errorRef(e) })
+      return false
     } finally {
       setRemoving(null)
     }
@@ -348,36 +350,235 @@ export function CartDrawer() {
   )
 }
 
-function CartRow({ item, busy, disabled, onRemove }: { item: CartItem; busy: boolean; disabled: boolean; onRemove: () => void }) {
+/* ---- swipe to remove ----
+   Pointer events + touch-action: pan-y. The browser owns vertical scrolling (and cancels the pointer when it
+   takes it), so a vertical scroll never drags a row sideways; once we lock horizontal, the row only moves on X. */
+
+const ACTION_W = 88 // revealed "remove" width
+const LOCK = 8 // px of travel before deciding the axis
+
+/** Critically-damped-ish spring on one number. Interruptible: a new target keeps the current velocity. */
+function useSpring(apply: (x: number) => void) {
+  const s = useRef({ x: 0, v: 0, to: 0, raf: 0, done: undefined as undefined | (() => void) })
+  const stop = () => {
+    cancelAnimationFrame(s.current.raf)
+    s.current.raf = 0
+  }
+  const set = (x: number) => {
+    stop()
+    s.current.x = x
+    s.current.v = 0
+    apply(x)
+  }
+  const to = (target: number, velocity = s.current.v, done?: () => void) => {
+    stop()
+    const st = s.current
+    st.to = target
+    st.v = velocity
+    st.done = done
+    let last = performance.now()
+    const k = 420
+    const c = 40 // ~critical for k=420 (2*sqrt(k) ≈ 41): no wobble, no lag
+    const tick = (now: number) => {
+      const dt = Math.min(0.032, (now - last) / 1000)
+      last = now
+      const a = -k * (st.x - st.to) - c * st.v
+      st.v += a * dt
+      st.x += st.v * dt
+      if (Math.abs(st.x - st.to) < 0.4 && Math.abs(st.v) < 8) {
+        st.x = st.to
+        st.v = 0
+        st.raf = 0
+        apply(st.x)
+        st.done?.()
+        return
+      }
+      apply(st.x)
+      st.raf = requestAnimationFrame(tick)
+    }
+    st.raf = requestAnimationFrame(tick)
+  }
+  useEffect(() => stop, [])
+  return { set, to, get: () => s.current.x, setV: (v: number) => (s.current.v = v) }
+}
+
+function CartRow({ item, busy, disabled, onRemove }: { item: CartItem; busy: boolean; disabled: boolean; onRemove: () => Promise<boolean> }) {
   const { name } = splitTitle(item.title)
   const sale = item.salePrice && item.price && item.salePrice.amount < item.price.amount ? item.salePrice : null
+  const liRef = useRef<HTMLLIElement>(null)
+  const fgRef = useRef<HTMLDivElement>(null)
+  const bgRef = useRef<HTMLDivElement>(null)
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [gone, setGone] = useState(false)
+
+  const paint = (x: number) => {
+    if (fgRef.current) fgRef.current.style.transform = x ? `translate3d(${x}px,0,0)` : ''
+    if (bgRef.current) bgRef.current.style.visibility = x < -0.5 ? 'visible' : 'hidden'
+    // the label rides the row's edge once the swipe goes past the reveal width
+    if (labelRef.current) labelRef.current.style.transform = `translate3d(${Math.min(0, x + ACTION_W)}px,0,0)`
+  }
+  const spring = useSpring(paint)
+  const g = useRef({ id: -1, x0: 0, y0: 0, start: 0, axis: '' as '' | 'x' | 'y', moved: false, samples: [] as { t: number; x: number }[] })
+
+  const width = () => fgRef.current?.offsetWidth ?? 360
+  const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const collapse = (open: boolean) => {
+    const li = liRef.current
+    if (!li) return
+    if (!open) {
+      li.style.height = `${li.offsetHeight}px`
+      void li.offsetHeight
+      li.style.transition = reduce() ? 'none' : 'height 240ms cubic-bezier(0.22,1,0.36,1)'
+      li.style.height = '0px'
+    } else {
+      const h = li.scrollHeight
+      li.style.transition = reduce() ? 'none' : 'height 240ms cubic-bezier(0.22,1,0.36,1)'
+      li.style.height = `${h}px`
+      const clear = () => {
+        li.style.height = ''
+        li.style.transition = ''
+      }
+      if (reduce()) clear()
+      else li.addEventListener('transitionend', clear, { once: true })
+    }
+  }
+
+  const commit = (velocity = 0) => {
+    setGone(true)
+    const done = async () => {
+      collapse(false)
+      const ok = await onRemove()
+      if (!ok) {
+        // BeatStars said no: bring the row back exactly where it was
+        setGone(false)
+        collapse(true)
+        spring.to(0, 0)
+      }
+    }
+    if (reduce()) {
+      spring.set(-width())
+      done()
+    } else spring.to(-width() - 24, Math.min(velocity, -1400), done)
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (disabled || gone || (e.pointerType === 'mouse' && e.button !== 0)) return
+    const s = g.current
+    s.id = e.pointerId
+    s.x0 = e.clientX - spring.get()
+    s.y0 = e.clientY
+    s.start = spring.get()
+    s.axis = ''
+    s.moved = false
+    s.samples = [{ t: e.timeStamp, x: e.clientX }]
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    const s = g.current
+    if (e.pointerId !== s.id) return
+    const dx = e.clientX - s.x0 - s.start
+    const dy = e.clientY - s.y0
+    if (!s.axis) {
+      if (Math.abs(dx) < LOCK && Math.abs(dy) < LOCK) return
+      s.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      if (s.axis === 'y') return
+      s.x0 = e.clientX - s.start // no jump: start tracking from here
+      fgRef.current?.setPointerCapture(e.pointerId)
+      spring.set(s.start)
+    }
+    if (s.axis !== 'x') return
+    s.moved = true
+    let x = e.clientX - s.x0
+    const w = width()
+    if (x > 0) x = x * 0.25 // rubber band to the right: nothing lives there
+    else if (x < -w) x = -w + (x + w) * 0.25
+    spring.set(x)
+    s.samples.push({ t: e.timeStamp, x: e.clientX })
+    if (s.samples.length > 6) s.samples.shift()
+  }
+  const end = (e: React.PointerEvent, cancelled: boolean) => {
+    const s = g.current
+    if (e.pointerId !== s.id) return
+    s.id = -1
+    if (s.axis !== 'x') return
+    const a = s.samples[0]
+    const b = s.samples[s.samples.length - 1]
+    const v = b.t > a.t ? ((b.x - a.x) / (b.t - a.t)) * 1000 : 0 // px/s
+    spring.setV(v)
+    const x = spring.get()
+    const w = width()
+    if (!cancelled && (x < -w * 0.55 || (x < -ACTION_W && v < -1100))) commit(v)
+    else if (!cancelled && (x < -ACTION_W / 2 || v < -500) && v < 300) spring.to(-ACTION_W, v)
+    else spring.to(0, v)
+  }
+  // a drag is not a tap; a tap on an open row closes it instead of hitting what's under the finger
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (g.current.moved) {
+      g.current.moved = false
+      e.preventDefault()
+      e.stopPropagation()
+    } else if (spring.get() < -1) {
+      e.preventDefault()
+      e.stopPropagation()
+      spring.to(0)
+    }
+  }
+
+  useEffect(() => {
+    if (disabled && !gone && spring.get() !== 0) spring.to(0)
+  }, [disabled]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <li className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line py-3">
-      <Artwork src={item.artwork} className="size-12" />
-      <div className="min-w-0">
-        <p className="truncate font-bold text-bone" title={item.title}>
-          {name}
-        </p>
-        <p className="t-small truncate text-mute lowercase">{licenseTitle(item.contractId)}</p>
-        <button type="button" onClick={onRemove} disabled={disabled} className="t-small mt-1 min-h-8 text-dim lowercase underline-offset-4 hover:text-bone hover:underline disabled:opacity-40" aria-label={`remove ${name} from cart`}>
-          {busy ? 'removing…' : 'remove'}
+    <li ref={liRef} className="relative overflow-hidden" aria-hidden={gone || undefined}>
+      <div ref={bgRef} className="absolute inset-0 flex justify-end bg-bone" style={{ visibility: 'hidden' }}>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => commit()}
+          className="flex h-full w-[88px] items-center justify-center text-sm font-bold text-ink lowercase"
+        >
+          <span ref={labelRef} className="block">
+            remove
+          </span>
         </button>
       </div>
-      <p className="text-right tabular-nums">
-        {item.free || sale?.amount === 0 ? (
-          <>
-            <span className="t-small block text-dim line-through">{formatMoney(item.price)}</span>
-            <span className="font-bold text-bone lowercase">free</span>
-          </>
-        ) : sale ? (
-          <>
-            <span className="t-small block text-dim line-through">{formatMoney(item.price)}</span>
-            <span className="font-bold text-bone">{formatMoney(sale)}</span>
-          </>
-        ) : (
-          <span className="font-bold text-bone">{formatMoney(item.price)}</span>
-        )}
-      </p>
+      <div
+        ref={fgRef}
+        className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line bg-ink-3 py-3 select-none"
+        style={{ touchAction: 'pan-y' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => end(e, false)}
+        onPointerCancel={(e) => end(e, true)}
+        onClickCapture={onClickCapture}
+      >
+        <Artwork src={item.artwork} className="size-12" />
+        <div className="min-w-0">
+          <p className="truncate font-bold text-bone" title={item.title}>
+            {name}
+          </p>
+          <p className="t-small truncate text-mute lowercase">{licenseTitle(item.contractId)}</p>
+          <button type="button" onClick={() => onRemove()} disabled={disabled} className="t-small mt-1 min-h-8 text-dim lowercase underline-offset-4 hover:text-bone hover:underline disabled:opacity-40" aria-label={`remove ${name} from cart`}>
+            {busy ? 'removing…' : 'remove'}
+          </button>
+        </div>
+        <p className="text-right tabular-nums">
+          {item.free || sale?.amount === 0 ? (
+            <>
+              <span className="t-small block text-dim line-through">{formatMoney(item.price)}</span>
+              <span className="font-bold text-bone lowercase">free</span>
+            </>
+          ) : sale ? (
+            <>
+              <span className="t-small block text-dim line-through">{formatMoney(item.price)}</span>
+              <span className="font-bold text-bone">{formatMoney(sale)}</span>
+            </>
+          ) : (
+            <span className="font-bold text-bone">{formatMoney(item.price)}</span>
+          )}
+        </p>
+      </div>
     </li>
   )
 }

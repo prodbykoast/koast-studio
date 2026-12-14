@@ -133,6 +133,34 @@
 }
 
 @layer components {
+  /* /beats announcement marquee: a cream strip, two identical halves sliding left by exactly one
+     half, so the loop point is invisible. Duration is set from the measured width (constant px/s). */
+  .promo-bar {
+    background: var(--color-bone);
+    color: var(--color-ink);
+    overflow: hidden;
+    contain: paint;
+  }
+  .promo-track {
+    display: flex;
+    width: max-content;
+    animation: promo-scroll var(--promo-dur, 30s) linear infinite;
+    will-change: transform;
+  }
+  .promo-bar:hover .promo-track {
+    animation-play-state: paused;
+  }
+  @keyframes promo-scroll {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(-50%, 0, 0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .promo-track {
+      animation: none;
+      width: auto;
+      justify-content: center;
+    }
+  }
   .gutter {
     padding-inline: max(var(--gutter), env(safe-area-inset-left));
   }
@@ -712,14 +740,6 @@ textarea.field-line {
 }
 .chip[aria-pressed="true"] .chip-n {
   color: color-mix(in srgb, var(--color-ink) 60%, transparent);
-}
-.bulk-pill {
-  border-color: var(--color-line);
-  color: var(--color-bone);
-  background: color-mix(in srgb, var(--color-bone) 4%, transparent);
-}
-.bulk-pill-dot {
-  background: var(--color-bone);
 }
 .chip:disabled {
   opacity: 0.35;

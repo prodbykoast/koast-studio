@@ -1,5 +1,6 @@
 import BeatGrid from '../beats/BeatGrid.tsx'
 import PageHead from '../components/PageHead.tsx'
+import PromoBar from '../components/PromoBar.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { usePageMeta } from '../usePageMeta.ts'
@@ -14,7 +15,11 @@ export default function Beats() {
   const { setStoreUrl } = useCart()
   useEffect(() => setStoreUrl(STORE_URL), [STORE_URL, setStoreUrl])
 
+  const deal = beats.bulkDeals.trim()
+
   return (
+    <>
+    {deal && <PromoBar text={deal} />}
     <div className="gutter page">
       <PageHead title="beats." />
 
@@ -42,6 +47,7 @@ export default function Beats() {
         </div>
       </section>
     </div>
+    </>
   )
 }
 
