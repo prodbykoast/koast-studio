@@ -713,6 +713,14 @@ textarea.field-line {
 .chip[aria-pressed="true"] .chip-n {
   color: color-mix(in srgb, var(--color-ink) 60%, transparent);
 }
+.bulk-pill {
+  border-color: var(--color-line);
+  color: var(--color-bone);
+  background: color-mix(in srgb, var(--color-bone) 4%, transparent);
+}
+.bulk-pill-dot {
+  background: var(--color-bone);
+}
 .chip:disabled {
   opacity: 0.35;
   cursor: not-allowed;

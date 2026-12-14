@@ -9,7 +9,6 @@ import { cleanBeat, EMPTY, toParams } from '../beats/filters.ts'
 import { priceOf, splitTitle } from '../beats/format.ts'
 import { useCatalog } from '../beats/useCatalog.ts'
 import { useCart } from '../cart/CartContext.tsx'
-import { fetchLicenses, formatMoney } from '../cart/api.ts'
 import { useContent } from '../content/ContentContext.tsx'
 import { beatstarsUrl } from '../content/defaults.ts'
 import { gsap, ScrollTrigger, useGSAP } from '../motion/gsap.ts'
@@ -111,7 +110,6 @@ function BeatHero({ beat }: { beat: Beat }) {
   const [isPlaying, setPlaying] = useState(false)
   const onApi = useCallback((api: DeckApi) => setPlaying(api.playing), [])
   const bulk = useContent().beats.bulkDeals.trim()
-  const wav = useWavPrice(beat.id)
 
   return (
     <section
@@ -136,12 +134,6 @@ function BeatHero({ beat }: { beat: Beat }) {
             <span className="t-small mr-1.5 font-normal text-mute">from</span>
             {price}
           </span>
-          {wav && (
-            <span className="whitespace-nowrap">
-              <span className="t-small mr-1.5 font-normal text-mute">wav</span>
-              {wav}
-            </span>
-          )}
         </p>
       </div>
 
@@ -157,7 +149,7 @@ function BeatHero({ beat }: { beat: Beat }) {
         >
           buy · from {price}
         </button>
-        {bulk && <p className="t-small mt-2.5 text-center text-mute lowercase">{bulk}</p>}
+        {bulk && <BulkDeal text={bulk} />}
         <LyricsPad beat={beat} />
 
         {beat.tags.length > 0 && (
@@ -177,23 +169,24 @@ function BeatHero({ beat }: { beat: Beat }) {
   )
 }
 
-/** This beat's live WAV lease price from BeatStars, or null (no WAV lease, or the lookup failed). */
-function useWavPrice(id: string) {
-  const [wav, setWav] = useState<{ id: string; text: string } | null>(null)
-  useEffect(() => {
-    let alive = true
-    fetchLicenses(id).then(
-      ({ licenses }) => {
-        const l = licenses.find((x) => /\bwav\b/i.test(x.title) && !x.exclusive && !x.offerOnly && x.price !== null)
-        if (alive) setWav(l?.price != null ? { id, text: formatMoney({ amount: l.price, currency: 'USD' }) } : null)
-      },
-      () => alive && setWav(null),
-    )
-    return () => {
-      alive = false
-    }
-  }, [id])
-  return wav?.id === id ? wav.text : null
+/* The bulk-deal line as a small pill centred under the buy button. Text is admin-editable; when it
+   has a "label: deals" shape the two halves never break mid-phrase, so a narrow phone wraps it
+   cleanly at the colon instead of mid-sentence. */
+function BulkDeal({ text }: { text: string }) {
+  const i = text.indexOf(':')
+  const parts = i > 0 && i < text.length - 1 ? [text.slice(0, i + 1), text.slice(i + 1).trim()] : [text]
+  return (
+    <p className="mt-3 flex justify-center">
+      <span className="bulk-pill inline-flex max-w-full flex-wrap items-center justify-center gap-x-1 rounded-2xl border px-3 py-1.5 text-center text-xs leading-snug lowercase">
+        <span aria-hidden="true" className="bulk-pill-dot mr-1 inline-block size-1.5 shrink-0 rounded-full" />
+        {parts.map((t) => (
+          <span key={t} className={parts.length > 1 ? 'whitespace-nowrap' : undefined}>
+            {t}
+          </span>
+        ))}
+      </span>
+    </p>
+  )
 }
 
 function RelatedList({ beats, slugs, storeUrl }: { beats: Beat[]; slugs: Map<string, string>; storeUrl: string }) {
