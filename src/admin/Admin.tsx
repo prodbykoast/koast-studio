@@ -7,6 +7,7 @@ import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError, type Message } from './api.ts'
 import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
 import { ID_FORMAT } from '../analytics.ts'
+import Sales from './Sales.tsx'
 
 type Status = 'checking' | 'locked' | 'open' | 'unavailable'
 
@@ -125,9 +126,10 @@ type SaveState = { state: 'idle' | 'saving' | 'saved' | 'error'; msg?: string }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const TITLES: Record<SectionKey, string> = { home: 'home', beats: 'beats', music: 'music', sounds: 'sounds', about: 'about', contact: 'contact', settings: 'settings' }
-type Tab = SectionKey | 'messages'
+type Tab = SectionKey | 'messages' | 'sales'
+const isSectionTab = (t: Tab): t is SectionKey => t !== 'messages' && t !== 'sales'
 // the order of the tabs (site order, then the inbox, then settings)
-const TABS: Tab[] = ['home', 'beats', 'sounds', 'music', 'about', 'contact', 'messages', 'settings']
+const TABS: Tab[] = ['home', 'beats', 'sounds', 'music', 'about', 'contact', 'messages', 'sales', 'settings']
 const isTab = (v: string): v is Tab => (TABS as string[]).includes(v)
 const tabFromHash = (): Tab => {
   const h = window.location.hash.replace(/^#/, '')
@@ -219,7 +221,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   // ctrl / cmd + s saves the open section
   const saveRef = useRef<() => void>(() => {})
   saveRef.current = () => {
-    if (active !== 'messages' && dirty.includes(active) && saves[active]?.state !== 'saving') save(active)
+    if (isSectionTab(active) && dirty.includes(active) && saves[active]?.state !== 'saving') save(active)
   }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -257,8 +259,8 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
             {TABS.map((t) => (
               <li key={t}>
                 <a href={`#${t}`} data-tab-link={t} aria-current={active === t ? 'page' : undefined} className="admin-tab" onClick={(e) => (e.preventDefault(), go(t))}>
-                  {t === 'messages' ? 'messages' : TITLES[t]}
-                  {t !== 'messages' && dirty.includes(t) && (
+                  {isSectionTab(t) ? TITLES[t] : t}
+                  {isSectionTab(t) && dirty.includes(t) && (
                     <>
                       <span aria-hidden="true" className="admin-dot" />
                       <span className="sr-only">(unsaved changes)</span>
@@ -297,6 +299,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
           <ContactEditor value={draft.contact} onChange={set('contact')} />
         </Section>
         <Messages hidden={active !== 'messages'} onExpired={onExpired} onUnread={setUnread} />
+        <Sales hidden={active !== 'sales'} onExpired={onExpired} />
         <Section {...props('settings')}>
           <SettingsEditor value={draft.settings} onChange={set('settings')} />
         </Section>

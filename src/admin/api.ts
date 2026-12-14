@@ -2,9 +2,12 @@
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** Per-field messages from a 422 (invalid input). */
+  fields: Record<string, string>
+  constructor(status: number, message: string, fields: Record<string, string> = {}) {
     super(message)
     this.status = status
+    this.fields = fields
   }
 }
 
@@ -20,8 +23,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     // e.g. `npm run dev` / static hosting without Functions answers with index.html
     throw new ApiError(res.status === 200 ? 501 : res.status, 'admin api not available here. functions are not running (use wrangler pages dev or the deployed site).')
   }
-  const data = (await res.json()) as T & { error?: string }
-  if (!res.ok) throw new ApiError(res.status, data.error ?? `request failed (${res.status})`)
+  const data = (await res.json()) as T & { error?: string; fields?: Record<string, string> }
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `request failed (${res.status})`, data.fields ?? {})
   return data
 }
 
@@ -56,5 +59,96 @@ export const api = {
     form.append('kind', kind)
     form.append('file', file)
     return call<{ ok: true; url: string }>('/api/admin/upload', { method: 'POST', body: form })
+  },
+}
+
+/* ---- direct sales (admin > sales) ---- */
+
+export type SalesConfig = { db: boolean; bucket: boolean; links: boolean; email: boolean; stripe: boolean; webhook: boolean }
+export type SaleStatus = 'draft' | 'awaiting_payment' | 'paid' | 'cancelled' | 'refunded' | 'disputed'
+export type SaleSummary = {
+  id: string
+  order: string
+  created_at: string
+  customer_name: string
+  customer_email: string
+  beat_title: string
+  license_name: string
+  amount: string
+  method_label: string
+  status: SaleStatus
+  access: 'open' | 'revoked' | 'closed'
+}
+export type Sale = SaleSummary & {
+  beat_ref: string | null
+  license_type: string
+  license_version: number
+  license_terms: string
+  custom_terms: string
+  notes: string
+  amount_cents: number
+  payment_method: string
+  payment_ref: string
+  paid_at: string | null
+  stripe_link_id: string | null
+  email_count: number
+  email_sent_at: string | null
+  email_error: string | null
+  download_url: string | null
+  payment_url: string | null
+  warnings: string[]
+}
+export type SaleFile = { id: string; kind: string; filename: string; size: number; status: 'uploading' | 'ready'; downloads: number; last_download_at: string | null; created_at: string }
+export type SaleEvent = { at: string; type: string; detail: string }
+export type SaleDetail = { sale: Sale; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null } }
+export type LicenseTemplate = { type: string; name: string; body: string; version: number; updated_at: string | null; builtIn: boolean }
+export type NewSale = {
+  customer_name: string
+  customer_email: string
+  beat_title: string
+  beat_ref: string
+  license_type: string
+  amount: string
+  payment_method: string
+  custom_terms: string
+  notes: string
+}
+
+const jsonInit = (method: string, data: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+const S = '/api/admin/sales'
+
+export const salesApi = {
+  list: (q: string) => call<{ config: SalesConfig; sales: SaleSummary[] }>(`${S}${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  create: (v: NewSale) => call<SaleDetail>(S, jsonInit('POST', v)),
+  get: (id: string) => call<SaleDetail>(`${S}/${id}`),
+  patch: (id: string, v: { customer_email?: string; notes?: string }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
+  action: (id: string, action: 'record-payment' | 'stripe-link' | 'resend' | 'new-link' | 'revoke' | 'cancel', data: unknown = {}) =>
+    call<SaleDetail>(`${S}/${id}/${action}`, jsonInit('POST', data)),
+  licenses: () => call<{ templates: LicenseTemplate[] }>(`${S}/licenses`),
+  saveLicense: (type: string, name: string, body: string) => call<{ templates: LicenseTemplate[] }>(`${S}/licenses/${type}`, jsonInit('PUT', { name, body })),
+  deleteFile: (id: string, fid: string) => call<{ ok: true }>(`${S}/${id}/files/${fid}`, { method: 'DELETE' }),
+
+  /** Chunked upload: start, send each part (raw bytes), then complete. onProgress gets 0..1. */
+  upload: async (id: string, file: File, onProgress: (p: number) => void) => {
+    const start = await call<{ file: { id: string }; partSize: number; parts: number }>(`${S}/${id}/files`, jsonInit('POST', { filename: file.name, size: file.size }))
+    const fid = start.file.id
+    const parts: { partNumber: number; etag: string }[] = []
+    try {
+      for (let n = 1; n <= start.parts; n++) {
+        const blob = file.slice((n - 1) * start.partSize, Math.min(file.size, n * start.partSize))
+        const r = await call<{ partNumber: number; etag: string }>(`${S}/${id}/files/${fid}/parts/${n}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: blob,
+        })
+        parts.push({ partNumber: r.partNumber, etag: r.etag })
+        onProgress(n / start.parts)
+      }
+      await call<{ ok: true }>(`${S}/${id}/files/${fid}/complete`, jsonInit('POST', { parts }))
+    } catch (e) {
+      // leave nothing half-uploaded behind (the server already dropped it if the type check failed)
+      await call(`${S}/${id}/files/${fid}`, { method: 'DELETE' }).catch(() => undefined)
+      throw e
+    }
   },
 }
