@@ -13,6 +13,7 @@ EXPECT = {
     'flyer-b-letter': 'https://koast.studio/beats?utm_source=flyer&utm_medium=print',
     'business-card': 'https://koast.studio/beats?utm_source=card&utm_medium=print',
 }
+for k in list(EXPECT): EXPECT[k + '-v2'] = EXPECT[k]
 fails = 0
 TMP = tempfile.mkdtemp()
 
@@ -71,7 +72,7 @@ for pdf in sorted(glob.glob('out/*.pdf')):
     for i, page in enumerate(doc):
         pix = page.get_pixmap(dpi=200)
         img = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, pix.n)[:, :, :3].copy()
-        if name == 'business-card' and i == 0:
+        if name.startswith('business-card') and i == 0:
             txt = decode(img)[0]
             print(('PASS ' if not txt else 'FAIL ') + f'{name} pdf p{i+1}: front has no QR')
             continue
@@ -82,7 +83,7 @@ for pdf in sorted(glob.glob('out/*.pdf')):
             print(f'      printed code ≈ {side_in:.2f} in square (no quiet zone) -> scans from ~{side_in * 10:.0f} in away; page {page.rect.width/72:.3f} x {page.rect.height/72:.3f} in')
         # 2) phone-style shots of the same page
         if pts is None: continue
-        hi = cv2.resize(np.array(Image.open(f'out/{name}{"-back" if name == "business-card" else ""}-300dpi.png').convert('RGB')), None, fx=1, fy=1)
+        hi = cv2.resize(np.array(Image.open(f'out/{name}{"-back" if name.startswith("business-card") else ""}-300dpi.png').convert('RGB')), None, fx=1, fy=1)
         _, _, pts300 = decode(hi)
         for k, (label, frame, px, ang, blur) in enumerate([
             ('close, sharp', 1.6, 1080, 0.03, 0.8),

@@ -1,3 +1,11 @@
+PASS business-card-v2 pdf p1: front has no QR
+PASS business-card-v2 pdf p2 @200dpi (whole page): zxing ok, jsqr ok
+      printed code ≈ 1.54 in square (no quiet zone) -> scans from ~15 in away; page 3.750 x 2.250 in
+PASS business-card-v2 phone sim 1 (close, sharp): zxing ok, jsqr ok
+PASS business-card-v2 phone sim 2 (arm length, tilted): zxing ok, jsqr ok
+PASS business-card-v2 phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
+PASS business-card-v2 phone sim 4 (far + soft focus): zxing ok, jsqr ok
+PASS business-card-v2 phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
 PASS business-card pdf p1: front has no QR
 PASS business-card pdf p2 @200dpi (whole page): zxing ok, jsqr ok
       printed code ≈ 1.31 in square (no quiet zone) -> scans from ~13 in away; page 3.750 x 2.250 in
@@ -6,6 +14,13 @@ PASS business-card phone sim 2 (arm length, tilted): zxing ok, jsqr ok
 PASS business-card phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
 PASS business-card phone sim 4 (far + soft focus): zxing ok, jsqr ok
 PASS business-card phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 pdf p1 @200dpi (whole page): zxing ok, jsqr ok
+      printed code ≈ 3.46 in square (no quiet zone) -> scans from ~35 in away; page 8.750 x 11.250 in
+PASS flyer-a-letter-v2 phone sim 1 (close, sharp): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 phone sim 2 (arm length, tilted): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 phone sim 4 (far + soft focus): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
 PASS flyer-a-letter pdf p1 @200dpi (whole page): zxing ok, jsqr ok
       printed code ≈ 2.38 in square (no quiet zone) -> scans from ~24 in away; page 8.750 x 11.250 in
 PASS flyer-a-letter phone sim 1 (close, sharp): zxing ok, jsqr ok
@@ -13,6 +28,13 @@ PASS flyer-a-letter phone sim 2 (arm length, tilted): zxing ok, jsqr ok
 PASS flyer-a-letter phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
 PASS flyer-a-letter phone sim 4 (far + soft focus): zxing ok, jsqr ok
 PASS flyer-a-letter phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
+PASS flyer-b-letter-v2 pdf p1 @200dpi (whole page): zxing ok, jsqr ok
+      printed code ≈ 3.14 in square (no quiet zone) -> scans from ~31 in away; page 8.750 x 11.250 in
+PASS flyer-b-letter-v2 phone sim 1 (close, sharp): zxing ok, jsqr ok
+PASS flyer-b-letter-v2 phone sim 2 (arm length, tilted): zxing ok, jsqr ok
+PASS flyer-b-letter-v2 phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
+PASS flyer-b-letter-v2 phone sim 4 (far + soft focus): zxing ok, jsqr ok
+PASS flyer-b-letter-v2 phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
 PASS flyer-b-letter pdf p1 @200dpi (whole page): zxing ok, jsqr ok
       printed code ≈ 2.38 in square (no quiet zone) -> scans from ~24 in away; page 8.750 x 11.250 in
 PASS flyer-b-letter phone sim 1 (close, sharp): zxing ok, jsqr ok
@@ -21,6 +43,9 @@ PASS flyer-b-letter phone sim 3 (far, code ~1/4 of frame): zxing ok, jsqr ok
 PASS flyer-b-letter phone sim 4 (far + soft focus): zxing ok, jsqr ok
 PASS flyer-b-letter phone sim 5 (low-res preview 640px): zxing ok, jsqr ok
 PASS business-card png 300dpi (whole page): zxing ok, jsqr ok
+PASS business-card-v2 png 300dpi (whole page): zxing ok, jsqr ok
 PASS flyer-a-letter png 300dpi (whole page): zxing ok, jsqr ok
+PASS flyer-a-letter-v2 png 300dpi (whole page): zxing ok, jsqr ok
 PASS flyer-b-letter png 300dpi (whole page): zxing ok, jsqr n/a (whole page)
+PASS flyer-b-letter-v2 png 300dpi (whole page): zxing ok, jsqr n/a (whole page)
 ALL PASS

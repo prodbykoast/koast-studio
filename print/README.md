@@ -31,3 +31,24 @@ python3 qc.py         # QR decode check (ZXing + jsQR, PDF + phone-style shots)
 ```
 
 Photo on flyer A / card front: @jxgior (credited on flyer A). Flyer B portrait: frame from the site's background video.
+
+## v2 (bolder, black / white / cream only)
+
+v1 files above are unchanged. v2 has no red or other accent; the only colors are black `#000000`, cream `#efe7d6` and white.
+
+| file | what |
+|---|---|
+| `out/flyer-a-letter-v2.pdf` | black. Big halftone face, warped bubble "koast", tiny editorial column, 4.3 in QR panel |
+| `out/flyer-b-letter-v2.pdf` | cream. Photo band splits "koast / beats", portrait strip down the left, ~4.3 in QR panel |
+| `out/business-card-v2.pdf` | 2 pages. Front: portrait strip + oversized name. Back: torn cream scrap with contact, 1.92 in flat QR |
+| `out/*-v2-300dpi.png`, `out/preview/*-v2*.png` | same as v1 |
+
+Same sizes, bleed and QR targets as v1. QR codes sit on flat panels with no grain or tears.
+
+```bash
+python3 src/prep-v2.py   # v2 halftone textures (src/img/v2-*.png)
+node build-v2.cjs        # v2 PDFs, PNGs, previews
+python3 qc.py            # checks v1 and v2
+```
+
+Display font: Bagel Fat One (SIL OFL), embedded. Flyer A face and strip frames a/c come from the site's background video; band and frames b/d/e use the @jxgior studio photo (credited on flyer B).
