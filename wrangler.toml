@@ -21,3 +21,10 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "MEDIA_BUCKET"
 bucket_name = "koast-studio-media"
+
+# Direct sales (admin > sales): purchased files. PRIVATE: no public URL, no custom domain. Files are only
+# served by functions/d/[token]/[file].ts after the payment check. Create it before deploying this config
+# (docs/direct-sales.md). Never put sale files in MEDIA_BUCKET: /media/* is public.
+[[r2_buckets]]
+binding = "DELIVERIES_BUCKET"
+bucket_name = "koast-studio-deliveries"

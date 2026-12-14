@@ -1,5 +1,6 @@
 // Contact form: validation, rate limit, storage and email (Resend). Server-only: the destination
 // address lives here and in the admin-saved contact section, and is never sent to the browser.
+import { sendResend } from './email'
 
 export const DEFAULT_CONTACT_TO = 'koastmgmt@gmail.com'
 export const FROM = 'koast.studio <contact@koast.studio>'
@@ -45,22 +46,17 @@ export async function destination(db: D1Database | undefined): Promise<string> {
 }
 
 /** Send through Resend. Returns null on success, else a short error. */
-export async function sendEmail(key: string, to: string, m: ContactInput): Promise<string | null> {
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: FROM,
-        to: [to],
-        reply_to: m.email,
-        subject: `koast.studio: message from ${m.name}`.slice(0, 200),
-        text: `${m.message}\n\n${m.name}\n${m.email}\n\nsent from the contact form on koast.studio. reply to answer ${m.name} directly.`,
-      }),
-    })
-    if (res.ok) return null
-    return `resend ${res.status}: ${(await res.text()).slice(0, 200)}`
-  } catch (e) {
-    return `resend unreachable: ${String(e).slice(0, 200)}`
-  }
+export async function sendEmail(key: string, to: string, m: ContactInput, base?: string): Promise<string | null> {
+  const { error } = await sendResend(
+    key,
+    {
+      from: FROM,
+      to,
+      replyTo: m.email,
+      subject: `koast.studio: message from ${m.name}`,
+      text: `${m.message}\n\n${m.name}\n${m.email}\n\nsent from the contact form on koast.studio. reply to answer ${m.name} directly.`,
+    },
+    base,
+  )
+  return error
 }

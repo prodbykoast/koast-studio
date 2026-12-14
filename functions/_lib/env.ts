@@ -4,6 +4,16 @@ export interface Env {
   ADMIN_PASSWORD?: string
   /** Resend API key: when set, contact messages are also emailed. */
   RESEND_API_KEY?: string
+  /** Direct sales (admin > sales, docs/direct-sales.md). Private bucket for purchased files. */
+  DELIVERIES_BUCKET?: R2Bucket
+  /** Secret that download links are derived from (HMAC). Rotating it replaces every link on the next resend. */
+  DELIVERY_LINK_SECRET?: string
+  /** Stripe restricted key (Products, Prices, Payment Links: write) and the webhook signing secret. */
+  STRIPE_SECRET_KEY?: string
+  STRIPE_WEBHOOK_SECRET?: string
+  /** Tests only: point Stripe / Resend calls at a local mock. Ignored unless it is a localhost URL. */
+  STRIPE_API_BASE?: string
+  RESEND_API_BASE?: string
   /** Pages static assets (the built site), for rendering pages from the built HTML. */
   ASSETS: Fetcher
 }

@@ -59,7 +59,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   let emailError: string | null = 'RESEND_API_KEY not set'
   if (env.RESEND_API_KEY) {
-    emailError = await sendEmail(env.RESEND_API_KEY, await destination(env.DB), value)
+    emailError = await sendEmail(env.RESEND_API_KEY, await destination(env.DB), value, env.RESEND_API_BASE)
     if (env.DB && id != null) {
       await env.DB.prepare('UPDATE contact_messages SET emailed = ?1, email_error = ?2 WHERE id = ?3').bind(emailError ? 0 : 1, emailError, id).run().catch(() => {})
     }

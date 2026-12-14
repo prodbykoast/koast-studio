@@ -1,0 +1,335 @@
+// Direct sales / beat delivery: shared server logic (admin API, Stripe webhook, download pages).
+// Docs: docs/direct-sales.md
+import { destination } from './contact'
+import { localBase, sendResend } from './email'
+import type { Env } from './env'
+import { deliveryEmail } from './sales-render'
+
+export const DELIVERY_FROM = 'koast <deliveries@koast.studio>'
+
+export const MANUAL_METHODS = ['free', 'apple_pay', 'zelle', 'venmo', 'other'] as const
+export const METHODS = [...MANUAL_METHODS, 'stripe'] as const
+export type Method = (typeof METHODS)[number]
+export const METHOD_LABEL: Record<Method, string> = { free: 'Free', apple_pay: 'Apple Pay', zelle: 'Zelle', venmo: 'Venmo', other: 'Other', stripe: 'Stripe' }
+export const isMethod = (v: unknown): v is Method => typeof v === 'string' && (METHODS as readonly string[]).includes(v)
+export const isManual = (v: unknown): v is (typeof MANUAL_METHODS)[number] => typeof v === 'string' && (MANUAL_METHODS as readonly string[]).includes(v)
+
+export type Status = 'draft' | 'awaiting_payment' | 'paid' | 'cancelled' | 'refunded' | 'disputed'
+
+export type SaleRow = {
+  id: string
+  created_at: string
+  updated_at: string
+  customer_name: string
+  customer_email: string
+  beat_title: string
+  beat_ref: string | null
+  beat_key: string
+  license_type: string
+  license_name: string
+  license_version: number
+  license_terms: string
+  custom_terms: string
+  notes: string
+  amount_cents: number
+  currency: string
+  payment_method: Method
+  payment_ref: string
+  status: Status
+  paid_at: string | null
+  closed_at: string | null
+  stripe_price_id: string | null
+  stripe_link_id: string | null
+  stripe_link_url: string | null
+  stripe_session_id: string | null
+  stripe_payment_intent: string | null
+  token_version: number
+  token_hash: string | null
+  access_revoked_at: string | null
+  email_count: number
+  email_attempts: number
+  email_sent_at: string | null
+  email_error: string | null
+}
+
+export type FileRow = {
+  id: string
+  sale_id: string
+  kind: string
+  filename: string
+  ext: string
+  size: number
+  content_type: string
+  r2_key: string
+  upload_id: string | null
+  part_size: number
+  checked: number
+  status: 'uploading' | 'ready'
+  created_at: string
+  downloads: number
+  last_download_at: string | null
+}
+
+export const nowIso = () => new Date().toISOString()
+
+export function newId(prefix: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  return prefix + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Short order number shown to the customer: KS-XXXXXXXX. */
+export const orderNumber = (id: string) => `KS-${id.replace(/^s_/, '').slice(0, 8).toUpperCase()}`
+
+export function money(cents: number, currency = 'usd'): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() }).format(cents / 100)
+}
+
+export function longDate(iso: string): string {
+  const d = new Date(iso)
+  return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(d)
+}
+
+/** Same beat = same BeatStars id if given, else the same title (case / spacing ignored). */
+export function beatKey(title: string, ref: string | null | undefined): string {
+  const r = (ref ?? '').trim().toLowerCase()
+  if (r) return `ref:${r}`
+  return `title:${title.trim().toLowerCase().replace(/\s+/g, ' ')}`
+}
+
+/* ---- download links: token = HMAC(DELIVERY_LINK_SECRET, sale id + version); only its SHA-256 is stored ---- */
+
+const enc = new TextEncoder()
+
+function b64url(bytes: Uint8Array): string {
+  let s = ''
+  for (const b of bytes) s += String.fromCharCode(b)
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export async function sha256Hex(s: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function hmacBytes(key: string, data: string): Promise<Uint8Array> {
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(data)))
+}
+
+/** 32-byte token, base64url (43 chars). Deterministic per (secret, sale, version) so a resend can rebuild the same link. */
+export async function tokenFor(secret: string, saleId: string, version: number): Promise<string> {
+  return b64url(await hmacBytes(secret, `koast-delivery:${saleId}:${version}`))
+}
+
+export const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
+
+export const deliveryUrl = (origin: string, token: string) => `${origin}/d/${token}`
+
+/** Replace the sale's link with a new one (version + 1). The old token's hash is overwritten, so the old link dies. */
+export async function issueToken(db: D1Database, secret: string, sale: Pick<SaleRow, 'id' | 'token_version'>): Promise<string> {
+  const version = sale.token_version + 1
+  const token = await tokenFor(secret, sale.id, version)
+  const r = await db
+    .prepare('UPDATE sales SET token_version = ?1, token_hash = ?2, access_revoked_at = NULL, updated_at = ?3 WHERE id = ?4 AND token_version = ?5')
+    .bind(version, await sha256Hex(token), nowIso(), sale.id, sale.token_version)
+    .run()
+  if (!r.meta.changes) throw new Error('link changed at the same time, try again')
+  return token
+}
+
+/** The current link for a paid sale. If the secret was rotated, the stored hash no longer matches: issue a fresh link. */
+export async function currentToken(db: D1Database, secret: string, sale: SaleRow): Promise<string> {
+  if (sale.token_version > 0 && sale.token_hash) {
+    const token = await tokenFor(secret, sale.id, sale.token_version)
+    if ((await sha256Hex(token)) === sale.token_hash) return token
+    await logEvent(db, sale.id, 'link_replaced', 'link secret changed: a new link was made, the old one no longer works')
+  }
+  return issueToken(db, secret, sale)
+}
+
+export async function saleByToken(db: D1Database, token: string): Promise<SaleRow | null> {
+  if (!TOKEN_RE.test(token)) return null
+  return db.prepare('SELECT * FROM sales WHERE token_hash = ?1').bind(await sha256Hex(token)).first<SaleRow>()
+}
+
+/** Files are released only while the sale is paid and its access isn't revoked. */
+export const canDownload = (s: SaleRow | null): s is SaleRow => !!s && s.status === 'paid' && !s.access_revoked_at && s.token_version > 0
+/** Paid and not revoked (a link may still need to be made, e.g. after a failed delivery step). */
+export const isOpen = (s: SaleRow): boolean => s.status === 'paid' && !s.access_revoked_at
+
+export const accessOf = (s: SaleRow): 'open' | 'revoked' | 'closed' => (s.status === 'paid' ? (s.access_revoked_at ? 'revoked' : 'open') : 'closed')
+
+/* ---- events ---- */
+
+export async function logEvent(db: D1Database, saleId: string, type: string, detail = ''): Promise<void> {
+  await db.prepare('INSERT INTO sale_events (sale_id, at, type, detail) VALUES (?1, ?2, ?3, ?4)').bind(saleId, nowIso(), type, detail.slice(0, 1000)).run()
+}
+
+export const getSale = (db: D1Database, id: string) => db.prepare('SELECT * FROM sales WHERE id = ?1').bind(id).first<SaleRow>()
+
+export async function readyFiles(db: D1Database, saleId: string): Promise<FileRow[]> {
+  const { results } = await db.prepare("SELECT * FROM sale_files WHERE sale_id = ?1 AND status = 'ready' ORDER BY created_at, id").bind(saleId).all<FileRow>()
+  return results ?? []
+}
+
+/** Other live exclusive sales of the same beat (draft and closed sales don't count). */
+export async function exclusiveConflicts(db: D1Database, key: string, exceptId?: string): Promise<Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at'>[]> {
+  const { results } = await db
+    .prepare("SELECT id, status, customer_name, created_at FROM sales WHERE beat_key = ?1 AND license_type = 'exclusive' AND status IN ('awaiting_payment','paid','disputed') AND id != ?2 ORDER BY created_at")
+    .bind(key, exceptId ?? '')
+    .all<Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at'>>()
+  return results ?? []
+}
+
+/* ---- what is configured ---- */
+
+export function salesConfig(env: Env) {
+  return {
+    db: !!env.DB,
+    bucket: !!env.DELIVERIES_BUCKET,
+    links: !!env.DELIVERY_LINK_SECRET && env.DELIVERY_LINK_SECRET.length >= 32,
+    email: !!env.RESEND_API_KEY,
+    stripe: !!env.STRIPE_SECRET_KEY,
+    webhook: !!env.STRIPE_WEBHOOK_SECRET,
+  }
+}
+
+/* ---- delivery email ---- */
+
+/**
+ * Send the receipt + download link + license. Each attempt gets its own number (email_attempts) and a Resend
+ * idempotency key built from it, so a retried request can't send the same attempt twice.
+ */
+export async function sendDelivery(env: Env, db: D1Database, saleId: string, origin: string, reason: 'delivery' | 'resend'): Promise<{ ok: boolean; error: string | null; url: string | null }> {
+  const sale = await getSale(db, saleId)
+  if (!sale || !isOpen(sale)) return { ok: false, error: 'sale is not paid or access is revoked', url: null }
+  if (!env.DELIVERY_LINK_SECRET) return { ok: false, error: 'DELIVERY_LINK_SECRET not set', url: null }
+  const token = await currentToken(db, env.DELIVERY_LINK_SECRET, sale)
+  const url = deliveryUrl(origin, token)
+  if (!env.RESEND_API_KEY) {
+    const error = 'RESEND_API_KEY not set: email not sent. share the download link yourself.'
+    await db.prepare('UPDATE sales SET email_error = ?1, updated_at = ?2 WHERE id = ?3').bind(error, nowIso(), sale.id).run()
+    await logEvent(db, sale.id, 'email_skipped', error)
+    return { ok: false, error, url }
+  }
+
+  const attempt = await db
+    .prepare('UPDATE sales SET email_attempts = email_attempts + 1, updated_at = ?1 WHERE id = ?2 RETURNING email_attempts')
+    .bind(nowIso(), sale.id)
+    .first<{ email_attempts: number }>()
+  const n = attempt?.email_attempts ?? sale.email_attempts + 1
+  const files = await readyFiles(db, sale.id)
+  const mail = deliveryEmail({ sale, files, url, origin })
+  const { error } = await sendResend(
+    env.RESEND_API_KEY,
+    {
+      from: DELIVERY_FROM,
+      to: sale.customer_email,
+      replyTo: await destination(db),
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+      idempotencyKey: `koast-sale-${sale.id}-email-${n}`,
+    },
+    env.RESEND_API_BASE,
+  )
+  if (error) {
+    await db.prepare('UPDATE sales SET email_error = ?1, updated_at = ?2 WHERE id = ?3').bind(error, nowIso(), sale.id).run()
+    await logEvent(db, sale.id, 'email_failed', error)
+    return { ok: false, error, url }
+  }
+  const at = nowIso()
+  await db.prepare('UPDATE sales SET email_count = email_count + 1, email_sent_at = ?1, email_error = NULL, updated_at = ?1 WHERE id = ?2').bind(at, sale.id).run()
+  await logEvent(db, sale.id, reason === 'resend' ? 'email_resent' : 'email_sent', `to ${sale.customer_email}`)
+  return { ok: true, error: null, url }
+}
+
+/* ---- Stripe (plain REST, form-encoded) ---- */
+
+export class StripeError extends Error {}
+
+export async function stripe<T>(env: Env, method: 'GET' | 'POST', path: string, params: Record<string, string> = {}, idempotencyKey?: string): Promise<T> {
+  if (!env.STRIPE_SECRET_KEY) throw new StripeError('STRIPE_SECRET_KEY not set')
+  // No Stripe-Version pin: the account's default API version. Only long-stable fields are read.
+  const headers: Record<string, string> = { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` }
+  if (method === 'POST') headers['Content-Type'] = 'application/x-www-form-urlencoded'
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  let res: Response
+  try {
+    res = await fetch(`${localBase(env.STRIPE_API_BASE, 'https://api.stripe.com')}${path}`, {
+      method,
+      headers,
+      body: method === 'POST' ? new URLSearchParams(params).toString() : undefined,
+    })
+  } catch (e) {
+    throw new StripeError(`stripe unreachable: ${String(e).slice(0, 200)}`)
+  }
+  const data = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } }
+  if (!res.ok) throw new StripeError(`stripe ${res.status}: ${data.error?.message ?? 'request failed'}`.slice(0, 300))
+  return data
+}
+
+/**
+ * Stripe-Signature check: "t=<unix>,v1=<hex>[,v1=...]", HMAC-SHA256(secret, `${t}.${rawBody}`),
+ * timing-safe compare, and the timestamp must be within `tolerance` seconds.
+ */
+export async function verifyStripeSignature(header: string | null, raw: string, secret: string, tolerance = 300, now = Date.now() / 1000): Promise<boolean> {
+  if (!header) return false
+  let t = ''
+  const sigs: string[] = []
+  for (const part of header.split(',')) {
+    const [k, v] = part.split('=', 2).map((x) => x?.trim() ?? '')
+    if (k === 't') t = v
+    else if (k === 'v1' && /^[0-9a-f]{64}$/.test(v)) sigs.push(v)
+  }
+  const ts = Number(t)
+  if (!t || !Number.isFinite(ts) || !sigs.length || Math.abs(now - ts) > tolerance) return false
+  const expected = await hmacBytes(secret, `${t}.${raw}`)
+  let ok = false
+  for (const s of sigs) {
+    const got = new Uint8Array(s.match(/../g)!.map((h) => parseInt(h, 16)))
+    let diff = got.length ^ expected.length
+    for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ (got[i] ?? 0)
+    if (diff === 0) ok = true
+  }
+  return ok
+}
+
+/* ---- uploads: allow-list + magic bytes ---- */
+
+export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB
+export const PART_BYTES = 32 * 1024 * 1024 // 32 MB per request (Pages Functions take up to ~100 MB per request)
+
+export const FILE_TYPES: Record<string, { kind: string; type: string }> = {
+  mp3: { kind: 'mp3', type: 'audio/mpeg' },
+  wav: { kind: 'wav', type: 'audio/wav' },
+  zip: { kind: 'stems', type: 'application/zip' },
+  jpg: { kind: 'artwork', type: 'image/jpeg' },
+  jpeg: { kind: 'artwork', type: 'image/jpeg' },
+  png: { kind: 'artwork', type: 'image/png' },
+}
+
+export function sniffFile(head: Uint8Array, ext: string): boolean {
+  const s = (a: number, b: number) => String.fromCharCode(...head.slice(a, b))
+  switch (ext) {
+    case 'mp3':
+      return s(0, 3) === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0)
+    case 'wav':
+      return s(0, 4) === 'RIFF' && s(8, 12) === 'WAVE'
+    case 'zip':
+      return head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04
+    case 'jpg':
+    case 'jpeg':
+      return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff
+    case 'png':
+      return head[0] === 0x89 && s(1, 4) === 'PNG'
+    default:
+      return false
+  }
+}
+
+/** A safe display / download name: no paths, quotes or control characters. */
+export function cleanFilename(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  return base.replace(/[\u0000-\u001f\u007f"<>|*?:]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'file'
+}
