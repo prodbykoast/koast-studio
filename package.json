@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "snapshot:beats": "npx -y tsx scripts/snapshot-beats.ts"
+    "snapshot:beats": "npx -y tsx scripts/snapshot-beats.ts",
+    "test": "node --test 'tests/**/*.test.mjs'",
+    "test:sales": "npm run build && node --test tests/sales.e2e.test.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

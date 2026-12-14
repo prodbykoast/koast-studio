@@ -1,0 +1,141 @@
+# direct sales / beat delivery (/admin > sales)
+
+Sell a beat directly (outside BeatStars), get paid by Stripe link or record a manual / free payment, and deliver the files with a
+receipt and the license by email. Separate from the rest of the site: its own admin tab, its own tables, its own private bucket.
+
+## what it does
+
+- **New sale**: customer name + email, beat (title, optional BeatStars id), license (lease / unlimited / exclusive / sync / custom),
+  amount, payment method (Stripe, Apple Pay, Zelle, Venmo, Other, Free), custom terms (shown word for word), private notes.
+  The license text is filled in and **copied into the sale** at this moment. Editing a template later never changes a past sale.
+- **Files**: mp3, wav, zip (stems), jpg, png. Up to 2 GB each, uploaded in 32 MB parts straight into the private `DELIVERIES_BUCKET`.
+  Extension allow-list + the file's first bytes must match its type (a renamed file is rejected and nothing is kept).
+- **Get paid**
+  - Manual / free: "mark paid · send files" (optional payment reference, e.g. the Zelle confirmation). Releases at once.
+  - Stripe: "create stripe payment link" makes a one-use Stripe Payment Link (limit 1 completed payment). Copy, share sheet,
+    or "text it (imessage)" (prefilled `sms:` message). Files unlock only when Stripe's signed webhook says the checkout is paid
+    and the amount + currency match the sale. Visiting the success page unlocks nothing.
+- **Delivery**: one email (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management) with the
+  receipt, a "download your files" button, the full license and the custom terms. The button opens `/d/<token>`: receipt, files,
+  license. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not indexed).
+- **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link
+  off first; on a paid sale it stops downloads but moves no money), fix the customer email, notes, timeline of everything.
+- **History**: search by customer name or email (beat title too).
+- **Exclusive**: a second live exclusive of the same beat (same BeatStars id, or same title) is flagged on creation and on the sale.
+  After an exclusive is paid, the sale reminds you to take the beat down from BeatStars (not automatic).
+- **Stripe after the fact**: full refund -> `refunded`, chargeback opened -> `disputed` (downloads stop either way); chargeback won
+  -> `paid` again. Partial refunds are logged and keep access.
+- **Admin login** is now rate limited: 5 wrong passwords per IP per 15 minutes (table `admin_login_failures`).
+
+## how links stay safe
+
+- Token = HMAC-SHA256(`DELIVERY_LINK_SECRET`, sale id + link version): 32 bytes, base64url. Only its SHA-256 is stored.
+  Because it's derived, "resend" can rebuild the same link; "new link" bumps the version, which overwrites the stored hash.
+- Every page and file request re-checks: sale is `paid`, access not revoked, token hash matches, file belongs to the sale.
+  Anything else is the same 404 "link isn't active" page (an unpaid link reveals nothing).
+- Paid files live only in `DELIVERIES_BUCKET` under `sales/<saleId>/...`. The public `/media/*` route serves only `MEDIA_BUCKET`
+  keys under `video/`, `image/`, `favicon/`, so there's no path from `/media/*` to a sale file.
+- Links don't expire. 1-year retention is what the customer is told; nothing is deleted automatically (see "risks").
+
+## files
+
+| file | what |
+| --- | --- |
+| `migrations/0004_direct_sales.sql` | `sales`, `sale_files`, `sale_events`, `stripe_events`, `license_templates`, `admin_login_failures` (new tables only) |
+| `functions/api/admin/sales/[[path]].ts` | admin API (behind the existing admin login: `functions/api/admin/_middleware.ts`) |
+| `functions/api/stripe/webhook.ts` | Stripe webhook (signature check, idempotency, conditional status changes) |
+| `functions/d/[token].ts`, `functions/d/[token]/[file].ts` | customer download page + file downloads |
+| `functions/_lib/sales.ts`, `sales-render.ts`, `licenses.ts`, `email.ts` | shared logic, email + page HTML, license templates, Resend sender |
+| `src/admin/Sales.tsx` | the sales tab |
+| `tests/sales.e2e.test.mjs` | end-to-end tests (local runtime, mocked Stripe / Resend) |
+
+## tests
+
+```bash
+npm run test:sales
+```
+
+Builds, then runs the Functions in the local Cloudflare runtime (`wrangler pages dev`, local D1 + R2 in a temp folder). Stripe and
+Resend are mocked: `STRIPE_API_BASE` / `RESEND_API_BASE` point at a local server (the code ignores these unless they're a localhost
+URL, so they can't redirect production traffic). Webhooks are signed in the test exactly as Stripe signs them.
+
+## go-live checklist (in this order)
+
+Nothing below has been done. All of it is Cloudflare / Stripe / Resend dashboard or CLI work, from the repo root, logged in as
+the account that owns the `koast-studio` Pages project.
+
+1. **Ship the redesign first.** This feature is built on the `redesign` branch (the current admin). Production (`main`) doesn't have it.
+
+2. **Create the private bucket** (before deploying, or the deploy can fail on the missing binding):
+
+   ```bash
+   npx wrangler r2 bucket create koast-studio-deliveries
+   ```
+
+   Leave public access **off** (no r2.dev URL, no custom domain). The binding is already in `wrangler.toml`:
+   `DELIVERIES_BUCKET` -> `koast-studio-deliveries`.
+
+3. **Back up, then apply the migration to production D1** (additive: creates new tables only):
+
+   ```bash
+   npx wrangler d1 export koast-studio-content --remote --output koast-studio-content-backup.sql
+   ```
+
+   ```bash
+   npx wrangler d1 migrations apply koast-studio-content --remote
+   ```
+
+   It should list only `0004_direct_sales.sql` as new. If it also lists 0001-0003 (they were applied by hand before), that's
+   safe: every statement is `CREATE ... IF NOT EXISTS`. Keep the backup file out of git.
+
+4. **Secrets** (Pages project `koast-studio`, Production). Each one:
+
+   ```bash
+   npx wrangler pages secret put DELIVERY_LINK_SECRET --project-name koast-studio
+   ```
+
+   or dashboard: Workers & Pages > koast-studio > Settings > Variables and Secrets > Production > add (type: Secret).
+
+   | name | value | needed for |
+   | --- | --- | --- |
+   | `DELIVERY_LINK_SECRET` | random, 32+ chars, e.g. `openssl rand -base64 48`. Store it in a password manager. Changing it later replaces every link on the next resend (old links still work until then). | any sale |
+   | `RESEND_API_KEY` | Resend API key with sending access (already exists if the contact form emails today: check admin > messages for "email delivery is off") | delivery email |
+   | `STRIPE_SECRET_KEY` | Stripe **restricted** key (step 6) | Stripe links |
+   | `STRIPE_WEBHOOK_SECRET` | the endpoint's signing secret, `whsec_...` (step 6) | confirming Stripe payments |
+
+   Don't set `STRIPE_API_BASE` / `RESEND_API_BASE` anywhere (tests only). Without a secret, the sales tab says what's missing
+   and that part is switched off; the rest of the site is unaffected.
+
+5. **Resend sending domain**: resend.com > Domains: `koast.studio` must show **Verified** (it is if contact@ emails arrive today).
+   Any address on a verified domain can send, so `deliveries@koast.studio` needs nothing new. If it is **not** verified, Resend's
+   DNS records must be added to koast.studio first: that's a DNS change and needs Cory's OK.
+
+6. **Stripe** (a Koast-only account, separate from MAKE WAVS):
+   - Settings > Business: public business name "Koast", statement descriptor (e.g. `KOAST`), support email.
+   - Settings > Branding: black / cream, Koast logo (shows on the payment page).
+   - Settings > Payment methods: cards on; Apple Pay / Google Pay on (Payment Links show Apple Pay on Apple devices
+     with no domain setup). Delayed methods (bank debits) are fine: files unlock when they clear.
+   - Developers > API keys > **Create restricted key**, name `koast-studio sales`, permissions:
+     **Products: Write**, **Prices: Write**, **Payment Links: Write**. Everything else: None. -> `STRIPE_SECRET_KEY`.
+   - Developers > Webhooks > **Add endpoint**: URL `https://koast.studio/api/stripe/webhook`, events:
+     `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
+     `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`. Its signing secret -> `STRIPE_WEBHOOK_SECRET`.
+   - Do steps 4 + 6 in **test mode** first (test keys, test endpoint), run the smoke test, then repeat with live keys.
+
+7. **Deploy** (production branch, per `docs/admin-setup.md`), then smoke test:
+   - admin > sales shows no "not set up yet" box.
+   - A $0 free sale to your own email with a small mp3: email arrives, link opens, file downloads.
+   - In Stripe test mode: a $1 sale, pay with `4242 4242 4242 4242`, email arrives once; refund it in Stripe, the link dies.
+   - Open `/media/sales/...` for a file: 404.
+
+## risks / decisions left
+
+- **License text is Koast's own draft** written from the site's tier facts, not lawyer-reviewed. Have a music lawyer read the five
+  templates (admin > sales > licenses) before relying on them. The sync and custom templates rely on the custom terms you write.
+- **1-year retention isn't enforced.** Nothing deletes files. If you want it automatic, add an R2 lifecycle rule on
+  `koast-studio-deliveries` (prefix `sales/`, delete after 365 days), knowing old links then show files as missing.
+- **Preview deployments share the production D1 and buckets** (same `wrangler.toml` bindings). Don't test sales on a preview URL
+  with real customers' emails; a preview's links would point at the preview domain.
+- **Exclusive takedown on BeatStars is manual.** The site's beat list comes from BeatStars.
+- **Cancelling a paid sale moves no money.** Refund Stripe payments in Stripe (the webhook then marks it refunded) and manual ones yourself.
+- **One admin password** still guards everything (now rate limited). Use a long one.

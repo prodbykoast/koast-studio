@@ -13,6 +13,7 @@ What it edits:
 | about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, "worked with" names (add / remove / reorder; empty = built-in list), Genius link |
 | contact | where the contact form sends (never shown on the site or sent to the browser), instagram / tiktok / youtube links |
 | messages | contact form submissions: read / unread / delete (not a content section, no save/reset) |
+| sales | direct sales / beat delivery: Stripe links or manual / free payments, private file delivery, receipts, licenses. Setup: `docs/direct-sales.md` |
 | settings | favicon (upload), which socials show in the footer + their links |
 
 Every section has **save**, **undo changes** (unsaved edits) and **reset to defaults**. The section nav marks sections with unsaved
