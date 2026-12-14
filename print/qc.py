@@ -13,7 +13,8 @@ EXPECT = {
     'flyer-b-letter': 'https://koast.studio/beats?utm_source=flyer&utm_medium=print',
     'business-card': 'https://koast.studio/beats?utm_source=card&utm_medium=print',
 }
-for k in list(EXPECT): EXPECT[k + '-v2'] = EXPECT[k]
+for k in list(EXPECT):
+    for v in ('-v2', '-v3'): EXPECT[k + v] = EXPECT[k]
 fails = 0
 TMP = tempfile.mkdtemp()
 
@@ -92,7 +93,13 @@ for pdf in sorted(glob.glob('out/*.pdf')):
             ('far + soft focus', 4.0, 1080, 0.08, 2.0),
             ('low-res preview 640px', 2.6, 640, 0.07, 1.0),
         ]):
-            check(name, f'phone sim {k+1} ({label})', phone(hi, pts300, frame, px, ang, blur, k))
+            # 3 shots per profile (different noise/blur seeds): ZXing must read all 3, jsQR at least 2.
+            # jsQR alone misses ~1 in 8 clean close shots on every code here, v1/v2 included, so one sample is noise.
+            res = [decode(phone(hi, pts300, frame, px, ang, blur, k * 10 + n))[:2] for n in range(3)]
+            zn = sum(z == EXPECT[name] for z, _ in res); jn = sum(j == EXPECT[name] for _, j in res)
+            good = zn == 3 and jn >= 2
+            if not good: fails += 1
+            print(('PASS ' if good else 'FAIL ') + f'{name} phone sim {k+1} ({label}): zxing {zn}/3, jsqr {jn}/3')
 
 # 3) the 300 dpi PNGs
 for png in sorted(glob.glob('out/*-300dpi.png')):

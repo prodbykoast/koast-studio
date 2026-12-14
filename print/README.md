@@ -52,3 +52,22 @@ python3 qc.py            # checks v1 and v2
 ```
 
 Display font: Bagel Fat One (SIL OFL), embedded. Flyer A face and strip frames a/c come from the site's background video; band and frames b/d/e use the @jxgior studio photo (credited on flyer B).
+
+## v3 (real logo, Inter Tight lowercase)
+
+v1 and v2 are unchanged. v3 drops the bubble display font. Every wordmark is the site's own logo file (`public/assets/koast.studio-logo-hero.png`), upscaled 4x with a tightened edge so it prints crisp, recolored cream or black. All other text is Inter Tight, lowercase. Image labels (`WAV 01.` ...) and the card tagline (`KOAST MADE THE WAVE`) are uppercase on purpose.
+
+| file | what |
+|---|---|
+| `out/flyer-a-letter-v3.pdf` | black. Cream logo across the top, halftone @jxgior portrait, tiny editorial column, 4.3 in QR |
+| `out/flyer-b-letter-v3.pdf` | cream. Black logo, photo band, "beats" in Inter Tight, portrait strip, ~4.3 in QR |
+| `out/business-card-v3.pdf` | front: v2 front with the cream logo. Back: cream, QR + logo + contact, nothing else |
+| `out/*-v3-300dpi.png`, `out/preview/*-v3*.png` | same as v1 |
+
+```bash
+python3 src/prep-v3.py   # logo (cream/black) + flyer A portrait (src/img/v3-*.png); also needs prep-v2.py's images
+node build-v3.cjs
+python3 qc.py            # v1 + v2 + v3; each phone profile is 3 shots: ZXing 3/3, jsQR >= 2/3
+```
+
+For a vector logo, swap `src/img/v3-logo-*.png` for an SVG/PDF of the logo if one exists; the layout doesn't change.
