@@ -204,7 +204,7 @@ export const DEFAULTS: SiteContent = {
     ],
   },
   contact: { email: '', socials: SOCIALS },
-  settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })), ga4Id: 'G-T57QLLDR7R', metaPixelId: '', googleAdsId: '', googleAdsCheckoutLabel: '' },
+  settings: { favicon: '/favicon.ico', footerSocials: SOCIALS.map((s) => ({ ...s, show: true })), ga4Id: 'G-T57QLLDR7R', metaPixelId: '1864951778263817', googleAdsId: '', googleAdsCheckoutLabel: '' },
 }
 
 export function beatstarsUrl(storeId: string) {
