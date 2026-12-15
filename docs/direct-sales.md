@@ -37,6 +37,11 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   files at all** (cover art alone counts as none) asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
   `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download" and
   opens the page, which shows that beat's terms and its pdf / txt buttons, with no empty file list.
+- **Confirms are in the page.** Every sales action that asks first (stripe link or send with no files, new link, revoke,
+  cancel, clear custom terms) asks in an in-page dialog, never `window.confirm`. Browsers that don't show native dialogs
+  (in-app browsers, "block dialogs from this site") make `confirm()` return false at once, so the button silently did
+  nothing: that was the dead stripe button on KST-759 (a stripe sale with no files, the one case where the stripe button
+  asks first). Covered by an e2e test that runs with native dialogs suppressed.
 - **Get paid**
   - Manual / free: "mark paid · send files" (optional payment reference, e.g. the Zelle confirmation). Releases at once.
   - Stripe: "create stripe payment link" makes a one-use Stripe Payment Link (limit 1 completed payment). Copy, share sheet,

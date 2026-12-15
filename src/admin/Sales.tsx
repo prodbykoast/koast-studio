@@ -889,6 +889,52 @@ function BeatFiles({ saleId, item, editable, delivered = false, canUpload, fail,
   )
 }
 
+// what the yes button says, by action (the question above it carries the detail)
+const YES: Record<string, string> = { stripe: 'make the link', pay: 'send', 'new-link': 'make a new link', revoke: 'revoke', cancel: 'cancel the sale', terms: 'clear' }
+
+/**
+ * An in-page confirm (a modal <dialog>): works where native confirm() is suppressed, keeps focus inside, Escape or
+ * "go back" says no. Same look as the rest of the admin.
+ */
+function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes: () => void; onNo: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  useEffect(() => {
+    const d = ref.current
+    if (!d || d.open) return
+    try {
+      d.showModal()
+    } catch {
+      d.setAttribute('open', '') // no modal support: still shown, in place
+    }
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className="sale-confirm"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={id}
+      onCancel={(e) => {
+        e.preventDefault()
+        onNo()
+      }}
+    >
+      <p id={id} className="whitespace-pre-line text-bone lowercase">
+        {text}
+      </p>
+      <div className="mt-6 flex flex-wrap gap-3">
+        <button type="button" className="btn-solid" autoFocus onClick={onYes}>
+          {yes}
+        </button>
+        <button type="button" className="btn-line" onClick={onNo}>
+          go back
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
 function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fail }) {
   const [d, setD] = useState<SaleDetail | null>(null)
   const [err, setErr] = useState('')
@@ -906,8 +952,15 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   }, [id, fail])
   useEffect(load, [load])
 
+  // Asked in the page, never with window.confirm: browsers that don't show native dialogs (in-app browsers, "block
+  // dialogs from this site") make confirm() return false at once, so the button did nothing at all (KST-759: a
+  // no-files stripe sale, the one case that asks first).
+  const [ask, setAsk] = useState<{ label: string; text: string; run: () => Promise<SaleDetail> } | null>(null)
   const act = async (label: string, run: () => Promise<SaleDetail>, confirm?: string) => {
-    if (confirm && !window.confirm(confirm)) return
+    if (confirm) return setAsk({ label, text: confirm, run })
+    return go(label, run)
+  }
+  const go = async (label: string, run: () => Promise<SaleDetail>) => {
     setBusy(label)
     setErr('')
     try {
@@ -936,6 +989,14 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
 
   return (
     <div className="grid gap-12">
+      {ask && (
+        <Confirm
+          text={ask.text}
+          yes={YES[ask.label] ?? 'yes'}
+          onYes={() => (setAsk(null), void go(ask.label, ask.run))}
+          onNo={() => setAsk(null)}
+        />
+      )}
       <div>
         <Setup config={config} />
         <p className="t-label">

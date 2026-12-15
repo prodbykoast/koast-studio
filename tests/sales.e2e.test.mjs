@@ -2313,6 +2313,112 @@ describe('direct sales', () => {
     }
   })
 
+  test('stripe button is never dead: a no-files sale (like KST-759) confirms in the page, makes the link, gets paid and delivers; a sale with files still delivers them (real browser)', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    // KST-759's shape: a stripe sale whose beat has no files. A second one with an mp3 + stems.
+    const bare = (await newSale({ customer_name: 'Dead Button', customer_email: 'deadbutton@example.com', beat_title: 'No Files Beat', amount: '50', payment_method: 'stripe' })).data
+    const full = (await newSale({ customer_name: 'Has Files', customer_email: 'hasfiles@example.com', beat_title: 'Files Beat', amount: '50', payment_method: 'stripe' })).data
+    await upload(full.sale.id, 'Files Beat.mp3', mp3(), { item_id: full.items[0].id, slot: 'mp3' })
+    await upload(full.sale.id, 'Files Beat stems.zip', zip(3000), { item_id: full.items[0].id, slot: 'stems' })
+
+    const shotDir = process.env.SALES_SHOTS
+    const browser = await chromium.launch()
+    const linksBefore = mock.stripe.filter((r) => r.path === '/v1/payment_links').length
+    try {
+      const name = cookie.slice(0, cookie.indexOf('=')), value = cookie.slice(cookie.indexOf('=') + 1)
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: shotDir ? 2 : 1 })
+      await ctx.addCookies([{ name, value, url: site.base }])
+      const pg = await ctx.newPage()
+      // a browser that never shows native dialogs (in-app browsers, "block dialogs from this site"): confirm() is
+      // false at once. Playwright does exactly that when nothing handles the dialog. The button must still work.
+      const native = []
+      pg.on('dialog', (d) => (native.push(d.message()), d.dismiss()))
+      const open = async (sale) => {
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.getByRole('button', { name: new RegExp(`open ${sale.order}, `) }).click()
+      }
+
+      // (1) no files: the button asks in the page, cancel does nothing, confirm makes the link
+      await open(bare.sale)
+      const btn = pg.getByRole('button', { name: 'stripe link · $50.00' })
+      await btn.click()
+      const ask = pg.getByRole('alertdialog')
+      await ask.waitFor({ timeout: 3000 })
+      assert.match(await ask.innerText(), /no files uploaded: the customer gets the license only\. make the link anyway\?/)
+      if (shotDir) await pg.screenshot({ path: join(shotDir, 'stripe-confirm-phone.png') })
+      await ask.getByRole('button', { name: 'go back' }).click()
+      assert.equal(await ask.count(), 0, 'go back closes it')
+      assert.equal((await api(`/api/admin/sales/${bare.sale.id}`)).data.sale.status, 'draft', 'go back changes nothing')
+      await btn.click()
+      await pg.getByRole('alertdialog').getByRole('button', { name: 'make the link' }).click()
+      await pg.getByText('waiting for payment').waitFor({ timeout: 5000 })
+      assert.deepEqual(native, [], 'no native dialog was needed')
+      const linked = (await api(`/api/admin/sales/${bare.sale.id}`)).data.sale
+      assert.equal(linked.status, 'awaiting_payment')
+      assert.match(linked.payment_url, /^https:\/\/buy\.stripe\.com\/test_\d+\?prefilled_email=deadbutton%40example\.com$/)
+      const call = mock.stripe.filter((r) => r.path === '/v1/payment_links').at(-1)
+      assert.equal(call.params['metadata[sale_id]'], bare.sale.id)
+      assert.equal(call.params['metadata[app]'], 'koast')
+      assert.equal(call.params['payment_intent_data[metadata][app]'], 'koast')
+      if (shotDir) await pg.screenshot({ path: join(shotDir, 'stripe-linked-phone.png'), fullPage: true })
+
+      // (3) with files: no question, straight to the link
+      await open(full.sale)
+      await pg.getByRole('button', { name: 'stripe link · $50.00' }).click()
+      await pg.getByText('waiting for payment').waitFor({ timeout: 5000 })
+      assert.equal(await pg.getByRole('alertdialog').count(), 0)
+      assert.deepEqual(native, [])
+      await ctx.close()
+    } finally {
+      await browser.close()
+    }
+    assert.equal(mock.stripe.filter((r) => r.path === '/v1/payment_links').length, linksBefore + 2, 'exactly one link per sale')
+
+    // both get paid through the signed webhook, the same way stripe calls it
+    const pay = async (sale, pi) => {
+      const s = (await api(`/api/admin/sales/${sale.id}`)).data.sale
+      const r = await webhook({ id: `evt_${randomBytes(6).toString('hex')}`, type: 'checkout.session.completed', data: { object: { id: `cs_${pi}`, object: 'checkout.session', payment_link: s.stripe_link_id, payment_status: 'paid', amount_total: 5000, currency: 'usd', payment_intent: pi, metadata: { sale_id: sale.id, order: sale.order, app: 'koast' } } } })
+      assert.equal(r.status, 200)
+      assert.deepEqual(r.data, { received: true })
+      return (await api(`/api/admin/sales/${sale.id}`)).data.sale
+    }
+
+    // (2) the no-files sale: paid, one email that opens the page, the page shows the license and no file list
+    const bp = await pay(bare.sale, 'pi_dead_button')
+    assert.equal(bp.status, 'paid')
+    const [bm] = emailsTo('deadbutton@example.com')
+    assert.equal(emailsTo('deadbutton@example.com').length, 1)
+    assert.equal(bm.body.subject, '"No Files Beat" · your license is ready')
+    assert.ok(!/your files|no files/.test(bm.body.text))
+    const bl = linkFrom(bm)
+    const bpage = await fetchText(bl)
+    assert.equal(bpage.status, 200)
+    assert.ok(bpage.text.includes('<h1>your license.</h1>') && !bpage.text.includes('class="fname"'))
+    for (const [ext, type] of [['pdf', 'application/pdf'], ['txt', 'text/plain; charset=utf-8']]) {
+      const r = await fetch(`${bl}/${ext}`)
+      assert.equal(r.status, 200, ext)
+      assert.equal(r.headers.get('content-type'), type)
+    }
+
+    // (3) the sale with files: paid, the email and page carry both files and they download
+    const fp = await pay(full.sale, 'pi_has_files')
+    assert.equal(fp.status, 'paid')
+    const [fm] = emailsTo('hasfiles@example.com')
+    assert.equal(fm.body.subject, '"Files Beat" · your files are ready')
+    const fpage = await fetchText(linkFrom(fm))
+    assert.equal((fpage.text.match(/class="fname"/g) ?? []).length, 2)
+    for (const f of (await api(`/api/admin/sales/${full.sale.id}`)).data.items[0].files.filter((x) => x.kind !== 'artwork')) {
+      const r = await fetch(`${linkFrom(fm)}/${f.id}`)
+      assert.equal(r.status, 200, f.filename)
+      assert.equal(Buffer.from(await r.arrayBuffer()).length, f.size)
+    }
+  })
+
   test('older sales keep working: no beat rows, no slots, KS- order number', async () => {
     // a sale exactly as it was stored before migration 0005 (and before the K- prefix)
     const s = (await newSale({ customer_name: 'Old Timer', customer_email: 'old@example.com', beat_title: 'Vintage' })).data.sale
