@@ -24,6 +24,11 @@
 // POST   /api/admin/sales/<id>/new-link           new link, the old one stops working
 // POST   /api/admin/sales/<id>/revoke             stop all downloads for this sale
 // POST   /api/admin/sales/<id>/cancel             close the sale (deactivates a pending Stripe link first)
+// POST   /api/admin/sales/<id>/duplicate          a new draft for a repeat customer {include_files?: boolean}: same customer,
+//                                                  beats, licenses, value prices and payment details; new id and order number,
+//                                                  unpaid / unsent; files only when asked (they share the stored objects)
+// DELETE /api/admin/sales/<id>                    delete for good {confirm: "<order number>"}: files removed from storage
+//                                                  (objects another sale still uses are kept). Protected orders (KST-403) never.
 import { json, type Env } from '../../../_lib/env'
 import { getCatalog } from '../../../_lib/catalog'
 import { koastParams } from '../../../_lib/stripe-owner'
@@ -67,6 +72,8 @@ import {
   PAYMENT_LABEL_MAX,
   readyFiles,
   isDeliverable,
+  isProtectedSale,
+  releaseSaleFiles,
   salesConfig,
   sendDelivery,
   sha256Hex,
@@ -153,6 +160,8 @@ async function view(env: Env, db: D1Database, sale: SaleRow, items: ItemRow[], o
     ...rest,
     payment_label: sale.payment_label ?? '',
     order: orderFor(sale),
+    // a real sale that can never be deleted (the server refuses; the admin hides the action and says why)
+    protected: isProtectedSale(sale),
     amount: money(sale.amount_cents, sale.currency),
     amount_omitted: !!sale.amount_omitted,
     paid_text: paidText(sale),
@@ -398,7 +407,10 @@ type NewSale = {
   items: ItemInput[]
 }
 
-async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) {
+/** Runs inside insertSale once the sale and its beats exist (duplicate: copy the files onto the new beats). */
+type AfterInsert = (rows: { id: string; position: number }[]) => Promise<Record<string, unknown> | void>
+
+async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale, after?: AfterInsert) {
   const { id, at, order, name, email, method, cents, notes, items } = s
   const money_ = { payment_method: method, payment_label: s.label, amount_cents: cents, amount_omitted: s.omitted ? 1 : 0 }
   const amount = feeText(money_, items.length)
@@ -439,6 +451,7 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
   const shown = paidText(money_)
   const pay = shown === 'Free' ? 'free' : (shown ?? `no amount · ${methodLabel({ payment_method: method })}`)
   await logEvent(db, id, 'created', `${order} · ${rows.map((r) => `${r.title} (${r.tpl.name})`).join(', ')} · ${pay}`)
+  const extra = (after ? await after(rows) : undefined) ?? {}
 
   const warnings: string[] = []
   for (const r of rows) {
@@ -451,7 +464,7 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
   }
   const excl = rows.filter((r) => r.type === 'exclusive')
   if (excl.length) warnings.push(`exclusive: once paid, take ${rows.length > 1 ? excl.map((r) => `"${r.title}"`).join(', ') : 'this beat'} down from BeatStars.`)
-  return detail(env, db, id, origin, { created: true, warnings })
+  return detail(env, db, id, origin, { created: true, warnings, ...extra })
 }
 
 async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, origin: string) {
@@ -817,6 +830,113 @@ async function cancel(env: Env, db: D1Database, sale: SaleRow, origin: string) {
   return detail(env, db, sale.id, origin)
 }
 
+/* ---- duplicate / delete ---- */
+
+/**
+ * A new draft for a repeat customer, copied from any sale: the customer, every beat (title, BeatStars id, license
+ * type, custom terms, value price) and the payment details (method, amount or none, Other label). The license text is
+ * filled again for the new order number and date (it names them). Nothing of the original's progress comes along: no
+ * payment reference, Stripe link or session, paid / sent / closed time, email history, download token or timeline;
+ * private notes stay on the original. Files are left out unless include_files is true; then each ready file gets its
+ * own row on the matching new beat, pointing at the same stored object (no copy is made). Deleting either sale keeps
+ * an object the other still uses (releaseSaleFiles / sharedCount). The original is not changed at all.
+ */
+async function duplicate(env: Env, db: D1Database, request: Request, sale: SaleRow, origin: string) {
+  const b = await body(request)
+  if (b instanceof Response) return b
+  const include = b.include_files === true
+  const source = await itemsOf(db, sale)
+  const items: ItemInput[] = source.map((it) => ({
+    title: it.beat_title,
+    ref: it.beat_ref ?? '',
+    type: it.license_type,
+    custom: it.custom_terms ?? '',
+    value: typeof it.value_cents === 'number' ? it.value_cents : null,
+  }))
+  if (items.some((it) => !isLicenseType(it.type))) return bad('this sale has a license type that no longer exists, so it can’t be copied.', 409)
+  if (items.some((it) => it.value !== null) && (await valueUnsupported(db))) return bad('apply migrations/0009_item_value_price.sql to copy a value price.', 503)
+  const omitted = !!sale.amount_omitted
+  if (omitted && (await omittedUnsupported(db))) return bad('apply migrations/0007_optional_amount.sql to copy a sale with no amount.', 503)
+  const files = include ? ((await db.prepare("SELECT * FROM sale_files WHERE sale_id = ?1 AND status = 'ready' ORDER BY created_at, id").bind(sale.id).all<FileRow>()).results ?? []) : []
+  const from = orderFor(sale)
+  // which source beat a file is on (older files with no beat belong to the first), so it lands on the same new beat
+  const indexOf = (f: FileRow) => Math.max(0, f.item_id ? source.findIndex((it) => it.id === f.item_id) : 0)
+
+  const id = newId('s_')
+  const at = nowIso()
+  const r = await withOrderNumber(
+    async () => ((await db.prepare('SELECT order_no FROM sales WHERE order_no IS NOT NULL').all<{ order_no: string }>()).results ?? []).map((x) => x.order_no),
+    (order) =>
+      insertSale(
+        env,
+        db,
+        origin,
+        { id, at, order, name: sale.customer_name, email: sale.customer_email, method: sale.payment_method, cents: sale.amount_cents, omitted, label: sale.payment_label ?? '', notes: '', items },
+        async (rows) => {
+          for (const f of files) {
+            const target = rows[indexOf(f)] ?? rows[0]
+            await db
+              .prepare(
+                `INSERT INTO sale_files (id, sale_id, kind, filename, ext, size, content_type, r2_key, upload_id, part_size, checked, status, created_at, downloads, item_id, slot)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, 'ready', ?11, 0, ?12, ?13)`,
+              )
+              .bind(newId('f_'), id, f.kind, f.filename, f.ext, f.size, f.content_type, f.r2_key, f.part_size, f.checked, at, target.id, f.slot ?? null)
+              .run()
+          }
+          await logEvent(db, id, 'duplicated', `copied from ${from} · ${include ? `${files.length} file${files.length === 1 ? '' : 's'} included (shared with ${from})` : 'files not included'}`)
+          return { duplicated_from: from, files_copied: files.length }
+        },
+      ),
+  )
+  if ('exhausted' in r) return bad('every order number (KST-100 to KST-999) is used: the order number format needs more digits.', 503)
+  return r.value
+}
+
+/**
+ * Deletes a sale for good: its files (from storage too, see releaseSaleFiles), beats, timeline and the sale row.
+ * Server-side rules: a protected order (KST-403) is refused whatever the request says; the request must name the
+ * sale's order number in `confirm`; a pending Stripe link is switched off first (or nothing is deleted). If any
+ * stored object can't be removed, the sale stays (with the files that are left) and the failure is reported.
+ */
+async function deleteSale(env: Env, db: D1Database, request: Request, sale: SaleRow) {
+  const order = orderFor(sale)
+  if (isProtectedSale(sale)) return bad(`${order} is protected: it can’t be deleted.`, 403, { code: 'protected' })
+  const b = await body(request)
+  if (b instanceof Response) return b
+  if (b.confirm !== order) return bad(`type ${order} to confirm. deleting a sale can’t be undone.`, 422, { code: 'confirm', fields: { confirm: `type ${order} to confirm.` } })
+  const files = (await db.prepare('SELECT * FROM sale_files WHERE sale_id = ?1 ORDER BY created_at, id').bind(sale.id).all<FileRow>()).results ?? []
+  const bucket = env.DELIVERIES_BUCKET
+  if (files.length && !bucket) return bad('file storage not connected (DELIVERIES_BUCKET binding missing), so its files can’t be removed. nothing was deleted.', 503)
+  if (sale.status === 'awaiting_payment' && sale.stripe_link_id) {
+    const err = await deactivateLink(env, db, sale)
+    if (err) return bad(`couldn't switch off the stripe link, so nothing was deleted: ${err}`, 502)
+  }
+  const result = await releaseSaleFiles(files, {
+    othersUsing: async (key) => (await db.prepare('SELECT COUNT(*) AS n FROM sale_files WHERE r2_key = ?1 AND sale_id != ?2').bind(key, sale.id).first<{ n: number }>())?.n ?? 0,
+    deleteObject: (key) => bucket!.delete(key),
+    abortUpload: async (f) => {
+      if (f.upload_id) await bucket!.resumeMultipartUpload(f.r2_key, f.upload_id).abort().catch(() => undefined)
+    },
+    dropRow: async (fid) => void (await db.prepare('DELETE FROM sale_files WHERE id = ?1').bind(fid).run()),
+  })
+  if (result.failed.length) {
+    await logEvent(db, sale.id, 'delete_failed', `couldn't remove ${result.failed.map((f) => f.filename).join(', ')} from storage; ${result.removed.length} removed, ${result.shared.length} kept (shared)`)
+    return bad(`couldn’t remove ${result.failed.map((f) => f.filename).join(', ')} from storage, so the sale was not deleted. try again.`, 502, {
+      code: 'partial',
+      failed: result.failed.map((f) => f.filename),
+      removed: result.removed.length,
+      kept_shared: result.shared.length,
+    })
+  }
+  await db.batch([
+    db.prepare('DELETE FROM sale_items WHERE sale_id = ?1').bind(sale.id),
+    db.prepare('DELETE FROM sale_events WHERE sale_id = ?1').bind(sale.id),
+    db.prepare('DELETE FROM sale_files WHERE sale_id = ?1').bind(sale.id),
+    db.prepare('DELETE FROM sales WHERE id = ?1').bind(sale.id),
+  ])
+  return json({ ok: true, deleted: order, files: { removed: result.removed.length, kept_shared: result.shared.length } })
+}
+
 /* ---- uploads ---- */
 
 async function startUpload(env: Env, db: D1Database, request: Request, sale: SaleRow) {
@@ -862,6 +982,12 @@ async function startUpload(env: Env, db: D1Database, request: Request, sale: Sal
     .bind(...[id, sale.id, t.kind, filename, ext, size, t.type, key, upload.uploadId, PART_BYTES, nowIso(), ...(extra ? [itemId, slot] : [])])
     .run()
   return json({ ok: true, file: { id, filename, kind: t.kind, size, item_id: itemId, slot }, partSize: PART_BYTES, parts: Math.ceil(size / PART_BYTES) })
+}
+
+/** Other file rows (any sale) pointing at the same stored object: a duplicated sale shares its original's files. */
+async function sharedCount(db: D1Database, key: string, exceptId: string): Promise<number> {
+  const r = await db.prepare('SELECT COUNT(*) AS n FROM sale_files WHERE r2_key = ?1 AND id != ?2').bind(key, exceptId).first<{ n: number }>()
+  return r?.n ?? 0
 }
 
 async function fileOf(db: D1Database, sale: SaleRow, fid: string) {
@@ -932,7 +1058,8 @@ async function completeUpload(env: Env, db: D1Database, request: Request, sale: 
         .all<FileRow>()
     ).results ?? []
     for (const o of old) {
-      await env.DELIVERIES_BUCKET.delete(o.r2_key)
+      // a duplicated sale may share this object: keep it while another row uses it
+      if (!(await sharedCount(db, o.r2_key, o.id))) await env.DELIVERIES_BUCKET.delete(o.r2_key)
       await db.prepare('DELETE FROM sale_files WHERE id = ?1').bind(o.id).run()
       await logEvent(db, sale.id, 'file_replaced', `${o.filename} -> ${f.filename}`)
     }
@@ -958,7 +1085,7 @@ async function deleteFile(env: Env, db: D1Database, sale: SaleRow, fid: string) 
   if (!f) return bad('file not found', 404)
   if (f.status === 'uploading') await dropUpload(env, db, f)
   else {
-    await env.DELIVERIES_BUCKET.delete(f.r2_key)
+    if (!(await sharedCount(db, f.r2_key, f.id))) await env.DELIVERIES_BUCKET.delete(f.r2_key)
     await db.prepare('DELETE FROM sale_files WHERE id = ?1').bind(f.id).run()
     await logEvent(db, sale.id, 'file_removed', f.filename)
   }
@@ -1013,6 +1140,7 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
     if (!action) {
       if (m === 'GET') return await detail(env, db, sale.id, origin)
       if (m === 'PATCH') return await patch(env, db, request, sale, origin)
+      if (m === 'DELETE') return await deleteSale(env, db, request, sale)
       return bad('method not allowed', 405)
     }
     if (action === 'files') {
@@ -1037,6 +1165,8 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
         return await revoke(env, db, sale, origin)
       case 'cancel':
         return await cancel(env, db, sale, origin)
+      case 'duplicate':
+        return await duplicate(env, db, request, sale, origin)
       default:
         return bad('not found', 404)
     }

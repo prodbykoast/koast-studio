@@ -737,3 +737,31 @@ test('email has no frame: no border, outline or shadow around the card, and its 
     await browser.close()
   }
 })
+
+test('KST-403 is protected by order number; no other sale is', () => {
+  assert.ok(lib.PROTECTED_ORDERS.has('KST-403'))
+  assert.equal(lib.isProtectedSale({ id: 's_a', order_no: 'KST-403' }), true)
+  for (const order_no of ['KST-404', 'KST-430', 'kst-403', 'KST-4030', null]) assert.equal(lib.isProtectedSale({ id: 's_b', order_no }), false, String(order_no))
+})
+
+test('releaseSaleFiles: deletes unshared objects, keeps shared ones, aborts uploads, and keeps a row whose object could not be removed', async () => {
+  const f = (id, r2_key, status = 'ready') => ({ id, r2_key, status, filename: `${id}.mp3`, upload_id: status === 'uploading' ? 'u1' : null })
+  const files = [f('f1', 'sales/a/1.mp3'), f('f2', 'sales/a/2.mp3'), f('f3', 'sales/a/3.mp3', 'uploading'), f('f4', 'sales/a/4.mp3')]
+  const deleted = [], dropped = [], aborted = []
+  const r = await lib.releaseSaleFiles(files, {
+    othersUsing: async (key) => (key === 'sales/a/2.mp3' ? 1 : 0),
+    deleteObject: async (key) => {
+      if (key === 'sales/a/4.mp3') throw new Error('r2 down')
+      deleted.push(key)
+    },
+    abortUpload: async (x) => void aborted.push(x.id),
+    dropRow: async (id) => void dropped.push(id),
+  })
+  assert.deepEqual(deleted, ['sales/a/1.mp3'], 'only the object no other sale uses')
+  assert.deepEqual(aborted, ['f3'])
+  assert.deepEqual(dropped.sort(), ['f1', 'f2', 'f3'], 'the failed file keeps its row')
+  assert.deepEqual(r.removed.sort(), ['f1.mp3', 'f3.mp3'])
+  assert.deepEqual(r.shared, ['f2.mp3'])
+  assert.deepEqual(r.failed.map((x) => x.filename), ['f4.mp3'])
+  assert.match(r.failed[0].error, /r2 down/)
+})

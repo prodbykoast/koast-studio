@@ -1506,6 +1506,387 @@ describe('direct sales', () => {
     assert.equal((await fetch(site.base + url, { headers: { Cookie: cookie } })).status, 404)
   })
 
+  /* ---- delete, duplicate, save draft ---- */
+
+  /** Does the local R2 bucket hold this object? (wrangler reads the same persisted state the site uses) */
+  const r2Has = (key) => {
+    try {
+      execFileSync('npx', ['wrangler', 'r2', 'object', 'get', `koast-studio-deliveries/${key}`, '--local', '--persist-to', state, '--pipe'], {
+        cwd: ROOT,
+        env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
+        stdio: 'pipe',
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+  const remove = (id, confirm, extra = {}) => api(`/api/admin/sales/${id}`, { method: 'DELETE', body: confirm === undefined ? {} : { confirm }, ...extra })
+  const duplicate = (id, include_files) => api(`/api/admin/sales/${id}/duplicate`, { method: 'POST', body: include_files === undefined ? {} : { include_files } })
+  const rowsOf = (id) => ({
+    sales: d1json(`SELECT COUNT(*) AS n FROM sales WHERE id = '${id}'`)[0].n,
+    items: d1json(`SELECT COUNT(*) AS n FROM sale_items WHERE sale_id = '${id}'`)[0].n,
+    files: d1json(`SELECT COUNT(*) AS n FROM sale_files WHERE sale_id = '${id}'`)[0].n,
+    events: d1json(`SELECT COUNT(*) AS n FROM sale_events WHERE sale_id = '${id}'`)[0].n,
+  })
+  /** A local test sale numbered KST-403 (the real KST-403 lives in production and is never touched by these tests). */
+  const fake403 = async () => {
+    const existing = d1json("SELECT id FROM sales WHERE order_no = 'KST-403'")
+    if (existing.length) return existing[0].id
+    const s = (await newSale({ customer_name: 'Protected Fixture', customer_email: 'protected@example.com', beat_title: 'Fixture Beat' })).data.sale
+    d1(`UPDATE sales SET order_no = 'KST-403' WHERE id = '${s.id}'`)
+    return s.id
+  }
+
+  test('delete: admin only, same-origin, needs the order number typed back; a wrong or missing confirmation deletes nothing', async () => {
+    const s = (await newSale({ customer_name: 'Delete Guard', customer_email: 'delguard@example.com', beat_title: 'Guard Beat' })).data.sale
+    const before = rowsOf(s.id)
+    // no login: refused by the admin middleware before any sale code runs
+    const anon = await api(`/api/admin/sales/${s.id}`, { method: 'DELETE', body: { confirm: s.order }, auth: false })
+    assert.equal(anon.status, 401)
+    // a forged cookie is no login either
+    const forged = await api(`/api/admin/sales/${s.id}`, { method: 'DELETE', body: { confirm: s.order }, auth: false, headers: { Cookie: `${cookie.slice(0, cookie.indexOf('='))}=forged.token` } })
+    assert.equal(forged.status, 401)
+    // another site can't post it with the admin's cookie
+    const cross = await remove(s.id, s.order, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(cross.status, 403)
+    // no confirmation, a wrong one, the wrong case of another order, an empty body: 422 / 415, nothing deleted
+    assert.equal((await remove(s.id)).status, 422)
+    const wrong = await remove(s.id, 'KST-000')
+    assert.equal(wrong.status, 422)
+    assert.equal(wrong.data.code, 'confirm')
+    assert.match(wrong.data.error, new RegExp(`type ${s.order} to confirm\\. deleting a sale can’t be undone\\.`))
+    assert.equal((await remove(s.id, true)).status, 422)
+    assert.equal((await api(`/api/admin/sales/${s.id}`, { method: 'DELETE' })).status, 415, 'no body at all')
+    assert.deepEqual(rowsOf(s.id), before, 'still all there')
+    assert.equal((await api(`/api/admin/sales/${s.id}`)).status, 200)
+    // the right number: gone, every row
+    const ok = await remove(s.id, s.order)
+    assert.equal(ok.status, 200)
+    assert.deepEqual(ok.data, { ok: true, deleted: s.order, files: { removed: 0, kept_shared: 0 } })
+    assert.deepEqual(rowsOf(s.id), { sales: 0, items: 0, files: 0, events: 0 })
+    assert.equal((await api(`/api/admin/sales/${s.id}`)).status, 404)
+    assert.equal((await remove(s.id, s.order)).status, 404, 'deleting twice: not found')
+  })
+
+  test('delete: KST-403 can never be deleted, even by a crafted request; it is left exactly as it was', async () => {
+    const id = await fake403()
+    const snap = () => JSON.stringify([d1json(`SELECT * FROM sales WHERE id = '${id}'`), d1json(`SELECT * FROM sale_items WHERE sale_id = '${id}' ORDER BY id`), d1json(`SELECT * FROM sale_files WHERE sale_id = '${id}' ORDER BY id`), d1json(`SELECT * FROM sale_events WHERE sale_id = '${id}' ORDER BY id`)])
+    const before = snap()
+    const view = await api(`/api/admin/sales/${id}`)
+    assert.equal(view.data.sale.order, 'KST-403')
+    assert.equal(view.data.sale.protected, true)
+    for (const body of [{ confirm: 'KST-403' }, { confirm: 'kst-403' }, {}, { confirm: 'KST-403', force: true }]) {
+      const r = await api(`/api/admin/sales/${id}`, { method: 'DELETE', body })
+      assert.equal(r.status, 403, JSON.stringify(body))
+      assert.equal(r.data.code, 'protected')
+      assert.equal(r.data.error, 'KST-403 is protected: it can’t be deleted.')
+    }
+    assert.equal(snap(), before, 'not deleted and not changed (no event logged either)')
+    // any other sale says it isn't protected
+    const other = (await newSale({ customer_name: 'Not Protected', customer_email: 'np@example.com' })).data.sale
+    assert.equal(other.protected, false)
+  })
+
+  test('duplicate: a new independent draft with the customer, beats, licenses, value prices and payment details; nothing of the original’s progress', async () => {
+    const c = await api('/api/admin/sales', {
+      method: 'POST',
+      body: {
+        customer_name: 'Repeat Customer',
+        customer_email: 'repeat@example.com',
+        items: [
+          { beat_title: 'Repeat One', beat_ref: 'bs-111', license_type: 'unlimited', custom_terms: 'no radio edits.', value_price: '250' },
+          { beat_title: 'Repeat Two', beat_ref: '', license_type: 'lease', custom_terms: '', value_price: '' },
+        ],
+        amount: '0',
+        payment_method: 'other',
+        payment_label: 'Studio Time',
+        notes: 'private: met at the session',
+      },
+    })
+    assert.equal(c.status, 200)
+    const src = c.data
+    await upload(src.sale.id, 'one.mp3', mp3(), { item_id: src.items[0].id, slot: 'mp3' })
+    // deliver the original: paid, emailed, linked
+    const paid = await api(`/api/admin/sales/${src.sale.id}/record-payment`, { method: 'POST', body: { method: 'other', payment_label: 'Studio Time', payment_ref: 'REF-ORIG-1', no_files: true } })
+    assert.equal(paid.status, 200, JSON.stringify(paid.data))
+    assert.equal(paid.data.sale.status, 'paid')
+    const origRow = JSON.stringify(d1json(`SELECT * FROM sales WHERE id = '${src.sale.id}'`))
+    const origEvents = rowsOf(src.sale.id).events
+    const mails = mock.emails.length
+    const stripeCalls = mock.stripe.length
+
+    const r = await duplicate(src.sale.id)
+    assert.equal(r.status, 200)
+    const d = r.data
+    // new identity, draft, unpaid, unsent
+    assert.notEqual(d.sale.id, src.sale.id)
+    assert.match(d.sale.order, /^KST-\d{3}$/)
+    assert.notEqual(d.sale.order, src.sale.order)
+    assert.equal(d.duplicated_from, src.sale.order)
+    assert.equal(d.files_copied, 0)
+    assert.equal(d.sale.status, 'draft')
+    assert.equal(d.sale.download_url, null)
+    assert.equal(d.sale.payment_url, null)
+    const row = d1json(`SELECT * FROM sales WHERE id = '${d.sale.id}'`)[0]
+    for (const k of ['paid_at', 'closed_at', 'stripe_link_id', 'stripe_link_url', 'stripe_session_id', 'stripe_payment_intent', 'token_hash', 'access_revoked_at', 'email_sent_at', 'email_error', 'stripe_price_id']) assert.equal(row[k], null, k)
+    assert.equal(row.payment_ref, '', 'no transaction reference')
+    assert.equal(row.email_count, 0)
+    assert.equal(row.email_attempts, 0)
+    assert.equal(row.token_version, 0)
+    assert.equal(row.notes, '', 'private notes stay on the original')
+    assert.ok(row.created_at > JSON.parse(origRow)[0].created_at, 'its own timestamps')
+    // customer + payment details
+    assert.equal(d.sale.customer_name, 'Repeat Customer')
+    assert.equal(d.sale.customer_email, 'repeat@example.com')
+    assert.equal(d.sale.payment_method, 'other')
+    assert.equal(d.sale.payment_label, 'Studio Time')
+    assert.equal(d.sale.amount_cents, 0)
+    // beats, licenses, value prices
+    assert.deepEqual(
+      d.items.map((it) => [it.beat_title, it.beat_ref, it.license_type, it.license_name, it.custom_terms, it.value_cents]),
+      src.items.map((it) => [it.beat_title, it.beat_ref, it.license_type, it.license_name, it.custom_terms, it.value_cents]),
+    )
+    assert.equal(d.items[0].value_cents, 25000)
+    assert.ok(d.items.every((it, i) => it.id !== src.items[i].id && it.files.length === 0), 'new beat rows, no files by default')
+    // the license names the new order, never the old one
+    // (an earlier test may have edited a template to one without the order number: then neither copy names one)
+    d.items.forEach((it, i) => {
+      assert.ok(!it.license_terms.includes(src.sale.order), 'never the old order number')
+      if (src.items[i].license_terms.includes(src.sale.order)) assert.ok(it.license_terms.includes(d.sale.order), 'filled for the new order')
+      else assert.equal(it.license_terms, src.items[i].license_terms)
+    })
+    assert.ok(d.items.some((it) => it.license_terms.includes(d.sale.order)), 'at least the unlimited license names the new order')
+    // timeline: only its own creation + where it came from
+    const ev = d1json(`SELECT type, detail FROM sale_events WHERE sale_id = '${d.sale.id}' ORDER BY id`)
+    assert.deepEqual(ev.map((e) => e.type), ['created', 'duplicated'])
+    assert.equal(ev[1].detail, `copied from ${src.sale.order} · files not included`)
+    assert.equal(d1json(`SELECT COUNT(*) AS n FROM sale_files WHERE sale_id = '${d.sale.id}'`)[0].n, 0)
+    // nothing sent, no stripe call, the original untouched
+    assert.equal(mock.emails.length, mails, 'no email')
+    assert.equal(mock.stripe.length, stripeCalls, 'no stripe call')
+    assert.equal(JSON.stringify(d1json(`SELECT * FROM sales WHERE id = '${src.sale.id}'`)), origRow)
+    assert.equal(rowsOf(src.sale.id).events, origEvents)
+    // it is an ordinary draft: editable, in the drafts filter, deletable on its own
+    const listed = (await api(`/api/admin/sales?status=draft&q=${d.sale.order}`)).data.sales
+    assert.equal(listed.length, 1)
+    assert.equal((await api(`/api/admin/sales/${d.sale.id}`, { method: 'PATCH', body: { notes: 'repeat order' } })).data.sale.status, 'draft')
+  })
+
+  test('duplicate with files: off by default, shared when asked; deleting either sale never breaks the other’s files; storage is cleaned once nothing uses an object', async () => {
+    const art = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png'))
+    const a = (await newSale({ customer_name: 'Files Original', customer_email: 'filesorig@example.com', beat_title: 'Files Beat' })).data
+    const it = a.items[0].id
+    assert.equal((await upload(a.sale.id, 'files.mp3', mp3(), { item_id: it, slot: 'mp3' })).status, 200)
+    assert.equal((await upload(a.sale.id, 'files.png', art, { item_id: it, slot: 'artwork' })).status, 200)
+    const keysOf = (id) => d1json(`SELECT r2_key, filename, kind, slot, item_id, downloads, status FROM sale_files WHERE sale_id = '${id}' ORDER BY filename`)
+    const aKeys = keysOf(a.sale.id)
+    assert.equal(aKeys.length, 2)
+    assert.ok(aKeys.every((f) => r2Has(f.r2_key)))
+
+    // default (no option, or false): no files
+    assert.equal((await duplicate(a.sale.id)).data.files_copied, 0)
+    const none = (await duplicate(a.sale.id, false)).data
+    assert.equal(none.files_copied, 0)
+    assert.equal(keysOf(none.sale.id).length, 0)
+    // asked: each ready file on the matching new beat, the same stored object (no copy), fresh counters
+    const b = (await duplicate(a.sale.id, true)).data
+    assert.equal(b.files_copied, 2)
+    const bKeys = keysOf(b.sale.id)
+    assert.deepEqual(bKeys.map((f) => [f.r2_key, f.filename, f.kind, f.slot, f.downloads, f.status]), aKeys.map((f) => [f.r2_key, f.filename, f.kind, f.slot, 0, 'ready']))
+    assert.ok(bKeys.every((f) => f.item_id === b.items[0].id), 'on the new beat')
+    assert.equal(b.items[0].files.length, 2)
+    assert.equal(d1json(`SELECT detail FROM sale_events WHERE sale_id = '${b.sale.id}' AND type = 'duplicated'`)[0].detail, `copied from ${a.sale.order} · 2 files included (shared with ${a.sale.order})`)
+
+    // removing a shared file from the copy keeps the object for the original
+    const bArt = b.items[0].files.find((f) => f.slot === 'artwork')
+    assert.equal((await api(`/api/admin/sales/${b.sale.id}/files/${bArt.id}`, { method: 'DELETE' })).status, 200)
+    const artKey = aKeys.find((f) => f.slot === 'artwork').r2_key
+    assert.ok(r2Has(artKey), 'still stored: the original uses it')
+    const aArt = (await api(`/api/admin/sales/${a.sale.id}`)).data.items[0].files.find((f) => f.slot === 'artwork')
+    assert.equal((await api(aArt.preview_url)).status, 200, 'the original’s artwork still loads')
+
+    // delete the original: the shared mp3 stays for the copy; the artwork only the original used is removed
+    const delA = await remove(a.sale.id, a.sale.order)
+    assert.equal(delA.status, 200)
+    assert.deepEqual(delA.data.files, { removed: 1, kept_shared: 1 })
+    const mp3Key = aKeys.find((f) => f.slot === 'mp3').r2_key
+    assert.ok(r2Has(mp3Key), 'the copy still has its mp3')
+    assert.ok(!r2Has(artKey), 'no orphan: the object nobody uses is gone')
+    // the copy still delivers: pay it and download the shared file
+    const paid = await api(`/api/admin/sales/${b.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
+    assert.equal(paid.status, 200, JSON.stringify(paid.data))
+    const page = await fetchText(paid.data.sale.download_url)
+    const href = page.text.match(/href="(\/d\/[^"]+\/f_[0-9a-f]{24})"/)?.[1]
+    assert.ok(href, 'a file link on the copy’s download page')
+    assert.equal((await fetch(site.base + href)).status, 200, 'the shared file downloads from the copy')
+    // and deleting the copy too cleans the last object
+    const delB = await remove(b.sale.id, b.sale.order)
+    assert.deepEqual(delB.data.files, { removed: 1, kept_shared: 0 })
+    assert.ok(!r2Has(mp3Key))
+    // the other (file-less) copies are unaffected
+    assert.equal((await api(`/api/admin/sales/${none.sale.id}`)).status, 200)
+  })
+
+  test('delete: a pending stripe link is switched off first; if that fails nothing is deleted', async () => {
+    const s = (await newSale({ customer_name: 'Stripe Delete', customer_email: 'stripedel@example.com', beat_title: 'Link Beat', amount: '60', payment_method: 'stripe' })).data.sale
+    const link = await api(`/api/admin/sales/${s.id}/stripe-link`, { method: 'POST', body: { no_files: true } })
+    assert.equal(link.status, 200, JSON.stringify(link.data))
+    assert.equal(link.data.sale.status, 'awaiting_payment')
+    mock.failDeactivate = true
+    try {
+      const r = await remove(s.id, s.order)
+      assert.equal(r.status, 502)
+      assert.match(r.data.error, /couldn't switch off the stripe link, so nothing was deleted/)
+      assert.equal(rowsOf(s.id).sales, 1)
+    } finally {
+      mock.failDeactivate = false
+    }
+    const before = mock.stripe.length
+    assert.equal((await remove(s.id, s.order)).status, 200)
+    assert.ok(mock.stripe.slice(before).some((c) => /payment_links\//.test(c.path ?? c.url ?? '') && (c.params?.active ?? c.body?.active) === 'false'), 'the link was deactivated')
+    assert.equal(rowsOf(s.id).sales, 0)
+  })
+
+  test('save draft: creating and saving a draft never sends, pays, links or delivers', async () => {
+    const mails = mock.emails.length
+    const stripeCalls = mock.stripe.length
+    const c = await newSale({ customer_name: 'Draft Only', customer_email: 'draftonly@example.com', beat_title: 'Draft Beat', amount: '40', payment_method: 'zelle' })
+    assert.equal(c.status, 200)
+    const id = c.data.sale.id
+    for (const body of [{ notes: 'first pass' }, { customer_email: 'draftonly2@example.com' }, { amount: '45', payment_method: 'venmo' }]) {
+      const r = await api(`/api/admin/sales/${id}`, { method: 'PATCH', body })
+      assert.equal(r.status, 200)
+      assert.equal(r.data.sale.status, 'draft')
+    }
+    const row = d1json(`SELECT status, paid_at, token_hash, email_count, stripe_link_id FROM sales WHERE id = '${id}'`)[0]
+    assert.deepEqual(row, { status: 'draft', paid_at: null, token_hash: null, email_count: 0, stripe_link_id: null })
+    assert.equal(mock.emails.length, mails)
+    assert.equal(mock.stripe.length, stripeCalls)
+    const saved = (await api(`/api/admin/sales/${id}`)).data.sale
+    assert.equal(saved.notes, 'first pass')
+    assert.equal(saved.customer_email, 'draftonly2@example.com')
+    assert.equal(saved.amount_cents, 4500)
+  })
+
+  test('admin ui (real browser): save draft with saving / saved / error states, duplicate opens the new draft, delete asks for the order number, KST-403 shows no delete', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const pid = await fake403()
+    const browser = await chromium.launch()
+    const mails = mock.emails.length
+    try {
+      const name = cookie.slice(0, cookie.indexOf('='))
+      const value = cookie.slice(cookie.indexOf('=') + 1)
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      await ctx.addCookies([{ name, value, url: site.base }])
+      const pg = await ctx.newPage()
+      pg.on('dialog', (dlg) => dlg.accept())
+      const sales = pg.locator('#admin-sales')
+      const field = (l) => sales.getByLabel(l, { exact: true })
+      const who = `ui${Date.now().toString(36)}`
+
+      // new sale: the action is "save draft"; a refused save says "not saved" and keeps the form
+      await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+      await pg.evaluate(() => localStorage.clear())
+      await sales.getByRole('button', { name: 'new sale' }).click()
+      await field('name').fill(`${who} Buyer`)
+      await field('title').fill(`${who} beat`)
+      await field('method').selectOption('zelle')
+      await field('amount (usd)').fill('30')
+      await sales.locator('[data-save-state="unsaved"]').waitFor()
+      assert.match(await sales.locator('[data-save-state="unsaved"]').textContent(), /not saved yet · kept on this device/)
+      await sales.getByRole('button', { name: 'save draft' }).click() // no email yet: refused
+      await sales.locator('[data-save-state="error"]').waitFor()
+      assert.match(await sales.locator('[data-save-state="error"]').textContent(), /^draft not saved: check the marked fields\.$/)
+      assert.equal(await field('name').inputValue(), `${who} Buyer`, 'nothing lost')
+      assert.equal((await api(`/api/admin/sales?q=${who}`)).data.sales.length, 0)
+      // saving: the button says so while it runs, then the draft opens with "draft saved"
+      await field('email').fill(`${who}@example.com`)
+      let release
+      const held = new Promise((r) => (release = r))
+      await pg.route('**/api/admin/sales', async (route) => {
+        if (route.request().method() === 'POST') await held
+        await route.continue()
+      })
+      await sales.getByRole('button', { name: 'save draft' }).click()
+      await sales.getByRole('button', { name: 'saving draft…' }).waitFor()
+      release()
+      await sales.locator('.sale-title').waitFor()
+      await pg.unroute('**/api/admin/sales')
+      const flash = await sales.textContent()
+      assert.match(flash, /draft saved as KST-\d{3}\. nothing was sent and it isn’t paid/)
+      const made = (await api(`/api/admin/sales?q=${who}`)).data.sales
+      assert.equal(made.length, 1)
+      assert.equal(made[0].status, 'draft')
+
+      // in the draft: edits read "unsaved changes" until saved; a failed save says so and keeps the edit
+      const state = () => sales.locator('[data-save-state]').getAttribute('data-save-state')
+      assert.equal(await state(), 'clean')
+      await field('private notes').fill('call back friday')
+      assert.equal(await state(), 'unsaved')
+      assert.match(await sales.locator('[data-save-state]').textContent(), /unsaved changes/)
+      await pg.route(`**/api/admin/sales/${made[0].id}`, (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'something went wrong. try again.' }) }) : route.continue()))
+      await sales.getByRole('button', { name: 'save draft' }).click()
+      await pg.waitForFunction(() => document.querySelector('#admin-sales [data-save-state]')?.getAttribute('data-save-state') === 'error')
+      assert.match(await sales.locator('[data-save-state]').textContent(), /not saved: something went wrong\. try again\. your edits are still here\./)
+      assert.equal(await field('private notes').inputValue(), 'call back friday')
+      assert.notEqual((await api(`/api/admin/sales/${made[0].id}`)).data.sale.notes, 'call back friday', 'really not saved')
+      await pg.unroute(`**/api/admin/sales/${made[0].id}`)
+      await sales.getByRole('button', { name: 'save draft' }).click()
+      await pg.waitForFunction(() => document.querySelector('#admin-sales [data-save-state]')?.getAttribute('data-save-state') === 'saved')
+      assert.match(await sales.locator('[data-save-state]').textContent(), /draft saved · nothing was sent/)
+      const after = (await api(`/api/admin/sales/${made[0].id}`)).data.sale
+      assert.equal(after.notes, 'call back friday')
+      assert.equal(after.status, 'draft')
+
+      // duplicate: files off by default; opens the new draft, clearly named
+      assert.equal(await sales.locator('[data-include-files]').isChecked(), false)
+      await sales.getByRole('button', { name: 'duplicate as new draft' }).click()
+      await pg.waitForFunction((o) => !document.querySelector('#admin-sales .t-label')?.textContent?.startsWith(o), made[0].order)
+      const label = await sales.locator('.t-label').first().textContent()
+      const copyOrder = label.match(/KST-\d{3}/)[0]
+      assert.notEqual(copyOrder, made[0].order)
+      assert.match(label, /· draft$/)
+      assert.match(await sales.textContent(), new RegExp(`new draft ${copyOrder}, copied from ${made[0].order}, no files\\. review it before sending\\.`))
+
+      // delete the copy: names it, says it can't be undone, only goes once the number is typed
+      await sales.getByRole('button', { name: 'delete sale' }).click()
+      const dlg = pg.locator(`[data-delete-dialog="${copyOrder}"]`)
+      await dlg.waitFor()
+      assert.match(await dlg.textContent(), new RegExp(`delete ${copyOrder}\\?\\s*${who} Buyer · ${who} beat\\.[\\s\\S]*this can’t be undone`))
+      const go = dlg.getByRole('button', { name: `delete ${copyOrder}` })
+      assert.equal(await go.isDisabled(), true)
+      await dlg.locator('[data-delete-confirm]').fill('KST-000')
+      assert.equal(await go.isDisabled(), true)
+      await dlg.getByRole('button', { name: 'go back' }).click()
+      assert.equal(await dlg.count(), 0)
+      assert.equal((await api(`/api/admin/sales?q=${copyOrder}`)).data.sales.length, 1, 'going back deletes nothing')
+      await sales.getByRole('button', { name: 'delete sale' }).click()
+      await dlg.locator('[data-delete-confirm]').fill(copyOrder)
+      await go.click()
+      await sales.locator('[data-flash="list"]').waitFor()
+      assert.match(await sales.locator('[data-flash="list"]').textContent(), new RegExp(`^deleted ${copyOrder}\\. 0 files removed from storage\\.$`))
+      assert.equal((await api(`/api/admin/sales?q=${copyOrder}`)).data.sales.length, 0)
+
+      // KST-403: no delete action, a clear reason instead
+      await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+      await sales.getByRole('button', { name: /open KST-403, / }).click()
+      await sales.locator('[data-delete-protected]').waitFor()
+      assert.equal(await sales.locator('[data-delete-protected]').textContent(), 'KST-403 is protected: it can’t be deleted.')
+      assert.equal(await sales.getByRole('button', { name: 'delete sale' }).count(), 0)
+      assert.equal(rowsOf(pid).sales, 1)
+      assert.equal(mock.emails.length, mails, 'nothing in this walk-through sent an email')
+      await ctx.close()
+    } finally {
+      await browser.close()
+    }
+  })
+
   test('admin sales screen shows the cover art thumbnail (real browser), with a clean fallback', async (t) => {
     let chromium
     try {
@@ -2208,7 +2589,7 @@ describe('direct sales', () => {
 
         // create: the kept draft is cleared at once; a fresh form starts blank on stripe again
         await sales.getByLabel('cover art file').setInputFiles(art)
-        await sales.getByRole('button', { name: 'create sale' }).click()
+        await sales.getByRole('button', { name: 'save draft' }).click()
         await sales.locator('.sale-title').waitFor()
         assert.equal(await saved(), null, 'cleared after a successful create')
         assert.equal((await api(`/api/admin/sales?q=${who}`)).data.sales.length, 1, 'exactly one sale')

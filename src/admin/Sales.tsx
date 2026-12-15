@@ -88,7 +88,7 @@ function Thumb({ src, alt, size = 48 }: ThumbSrc & { size?: 40 | 48 }) {
 }
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-type View = { kind: 'list' } | { kind: 'new' } | { kind: 'sale'; id: string; flash?: string[] } | { kind: 'licenses' }
+type View = { kind: 'list'; flash?: string } | { kind: 'new' } | { kind: 'sale'; id: string; flash?: string[] } | { kind: 'licenses' }
 type Fail = (e: unknown, set: (m: string) => void) => void
 
 export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpired: () => void }) {
@@ -125,9 +125,18 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
           )}
         </nav>
       </div>
-      {!hidden && view.kind === 'list' && <SalesList fail={fail} open={(id) => setView({ kind: 'sale', id })} />}
+      {!hidden && view.kind === 'list' && <SalesList fail={fail} flash={view.flash} open={(id) => setView({ kind: 'sale', id })} />}
       {!hidden && view.kind === 'new' && <NewSaleForm fail={fail} created={(id, flash) => setView({ kind: 'sale', id, flash })} />}
-      {!hidden && view.kind === 'sale' && <SaleView key={view.id} id={view.id} flash={view.flash} fail={fail} />}
+      {!hidden && view.kind === 'sale' && (
+        <SaleView
+          key={view.id}
+          id={view.id}
+          flash={view.flash}
+          fail={fail}
+          opened={(id, flash) => setView({ kind: 'sale', id, flash })}
+          deleted={(msg) => setView({ kind: 'list', flash: msg })}
+        />
+      )}
       {!hidden && view.kind === 'licenses' && <Licenses fail={fail} />}
     </section>
   )
@@ -231,7 +240,7 @@ const readFilter = (): SaleFilter => {
   }
 }
 
-function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
+function SalesList({ fail, open, flash }: { fail: Fail; open: (id: string) => void; flash?: string }) {
   const [q, setQ] = useState('')
   // the status filter, kept for this browser session (back from a sale lands on the same filter)
   const [status, setStatusState] = useState<SaleFilter>(readFilter)
@@ -270,6 +279,11 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
   return (
     <div>
       {data && <Setup config={data.config} />}
+      {flash && (
+        <p className="t-small mb-6 text-bone lowercase" role="status" data-flash="list">
+          {flash}
+        </p>
+      )}
       <label htmlFor={id} className={labelClass}>
         search
       </label>
@@ -603,7 +617,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
   const setItem = (key: number, patch: Partial<Draft>) => setItems((list) => list.map((it) => (it.key === key ? { ...it, ...patch } : it)))
 
   const submit = async () => {
-    setBusy('creating…')
+    setBusy('saving draft…')
     setErr('')
     setFields({})
     const payload: NewSale = {
@@ -617,10 +631,11 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
       done.current = true
       clearSaved()
     } catch (e) {
+      // not saved: say so, and keep the form (and its copy on this device) exactly as it was
       if (e instanceof ApiError && e.status === 422) {
-        setErr('check the marked fields.')
+        setErr('draft not saved: check the marked fields.')
         setFields(e.fields)
-      } else fail(e, setErr)
+      } else fail(e, (m) => setErr(`draft not saved: ${m}`))
       setBusy('')
       return
     }
@@ -641,7 +656,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
         }
       }
     }
-    created(d.sale.id, [...(d.warnings ?? []), ...problems])
+    created(d.sale.id, [`draft saved as ${d.sale.order}. nothing was sent and it isn’t paid: review it, then get paid below.`, ...(d.warnings ?? []), ...problems])
   }
 
   const other = v.payment_method === 'other'
@@ -763,13 +778,20 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
       </Block>
 
       <div className="flex flex-wrap items-center gap-4 border-t border-line pt-8">
-        <button type="submit" className="btn-solid" disabled={!!busy}>
-          {busy || 'create sale'}
+        <button type="submit" className="btn-solid" disabled={!!busy} data-save-draft>
+          {busy || 'save draft'}
         </button>
-        {err && <span className="t-small text-bone lowercase">{err}</span>}
+        <span className="sr-only" aria-live="polite">
+          {busy === 'saving draft…' ? 'saving draft' : err}
+        </span>
+        {err && (
+          <span className="t-small text-bone lowercase" data-save-state="error">
+            {err}
+          </span>
+        )}
         {!busy && savedAt !== null && (
-          <span className="t-small ml-auto flex items-center gap-4 text-dim lowercase" data-autosave="saved">
-            draft kept on this device
+          <span className="t-small ml-auto flex items-center gap-4 text-dim lowercase" data-autosave="saved" data-save-state="unsaved">
+            not saved yet · kept on this device
             {!restored && (
               <button type="button" className="sale-x" onClick={discard}>
                 discard
@@ -950,7 +972,7 @@ function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes:
   )
 }
 
-function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fail }) {
+function SaleView({ id, flash, fail, opened, deleted }: { id: string; flash?: string[]; fail: Fail; opened: (id: string, flash: string[]) => void; deleted: (msg: string) => void }) {
   const [d, setD] = useState<SaleDetail | null>(null)
   const [err, setErr] = useState('')
   const [note, setNote] = useState<string[]>(flash ?? [])
@@ -958,6 +980,21 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const [notes, setNotes] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
   const [editingPay, setEditingPay] = useState(false)
+  // explicit save: what the customer / notes edits are right now (unsaved until the save goes through)
+  const [saveState, setSaveState] = useState<{ kind: 'idle' | 'saving' | 'saved' | 'error'; at?: number; msg?: string }>({ kind: 'idle' })
+  const [dupFiles, setDupFiles] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const dirty = email !== null || notes !== null
+  // leaving with unsaved edits asks first (nothing is presented as saved that isn't)
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   const load = useCallback(() => {
     salesApi
@@ -1110,23 +1147,78 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
       <Block label="customer">
         <div className="grid gap-5">
           <Pair>
-            <Field label="email" type="email" inputMode="email" value={email ?? sale.customer_email} onChange={setEmail} />
-            <Field label="private notes" textarea rows={2} value={notes ?? sale.notes} onChange={setNotes} />
+            <Field label="email" type="email" inputMode="email" value={email ?? sale.customer_email} onChange={(x) => (setEmail(x), setSaveState({ kind: 'idle' }))} />
+            <Field label="private notes" textarea rows={2} value={notes ?? sale.notes} onChange={(x) => (setNotes(x), setSaveState({ kind: 'idle' }))} />
           </Pair>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              className={sale.status === 'draft' ? 'btn-solid admin-mini' : 'btn-line admin-mini'}
+              data-save-draft={sale.status === 'draft' ? '' : undefined}
+              disabled={!!busy || !dirty}
+              onClick={async () => {
+                // saves the edits only: no email, no payment, no link, the sale stays as it is (a draft stays a draft)
+                setBusy('save')
+                setSaveState({ kind: 'saving' })
+                try {
+                  const x = await salesApi.patch(sale.id, { ...(email !== null ? { customer_email: email } : {}), ...(notes !== null ? { notes } : {}) })
+                  setD(x)
+                  setEmail(null)
+                  setNotes(null)
+                  setSaveState({ kind: 'saved', at: Date.now() })
+                } catch (e) {
+                  fail(e, (m) => setSaveState({ kind: 'error', msg: m }))
+                } finally {
+                  setBusy('')
+                }
+              }}
+            >
+              {saveState.kind === 'saving' ? 'saving…' : sale.status === 'draft' ? 'save draft' : 'save'}
+            </button>
+            <span className="t-small lowercase" role="status" aria-live="polite" data-save-state={saveState.kind === 'idle' ? (dirty ? 'unsaved' : 'clean') : saveState.kind}>
+              {saveState.kind === 'saving'
+                ? <span className="text-mute">saving…</span>
+                : saveState.kind === 'error'
+                  ? <span className="text-bone">not saved: {saveState.msg} your edits are still here.</span>
+                  : dirty
+                    ? <span className="text-bone">unsaved changes</span>
+                    : saveState.kind === 'saved'
+                      ? <span className="text-mute">{sale.status === 'draft' ? 'draft saved' : 'saved'} · nothing was sent</span>
+                      : null}
+            </span>
+          </div>
+        </div>
+      </Block>
+
+      <Block label="repeat customer">
+        <div className="grid gap-4" data-duplicate>
+          <p className="t-small text-mute lowercase">
+            a new draft with the same customer, beats, licenses, value prices and payment details. new order number, unpaid, nothing sent. this sale doesn’t change.
+          </p>
+          <label className="t-small flex items-center gap-3 text-bone lowercase">
+            <input type="checkbox" checked={dupFiles} disabled={!!busy || !d.files.some((f) => f.status === 'ready')} onChange={(e) => setDupFiles(e.target.checked)} data-include-files />
+            include this sale’s files ({d.files.filter((f) => f.status === 'ready').length})
+          </label>
           <button
             type="button"
             className="btn-line admin-mini justify-self-start"
-            disabled={!!busy || (email === null && notes === null)}
-            onClick={() =>
-              act('save', async () => {
-                const x = await salesApi.patch(sale.id, { ...(email !== null ? { customer_email: email } : {}), ...(notes !== null ? { notes } : {}) })
-                setEmail(null)
-                setNotes(null)
-                return x
-              })
-            }
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy('duplicate')
+              setErr('')
+              try {
+                const x = await salesApi.duplicate(sale.id, dupFiles)
+                opened(x.sale.id, [
+                  `new draft ${x.sale.order}, copied from ${sale.order}${x.files_copied ? ` with ${x.files_copied} file${x.files_copied === 1 ? '' : 's'}` : ', no files'}. review it before sending.`,
+                  ...(x.warnings ?? []),
+                ])
+              } catch (e) {
+                fail(e, setErr)
+                setBusy('')
+              }
+            }}
           >
-            {busy === 'save' ? 'saving…' : 'save'}
+            {busy === 'duplicate' ? 'copying…' : 'duplicate as new draft'}
           </button>
         </div>
       </Block>
@@ -1167,7 +1259,103 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
           </button>
         </div>
       )}
+
+      <div className={sale.status !== 'cancelled' && sale.status !== 'refunded' ? '' : 'border-t border-line pt-6'} data-delete>
+        {sale.protected ? (
+          <p className="t-small text-dim lowercase" data-delete-protected>
+            {sale.order} is protected: it can’t be deleted.
+          </p>
+        ) : (
+          <button type="button" className="sale-x" disabled={!!busy} onClick={() => setRemoving(true)}>
+            delete sale
+          </button>
+        )}
+      </div>
+      {removing && !sale.protected && (
+        <DeleteSale
+          order={sale.order}
+          who={`${sale.customer_name} · ${items.map((it) => it.beat_title).join(', ')}`}
+          paid={sale.status === 'paid'}
+          files={d.files.length}
+          onNo={() => setRemoving(false)}
+          onDone={(r) => deleted(`deleted ${r.deleted}. ${r.files.removed} file${r.files.removed === 1 ? '' : 's'} removed from storage${r.files.kept_shared ? `, ${r.files.kept_shared} kept (another sale uses ${r.files.kept_shared === 1 ? 'it' : 'them'})` : ''}.`)}
+          fail={fail}
+          id={sale.id}
+        />
+      )}
     </div>
+  )
+}
+
+/**
+ * Delete for good, asked in the page: names the sale, says it can't be undone, and only goes when the order number
+ * is typed back (the server checks the same). A failed delete leaves the dialog open with the reason.
+ */
+function DeleteSale({ id, order, who, paid, files, onNo, onDone, fail }: { id: string; order: string; who: string; paid: boolean; files: number; onNo: () => void; onDone: (r: { deleted: string; files: { removed: number; kept_shared: number } }) => void; fail: Fail }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const head = useId()
+  const input = useId()
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    const dlg = ref.current
+    if (!dlg || dlg.open) return
+    try {
+      dlg.showModal()
+    } catch {
+      dlg.setAttribute('open', '')
+    }
+  }, [])
+  const ok = typed.trim().toUpperCase() === order
+  return (
+    <dialog
+      ref={ref}
+      className="sale-confirm"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={head}
+      data-delete-dialog={order}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy) onNo()
+      }}
+    >
+      <p id={head} className="text-bone lowercase">
+        delete {order}? {who}.
+      </p>
+      <p className="t-small mt-3 text-mute lowercase">
+        this can’t be undone. the sale, its beats, timeline{files ? ` and its ${files} file${files === 1 ? '' : 's'}` : ''} are removed for good
+        {files ? ' (a file another sale still uses is kept)' : ''}.{paid ? ' the customer’s download link stops working.' : ''}
+      </p>
+      <label htmlFor={input} className="t-small mt-5 block text-mute lowercase">
+        type {order} to confirm
+      </label>
+      <input id={input} className="field mt-2 max-w-xs" value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} data-delete-confirm />
+      {err && <Problem>{err}</Problem>}
+      <div className="mt-6 flex flex-wrap gap-3">
+        <button
+          type="button"
+          className="btn-solid"
+          disabled={!ok || busy}
+          onClick={async () => {
+            setBusy(true)
+            setErr('')
+            try {
+              onDone(await salesApi.remove(id, order))
+            } catch (e) {
+              fail(e, setErr)
+              setBusy(false)
+            }
+          }}
+        >
+          {busy ? 'deleting…' : `delete ${order}`}
+        </button>
+        <button type="button" className="btn-line" autoFocus disabled={busy} onClick={onNo}>
+          go back
+        </button>
+      </div>
+    </dialog>
   )
 }
 

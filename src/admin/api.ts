@@ -91,6 +91,8 @@ export type SaleListRow = SaleSummary & {
 }
 export type SaleList = { config: SalesConfig; status: SaleFilter; counts: Record<SaleFilter, number>; sales: SaleListRow[] }
 export type Sale = SaleSummary & {
+  /** a real sale that can never be deleted (the server refuses too) */
+  protected: boolean
   beat_ref: string | null
   license_type: string
   license_version: number
@@ -141,7 +143,7 @@ export type SaleItem = {
   files: SaleFile[]
 }
 export type SaleEvent = { at: string; type: string; detail: string }
-export type SaleDetail = { sale: Sale; items: SaleItem[]; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null } }
+export type SaleDetail = { sale: Sale; items: SaleItem[]; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null }; duplicated_from?: string; files_copied?: number }
 export type LicenseTemplate = { type: string; name: string; body: string; version: number; updated_at: string | null; builtIn: boolean }
 export type NewSaleItem = { beat_title: string; beat_ref: string; license_type: string; custom_terms: string; value_price: string }
 export type NewSale = {
@@ -173,6 +175,10 @@ export const salesApi = {
   licenses: () => call<{ templates: LicenseTemplate[] }>(`${S}/licenses`),
   saveLicense: (type: string, name: string, body: string) => call<{ templates: LicenseTemplate[] }>(`${S}/licenses/${type}`, jsonInit('PUT', { name, body })),
   deleteFile: (id: string, fid: string) => call<{ ok: true }>(`${S}/${id}/files/${fid}`, { method: 'DELETE' }),
+  /** a new draft copied from this sale (files only when asked) */
+  duplicate: (id: string, includeFiles: boolean) => call<SaleDetail>(`${S}/${id}/duplicate`, jsonInit('POST', { include_files: includeFiles })),
+  /** delete for good: the server wants the order number typed back */
+  remove: (id: string, confirm: string) => call<{ ok: true; deleted: string; files: { removed: number; kept_shared: number } }>(`${S}/${id}`, jsonInit('DELETE', { confirm })),
 
   /** Chunked upload: start, send each part (raw bytes), then complete. onProgress gets 0..1. */
   upload: async (id: string, file: File, onProgress: (p: number) => void, to: { item_id?: string; slot?: SlotName } = {}) => {

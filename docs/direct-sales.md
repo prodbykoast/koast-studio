@@ -170,6 +170,8 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   Access, revoke, refund and cancel always apply to the whole order.
 - **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link
   off first; on a paid sale it stops downloads but moves no money), fix the customer email, notes, timeline of everything.
+  Also: save draft, duplicate as a new draft for a repeat customer, and delete for good (see "admin: delete, duplicate,
+  save draft" below).
 - **History**: search by customer name, email, any beat title on the order, or order number (KST-, K-, KS- or the bare code).
 - **Exclusive**: a second live exclusive of the same beat (same BeatStars id, or same title) is flagged on creation and on the sale.
   After an exclusive is paid, the sale reminds you to take the beat down from BeatStars (not automatic).
@@ -384,3 +386,37 @@ the account that owns the `koast-studio` Pages project.
 - **License-only wording.** A beat with no files (cover art doesn't count) is marked "license only" on the download
   page heading; the email marks it "no files" in its order row. A sale with no files at all keeps the same email subject
   and button, with "everything for your order is on your download page." Mixed sales mark only the beats without files.
+
+## admin: delete, duplicate, save draft
+
+- **Save draft.** The new-sale form's action is "save draft" (`POST /api/admin/sales`, unchanged): it creates a draft
+  and nothing else. No email, no Stripe call, not paid, no link. While it runs the button says "saving draft…"; on
+  success the draft opens with "draft saved as KST-x. nothing was sent and it isn't paid"; a refusal reads "draft not
+  saved: …" and the form keeps everything. Before that first save the form only says "not saved yet · kept on this
+  device" (the autosave is a local copy, never presented as saved). On an existing sale, editing the email or notes
+  shows "unsaved changes" until "save draft" (or "save" once the sale isn't a draft) runs: then "saving…", "draft saved ·
+  nothing was sent", or "not saved: … your edits are still here." The page warns before closing with unsaved edits.
+  Saving is `PATCH /api/admin/sales/<id>` with only `customer_email` / `notes`: it never sends, pays or delivers.
+- **Duplicate.** `POST /api/admin/sales/<id>/duplicate` `{include_files?: boolean}` ("repeat customer" on any sale).
+  Makes a new, independent draft: new id, new KST number, its own timestamps. Copied: customer name and email, every
+  beat (title, BeatStars id, license type, custom terms, value price), amount (or "no amount"), method and Other label.
+  The license copy is filled again for the new order number and date. Not copied: status (always draft), payment
+  reference, paid / closed dates, Stripe link and session, download token, email history, access revocation, private
+  notes, timeline (it gets "created" plus "copied from KST-x"). The original isn't touched. Files are off by default;
+  with `include_files: true` every ready file is added to the matching new beat (same slot, download count 0) pointing
+  at the **same stored object** (no copy in storage). The admin then opens the new draft.
+- **Delete.** `DELETE /api/admin/sales/<id>` `{confirm: "KST-x"}`, behind the admin login and its same-origin check
+  like every admin write. The server refuses unless `confirm` is exactly the sale's order number (422); the admin asks
+  for it in a dialog that names the sale, says it can't be undone and keeps the button disabled until it's typed.
+  A pending Stripe link is switched off first (if Stripe refuses, nothing is deleted, 502). Then the files, beats,
+  timeline and the sale row go.
+- **Files on delete (shared-object safe).** Every path that removes a stored object (deleting a sale, removing one
+  file, replacing a slot) first counts other `sale_files` rows with the same `r2_key`: if any exist the object stays and
+  only this sale's row goes, so deleting the original never breaks a duplicate and vice versa; the last sale to let go
+  removes it. Unfinished uploads are aborted. If an object can't be removed, the sale is **not** deleted: the rows of
+  files already handled are gone, the failed ones stay, a "delete_failed" event is logged and the response (502,
+  `code: "partial"`) lists them, so retrying finishes the job.
+- **KST-403 is protected.** `PROTECTED_ORDERS` in `functions/_lib/sales.ts`. The server refuses to delete it (403,
+  `code: "protected"`) before reading the request, whatever it says; the admin shows "KST-403 is protected: it can't be
+  deleted." and no delete button. Each sale in the API carries `protected: true|false`. Duplicating KST-403 is allowed
+  (it only reads it).

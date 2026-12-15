@@ -176,6 +176,48 @@ export function orderFor(sale: { id: string; order_no?: string | null; license_t
   return sale.license_terms?.includes(`KS-${code}`) ? `KS-${code}` : `K-${code}`
 }
 
+/** Real sales that can never be deleted, whatever the request says. Checked on the server for every delete. */
+export const PROTECTED_ORDERS: ReadonlySet<string> = new Set(['KST-403'])
+export const isProtectedSale = (sale: { id: string; order_no?: string | null; license_terms?: string | null }) => PROTECTED_ORDERS.has(orderFor(sale))
+
+/** Storage and database steps releaseSaleFiles needs (injected, so the rules are tested without R2 or D1). */
+export type FileCleanupIo = {
+  /** how many file rows of OTHER sales point at this stored object (a duplicated sale shares its originals) */
+  othersUsing: (key: string) => Promise<number>
+  deleteObject: (key: string) => Promise<void>
+  abortUpload: (f: FileRow) => Promise<void>
+  dropRow: (id: string) => Promise<void>
+}
+
+/**
+ * Removes a sale's files before the sale itself is deleted. A stored object another sale still uses is kept (only
+ * this sale's row goes); an unfinished upload is aborted. A file whose object can't be deleted keeps its row and is
+ * reported in `failed`, so nothing is left pointing at a missing object and nothing is orphaned silently: the caller
+ * must not delete the sale while anything failed (it can be retried).
+ */
+export async function releaseSaleFiles(files: FileRow[], io: FileCleanupIo): Promise<{ removed: string[]; shared: string[]; failed: { filename: string; error: string }[] }> {
+  const out = { removed: [] as string[], shared: [] as string[], failed: [] as { filename: string; error: string }[] }
+  for (const f of files) {
+    try {
+      if (f.status === 'uploading') {
+        await io.abortUpload(f)
+        await io.dropRow(f.id)
+        out.removed.push(f.filename)
+      } else if ((await io.othersUsing(f.r2_key)) > 0) {
+        await io.dropRow(f.id)
+        out.shared.push(f.filename)
+      } else {
+        await io.deleteObject(f.r2_key)
+        await io.dropRow(f.id)
+        out.removed.push(f.filename)
+      }
+    } catch (e) {
+      out.failed.push({ filename: f.filename, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) })
+    }
+  }
+  return out
+}
+
 /**
  * What an order-number search means: "KST-123" / "kst 123" -> { kst: 'KST-123' }; an older "K-1A2B3C4D",
  * "KS-1A2B3C4D" or bare "1a2b3c4d" -> { code: '1a2b3c4d' } (looked up by sale id); anything else -> null.
