@@ -168,12 +168,22 @@ const d1 = (sql) =>
     stdio: 'pipe',
   })
 
+/** Run a query against the local D1 and return its rows. */
+const d1json = (sql) => {
+  const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'koast-studio-content', '--local', '--persist-to', state, '--json', '--command', sql], {
+    cwd: ROOT,
+    env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
+    stdio: 'pipe',
+  }).toString()
+  return JSON.parse(out.slice(out.indexOf('[')))[0].results
+}
+
 const fetchText = async (url) => {
   const r = await fetch(url)
   return { status: r.status, headers: r.headers, text: await r.text() }
 }
 
-const linkFrom = (email) => email.body.text.match(/download your files: (\S+)/)?.[1]
+const linkFrom = (email) => email.body.text.match(/download your (?:files|licenses?): (\S+)/)?.[1]
 const emailsTo = (addr) => mock.emails.filter((e) => e.body.to[0] === addr)
 
 /* ---------------- setup ---------------- */
@@ -250,9 +260,12 @@ describe('direct sales', () => {
     assert.match(freeSale.license_terms, /Licensee: Free Person/)
     assert.match(freeSale.license_terms, /Fee: free/)
 
-    // nothing to release yet
+    // no files yet: sending is allowed, but only once the admin confirms a license-only send
     const early = await api(`/api/admin/sales/${freeSale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
     assert.equal(early.status, 409)
+    assert.equal(early.data.code, 'no_files')
+    assert.match(early.data.error, /license only\. send anyway\?/)
+    assert.equal((await api(`/api/admin/sales/${freeSale.id}`)).data.sale.status, 'draft', 'nothing changed')
 
     const audio = mp3()
     assert.equal((await upload(freeSale.id, 'Free Beat.mp3', audio)).status, 200)
@@ -569,13 +582,14 @@ describe('direct sales', () => {
     assert.equal(r.data.sale.email_error, null)
   })
 
-  test('order numbers are K-XXXXXXXX everywhere (email, page, license, stripe, search)', async () => {
-    const order = `K-${freeSale.id.slice(2, 10).toUpperCase()}`
+  test('order numbers are KST-### everywhere (email, page, license, stripe, search)', async () => {
     const d = (await api(`/api/admin/sales/${freeSale.id}`)).data
-    assert.equal(d.sale.order, order)
+    const order = d.sale.order
+    assert.match(order, /^KST-\d{3}$/)
+    assert.equal(d1json(`SELECT order_no FROM sales WHERE id = '${freeSale.id}'`)[0].order_no, order, 'stored on the sale')
     assert.ok(d.sale.license_terms.includes(`Order ${order},`))
     const [m] = emailsTo('free@example.com')
-    assert.ok(!m.body.subject.includes(order), 'no order number in the subject')
+    assert.ok(!m.body.subject.includes(order) && !/KST-/.test(m.body.subject), 'no order number in the subject')
     assert.ok(m.body.text.includes(`RECEIPT · ${order}`))
     assert.ok(m.body.html.includes(`receipt · ${order}`))
     const page = await fetchText(freeLink)
@@ -583,13 +597,52 @@ describe('direct sales', () => {
     const lic = await fetchText(`${freeLink}/license.txt`)
     assert.ok(lic.text.includes(`Order:     ${order}`))
     const stripeName = mock.stripe.find((x) => x.path === '/v1/prices' && x.params['metadata[sale_id]'] === stripeSale.id).params['product_data[name]']
-    assert.ok(stripeName.endsWith(`(K-${stripeSale.id.slice(2, 10).toUpperCase()})`), stripeName)
-    for (const q of [order, order.toLowerCase(), order.slice(2), `KS-${order.slice(2)}`]) {
+    assert.match(stripeName, /\(KST-\d{3}\)$/, stripeName)
+    assert.ok(stripeName.endsWith(`(${stripeSale.order})`), stripeName)
+    for (const q of [order, order.toLowerCase(), order.replace('-', ' ')]) {
       const hits = (await api(`/api/admin/sales?q=${encodeURIComponent(q)}`)).data.sales
       assert.deepEqual(hits.map((x) => x.id), [freeSale.id], q)
     }
-    // nothing in the new output still says KS-
-    for (const s of [m.body.html, m.body.text, page.text, lic.text, d.sale.license_terms]) assert.ok(!s.includes('KS-'))
+    // the old K- / KS- forms of this sale's id no longer name it: it was issued a KST number
+    for (const s of [m.body.html, m.body.text, page.text, lic.text, d.sale.license_terms]) assert.ok(!/\bKS?-[0-9A-F]{8}\b/.test(s))
+  })
+
+  test('every sale gets its own KST number; the database refuses a duplicate', async () => {
+    const all = d1json('SELECT id, order_no FROM sales WHERE order_no IS NOT NULL')
+    assert.ok(all.length >= 5)
+    assert.ok(all.every((r) => /^KST-\d{3}$/.test(r.order_no)))
+    assert.equal(new Set(all.map((r) => r.order_no)).size, all.length, 'no two sales share a number')
+    // storage-level guarantee: the unique index rejects a second sale with the same number
+    assert.throws(() => d1(`UPDATE sales SET order_no = '${all[0].order_no}' WHERE id = '${all[1].id}'`), /UNIQUE constraint failed: sales\.order_no/)
+    assert.equal(d1json(`SELECT order_no FROM sales WHERE id = '${all[1].id}'`)[0].order_no, all[1].order_no, 'unchanged')
+  })
+
+  test('new numbers skip every taken one (old and new), and a full range is reported, not looped on', async () => {
+    // fill KST-100..KST-999 except one free number with placeholder sales (deleted again at the end)
+    const taken = new Set(d1json('SELECT order_no FROM sales WHERE order_no IS NOT NULL').map((r) => r.order_no))
+    const free = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`).filter((n) => !taken.has(n))
+    const keep = free[free.length - 1]
+    const fill = `WITH RECURSIVE n(x) AS (SELECT 100 UNION ALL SELECT x + 1 FROM n WHERE x < 999)
+      INSERT INTO sales (id, created_at, updated_at, customer_name, customer_email, beat_title, beat_key, license_type, license_name, license_version, license_terms, amount_cents, payment_method, status, order_no)
+      SELECT 's_fill' || x, '2026-01-01', '2026-01-01', 'Filler', 'fill@example.com', 'Fill', 'title:fill', 'lease', 'Lease', 1, '', 0, 'free', 'cancelled', 'KST-' || x
+      FROM n WHERE 'KST-' || x NOT IN (SELECT order_no FROM sales WHERE order_no IS NOT NULL) AND 'KST-' || x != '${keep}'`
+    d1(fill)
+    try {
+      assert.equal(d1json('SELECT COUNT(*) AS n FROM sales WHERE order_no IS NOT NULL')[0].n, 899)
+      // two sales at once with one number left: exactly one gets it, the other is told the range is full
+      const [x, y] = await Promise.all([newSale({ customer_name: 'Last One', customer_email: 'last1@example.com' }), newSale({ customer_name: 'Last Two', customer_email: 'last2@example.com' })])
+      const ok = [x, y].filter((r) => r.status === 200)
+      const full = [x, y].filter((r) => r.status === 503)
+      assert.equal(ok.length, 1, JSON.stringify([x.status, y.status]))
+      assert.equal(ok[0].data.sale.order, keep, 'the one free number')
+      assert.equal(full.length, 1)
+      assert.match(full[0].data.error, /every order number \(KST-100 to KST-999\) is used/)
+      assert.equal(d1json("SELECT COUNT(*) AS n FROM sales WHERE customer_name LIKE 'Last %'")[0].n, 1, 'the refused sale left nothing behind')
+      d1(`DELETE FROM sale_items WHERE sale_id = '${ok[0].data.sale.id}'; DELETE FROM sale_events WHERE sale_id = '${ok[0].data.sale.id}'; DELETE FROM sales WHERE id = '${ok[0].data.sale.id}'`)
+    } finally {
+      d1("DELETE FROM sales WHERE id LIKE 's_fill%'")
+    }
+    assert.match((await newSale({ customer_name: 'After Fill', customer_email: 'after@example.com' })).data.sale.order, /^KST-\d{3}$/)
   })
 
   test('license downloads: .txt and .pdf with the exact license, behind the same link checks', async () => {
@@ -637,8 +690,9 @@ describe('direct sales', () => {
     const [m] = emailsTo('free@example.com')
     const { html, text, subject } = m.body
     assert.equal(subject, '"Free Beat" · your files are ready')
-    assert.ok(!/K-[0-9A-F]{8}/.test(subject), 'no order number in the subject')
-    assert.ok(html.includes(`receipt · K-${freeSale.id.slice(2, 10).toUpperCase()}`), 'order number stays in the body')
+    assert.ok(!/KST-|K-[0-9A-F]{8}/.test(subject), 'no order number in the subject')
+    assert.ok(html.includes(`receipt · ${freeSale.order}`), 'order number stays in the body')
+    assert.match(freeSale.order, /^KST-\d{3}$/)
 
     // layer 1: dark only, declared every way clients read it
     assert.ok(html.includes('<meta name="color-scheme" content="dark only">'))
@@ -647,14 +701,14 @@ describe('direct sales', () => {
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*background-color:#000000!important/)
     assert.match(html, /\[data-ogsc\] \.tx\{color:#efe7d6!important\}/)
     assert.match(html, /\[data-ogsb\] \.bg/)
-    // layer 2: bgcolor on html, body and every table / cell (the button cell is the one cream cell)
+    // layer 2: bgcolor on html, body and every table / cell (the button ring is the one white cell)
     assert.match(html, /<html [^>]*bgcolor="#000000"/)
     assert.match(html, /<body [^>]*bgcolor="#000000"/)
     const tables = html.match(/<table\b[^>]*>/g)
     assert.deepEqual(tables.filter((x) => !x.includes('bgcolor="#000000"')).length, 1, 'only the button table has no black bgcolor')
     const cells = html.match(/<td\b[^>]*>/g)
     assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
-    assert.equal(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).length, 1, 'only the button cell is not black / divider')
+    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring'], 'only the button ring is not black / divider')
     // layer 3: every inline color / background-color is !important
     const decls = [...html.matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
     assert.ok(decls.length > 40)
@@ -675,9 +729,14 @@ describe('direct sales', () => {
     assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR')
     assert.equal(png[25], 2, 'email logo is RGB with no alpha channel (black baked in)')
     assert.equal((await fetch(`${site.base}/assets/email-logo.png`)).status, 200)
-    // one button, no pills or panels
+    // one button: the site's white pill (.btn-solid) with black Inter Tight text; no other pills or panels
     assert.equal((html.match(/download your files<\/a>/g) ?? []).length, 1)
-    assert.ok(!html.includes('999px'))
+    assert.equal((html.match(/999px/g) ?? []).length, 2, 'only the button ring and pill are rounded')
+    assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;"><a class="btn" href="[^"]+" style="display:inline-block;background-color:#ffffff !important;border-radius:999px;padding:15px 24px 16px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:#060606 !important;text-decoration:none;">download your files<\/a><\/td>/)
+    // the button keeps white / black where clients force their own dark mode, and Inter Tight is loaded where fonts load
+    assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^\n]*\.btn\{background-color:#ffffff!important;color:#060606!important\}\}\n/)
+    assert.ok(html.includes('[data-ogsc] .btn{color:#060606!important}[data-ogsb] .btn{background-color:#ffffff!important}'))
+    assert.ok(html.includes('<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap" rel="stylesheet">'))
     assert.ok(!/border:1px solid/.test(html))
     // receipt: order, item and tier, amount
     for (const s of ['Order', 'Free Beat · Lease', 'Paid', '>Free<']) assert.ok(html.includes(s), s)
@@ -823,10 +882,11 @@ describe('direct sales', () => {
     assert.ok(d.events.some((e) => e.type === 'file_replaced' && e.detail === 'sunset first.mp3 -> sunset.mp3'))
     assert.equal(d.items[1].files.length, 0)
 
-    // every beat needs a file before it can be paid
+    // a beat with no files needs a confirm (license-only for that beat); the other beat's files don't hide it
     const early = await api(`/api/admin/sales/${multi.id}/record-payment`, { method: 'POST', body: {} })
     assert.equal(early.status, 409)
-    assert.match(early.data.error, /Harbor Lights/)
+    assert.equal(early.data.code, 'no_files')
+    assert.match(early.data.error, /no files on "Harbor Lights": those beats go out as license only/)
     assert.equal((await upload(multi.id, 'harbor.mp3', mp3(), { item_id: b.id, slot: 'mp3' })).status, 200)
     assert.equal((await upload(multi.id, 'harbor stems.zip', zip(2000), { item_id: b.id, slot: 'stems' })).status, 200)
 
@@ -884,6 +944,82 @@ describe('direct sales', () => {
     for (const p of ['', '/license.txt', '/license-2.pdf', `/${sunset.id}`]) assert.equal((await fetch(`${url}${p}`)).status, 404, p || 'page')
   })
 
+  test('no file slot is required: mp3 only, any one slot alone, or none (license-only, after a confirm)', async () => {
+    const send = async (name, slots) => {
+      const email = `${name}@example.com`
+      const c = await newSale({ customer_name: name, customer_email: email, beat_title: `Beat ${name}` })
+      assert.equal(c.status, 200)
+      const sale = c.data.sale
+      const item = c.data.items[0].id
+      for (const [slot, file, buf] of slots) assert.equal((await upload(sale.id, file, buf, { item_id: item, slot })).status, 200, `${slot} upload`)
+      const body = slots.length ? { method: 'free' } : { method: 'free', no_files: true }
+      const p = await api(`/api/admin/sales/${sale.id}/record-payment`, { method: 'POST', body })
+      assert.equal(p.status, 200, JSON.stringify(p.data))
+      assert.equal(p.data.sale.status, 'paid')
+      const mails = emailsTo(email)
+      assert.equal(mails.length, 1)
+      const page = await fetchText(linkFrom(mails[0]))
+      assert.equal(page.status, 200)
+      return { sale, mail: mails[0], page }
+    }
+    // mp3 only: stems and artwork left empty, sends with no confirm and no error
+    const mp3Only = await send('mp3only', [['mp3', 'only.mp3', mp3()]])
+    assert.ok(mp3Only.page.text.includes('only.mp3'))
+    assert.equal((mp3Only.page.text.match(/class="fname"/g) ?? []).length, 1)
+    assert.ok(mp3Only.mail.body.html.includes('download your files</a>'))
+    // each slot works alone
+    for (const [slot, file, buf] of [['stems', 'only stems.zip', zip(1500)], ['artwork', 'only art.png', png()]]) {
+      const r = await send(`${slot}only`, [[slot, file, buf]])
+      assert.ok(r.page.text.includes(file), file)
+      assert.equal((r.page.text.match(/class="fname"/g) ?? []).length, 1)
+    }
+    // none: a 409 asks first (nothing sent, nothing changed); confirmed, it goes out license-only with working links
+    const bare = (await newSale({ customer_name: 'nofiles', customer_email: 'nofiles@example.com', beat_title: 'Bare Beat' })).data.sale
+    const ask = await api(`/api/admin/sales/${bare.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
+    assert.equal(ask.status, 409)
+    assert.equal(ask.data.code, 'no_files')
+    assert.equal(ask.data.error, 'no files uploaded: the customer gets the license only. send anyway?')
+    assert.equal(emailsTo('nofiles@example.com').length, 0)
+    const none = await api(`/api/admin/sales/${bare.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })
+    assert.equal(none.status, 200)
+    const [m] = emailsTo('nofiles@example.com')
+    assert.equal(emailsTo('nofiles@example.com').length, 1)
+    // the email's one button opens the page that holds the license downloads, and says so
+    assert.ok(m.body.html.includes('>download your license</a>'))
+    assert.ok(!m.body.html.includes('download your files'))
+    const url = linkFrom(m)
+    assert.ok(m.body.text.includes(`download your license: ${url}`))
+    const page = await fetchText(url)
+    assert.equal(page.status, 200)
+    assert.ok(!page.text.includes('class="fname"'), 'no file rows')
+    assert.ok(!/no files for this beat/i.test(page.text), 'no "missing files" message')
+    assert.ok(page.text.includes('<h1>your license.</h1>') && page.text.includes('<h2>Bare Beat</h2>') && page.text.includes('class="terms"'))
+    const firstLine = none.data.sale.license_terms.split('\n')[0].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    assert.ok(firstLine.length > 5 && page.text.includes(firstLine), 'the license copy is on the page')
+    for (const ext of ['txt', 'pdf']) {
+      assert.ok(page.text.includes(`/license.${ext}"`))
+      assert.equal((await fetch(`${url}/license.${ext}`)).status, 200)
+    }
+    for (const href of [...m.body.html.matchAll(/href="([^"]+)"/g)].map((x) => x[1]).filter((h) => h.includes('/d/'))) assert.equal((await fetch(href)).status, 200, href)
+    // a stripe link with no files asks the same way, then works once confirmed
+    const st = (await newSale({ customer_name: 'nofilesstripe', customer_email: 'nfs@example.com', beat_title: 'Bare Stripe', amount: '30', payment_method: 'stripe' })).data.sale
+    const askLink = await api(`/api/admin/sales/${st.id}/stripe-link`, { method: 'POST', body: {} })
+    assert.equal(askLink.status, 409)
+    assert.equal(askLink.data.code, 'no_files')
+    assert.match(askLink.data.error, /make the link anyway\?/)
+    const link = await api(`/api/admin/sales/${st.id}/stripe-link`, { method: 'POST', body: { no_files: true } })
+    assert.equal(link.status, 200)
+    assert.equal(link.data.sale.status, 'awaiting_payment')
+  })
+
+  test('admin UI marks no slot as required', async () => {
+    const src = readFileSync(join(ROOT, 'src', 'admin', 'Sales.tsx'), 'utf8')
+    assert.ok(!/optional:\s*true/.test(src), 'no slot is singled out as the optional one')
+    assert.ok(src.includes(`{!name && <span className="t-small text-dim">optional</span>}`), 'every empty slot reads "optional"')
+    assert.ok(!src.includes('add files to every beat first'))
+    assert.ok(!/disabled=\{!!busy \|\| !(allReady|ready)\}/.test(src), 'send buttons are not blocked on files')
+  })
+
   test('a second exclusive is caught across beats of multi-beat sales', async () => {
     const one = await api('/api/admin/sales', {
       method: 'POST',
@@ -915,7 +1051,7 @@ describe('direct sales', () => {
     // a sale exactly as it was stored before migration 0005 (and before the K- prefix)
     const s = (await newSale({ customer_name: 'Old Timer', customer_email: 'old@example.com', beat_title: 'Vintage' })).data.sale
     const code = s.id.slice(2, 10).toUpperCase()
-    d1(`DELETE FROM sale_items WHERE sale_id = '${s.id}'; UPDATE sales SET license_terms = 'LEASE LICENSE. Order KS-${code}, dated today.' WHERE id = '${s.id}'`)
+    d1(`DELETE FROM sale_items WHERE sale_id = '${s.id}'; UPDATE sales SET order_no = NULL, license_terms = 'LEASE LICENSE. Order KS-${code}, dated today.' WHERE id = '${s.id}'`)
     const old = (await api(`/api/admin/sales/${s.id}`)).data
     assert.equal(old.sale.order, `KS-${code}`)
     assert.equal(old.items.length, 1)
@@ -938,6 +1074,12 @@ describe('direct sales', () => {
     const lic = await fetch(`${linkFrom(m)}/license.txt`)
     assert.match(lic.headers.get('content-disposition'), new RegExp(`koast-license-KS-${code}-vintage\\.txt`))
     assert.deepEqual((await api(`/api/admin/sales?q=KS-${code}`)).data.sales.map((x) => x.id), [s.id])
+    // a K- sale (made after the K- prefix, before KST numbers) keeps its K- number and is still found by it
+    const k = (await newSale({ customer_name: 'K Era', customer_email: 'kera@example.com', beat_title: 'Middle' })).data.sale
+    const kc = k.id.slice(2, 10).toUpperCase()
+    d1(`UPDATE sales SET order_no = NULL WHERE id = '${k.id}'`)
+    assert.equal((await api(`/api/admin/sales/${k.id}`)).data.sale.order, `K-${kc}`)
+    for (const q of [`K-${kc}`, kc.toLowerCase()]) assert.deepEqual((await api(`/api/admin/sales?q=${q}`)).data.sales.map((x) => x.id), [k.id], q)
   })
 
   test('admin login is rate limited after 5 wrong passwords', async () => {

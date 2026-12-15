@@ -58,6 +58,8 @@ export type SaleRow = {
   email_error: string | null
   /** migration 0005; missing (undefined) before it is applied */
   payment_label?: string
+  /** migration 0006: "KST-123"; null for sales made before it, missing (undefined) before it is applied */
+  order_no?: string | null
 }
 
 /** One beat on a sale, with its own license copy (migration 0005). Older sales have one virtual item, id 'main'. */
@@ -103,25 +105,82 @@ export function newId(prefix: string): string {
   return prefix + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** The 8-character code an order number is built from (first 8 hex of the sale id, uppercase). */
+/** The 8-character code older order numbers were built from (first 8 hex of the sale id, uppercase). */
 export const orderCode = (id: string) => id.replace(/^s_/, '').slice(0, 8).toUpperCase()
 
-/** Order number for a new sale: K-XXXXXXXX. */
-export const orderNumber = (id: string) => `K-${orderCode(id)}`
+/** Order numbers for new sales: "KST-" and three digits. 900 possible numbers (KST-100 to KST-999). */
+export const ORDER_MIN = 100
+export const ORDER_MAX = 999
+export const ORDER_RE = /^KST-\d{3}$/
 
 /**
- * Order number to show for an existing sale. Sales created before the K- prefix have "KS-XXXXXXXX" in their
- * stored license copy, which is what the customer was given: keep showing that one. No data is migrated.
+ * A random order number that is not in `taken`, or null when every number is used. Picks from the free numbers
+ * directly, so it never loops on collisions however full the range is. `taken` holds every stored order number;
+ * older K-XXXXXXXX / KS-XXXXXXXX numbers can't equal a KST- number, so they never need to be excluded.
  */
-export function orderFor(sale: { id: string; license_terms?: string | null }): string {
+export function pickOrderNumber(taken: Iterable<string>, rand: (n: number) => number = randomBelow): string | null {
+  const used = new Set(taken)
+  const free: string[] = []
+  for (let n = ORDER_MIN; n <= ORDER_MAX; n++) if (!used.has(`KST-${n}`)) free.push(`KST-${n}`)
+  return free.length ? free[rand(free.length)] : null
+}
+
+/** Uniform random integer in [0, n), from the platform CSPRNG (no modulo bias). */
+export function randomBelow(n: number): number {
+  const limit = Math.floor(0x1_0000_0000 / n) * n
+  const buf = new Uint32Array(1)
+  do crypto.getRandomValues(buf)
+  while (buf[0] >= limit)
+  return buf[0] % n
+}
+
+export const ORDER_TRIES = 5
+export const isOrderTaken = (e: unknown) => /UNIQUE constraint failed: sales\.order_no/i.test(String(e))
+
+/**
+ * Give a new sale a KST- number nobody has: read the stored numbers, pick a free one, insert. The unique index on
+ * sales.order_no (migration 0006) is the real guarantee: if another sale took the same number between the read and
+ * the insert, the insert fails on that index and we read and pick again (up to ORDER_TRIES times). Returns
+ * { exhausted: true } when every number is used.
+ */
+export async function withOrderNumber<T>(
+  readTaken: () => Promise<string[]>,
+  insert: (order: string) => Promise<T>,
+  rand?: (n: number) => number,
+): Promise<{ value: T; order: string; attempts: number } | { exhausted: true }> {
+  for (let attempt = 1; ; attempt++) {
+    const order = pickOrderNumber(await readTaken(), rand)
+    if (!order) return { exhausted: true }
+    try {
+      return { value: await insert(order), order, attempts: attempt }
+    } catch (e) {
+      if (attempt < ORDER_TRIES && isOrderTaken(e)) continue
+      throw e
+    }
+  }
+}
+
+/**
+ * Order number to show for a sale: its stored KST- number (migration 0006). Sales from before that have none and
+ * keep the number they were issued, derived from the id: "KS-XXXXXXXX" if that is what their license copy says
+ * (the very first sales), else "K-XXXXXXXX". No data is migrated.
+ */
+export function orderFor(sale: { id: string; order_no?: string | null; license_terms?: string | null }): string {
+  if (sale.order_no) return sale.order_no
   const code = orderCode(sale.id)
   return sale.license_terms?.includes(`KS-${code}`) ? `KS-${code}` : `K-${code}`
 }
 
-/** "K-1A2B3C4D", "ks-1a2b3c4d" or a bare "1a2b3c4d" -> the hex code to look a sale up by, else null. */
-export function orderQuery(q: string): string | null {
-  const m = q.trim().match(/^(?:ks?-)?([0-9a-f]{8})$/i)
-  return m ? m[1].toLowerCase() : null
+/**
+ * What an order-number search means: "KST-123" / "kst 123" -> { kst: 'KST-123' }; an older "K-1A2B3C4D",
+ * "KS-1A2B3C4D" or bare "1a2b3c4d" -> { code: '1a2b3c4d' } (looked up by sale id); anything else -> null.
+ */
+export function orderQuery(q: string): { kst: string } | { code: string } | null {
+  const t = q.trim()
+  const kst = t.match(/^kst[-\s]?(\d{3})$/i)
+  if (kst) return { kst: `KST-${kst[1]}` }
+  const m = t.match(/^(?:ks?-)?([0-9a-f]{8})$/i)
+  return m ? { code: m[1].toLowerCase() } : null
 }
 
 export function money(cents: number, currency = 'usd'): string {
@@ -258,7 +317,7 @@ export function groupFiles<F extends Pick<FileRow, 'item_id'>>(items: ItemRow[],
   return items.map((item, i) => ({ item, files: files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === item.id : i === 0)) }))
 }
 
-type Conflict = Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at' | 'license_terms'>
+type Conflict = Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at' | 'license_terms' | 'order_no'>
 
 /** Other live exclusive sales of the same beat (draft and closed sales don't count), across every beat on a sale. */
 export async function exclusiveConflicts(db: D1Database, key: string, exceptId?: string): Promise<Conflict[]> {
@@ -266,7 +325,7 @@ export async function exclusiveConflicts(db: D1Database, key: string, exceptId?:
   try {
     const { results } = await db
       .prepare(
-        `SELECT id, status, customer_name, created_at, license_terms FROM sales s WHERE ${live} AND (
+        `SELECT s.* FROM sales s WHERE ${live} AND (
            EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id AND i.beat_key = ?1 AND i.license_type = 'exclusive')
            OR (NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id) AND s.beat_key = ?1 AND s.license_type = 'exclusive')
          ) ORDER BY created_at`,
@@ -277,7 +336,7 @@ export async function exclusiveConflicts(db: D1Database, key: string, exceptId?:
   } catch (e) {
     if (!isMissingSchema(e)) throw e
     const { results } = await db
-      .prepare(`SELECT id, status, customer_name, created_at, license_terms FROM sales WHERE beat_key = ?1 AND license_type = 'exclusive' AND ${live} ORDER BY created_at`)
+      .prepare(`SELECT * FROM sales WHERE beat_key = ?1 AND license_type = 'exclusive' AND ${live} ORDER BY created_at`)
       .bind(key, exceptId ?? '')
       .all<Conflict>()
     return results ?? []
@@ -321,7 +380,7 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
     .bind(nowIso(), sale.id)
     .first<{ email_attempts: number }>()
   const n = attempt?.email_attempts ?? sale.email_attempts + 1
-  const mail = deliveryEmail({ sale, items: await itemsOf(db, sale), url, origin })
+  const mail = deliveryEmail({ sale, items: await itemsOf(db, sale), url, origin, fileCount: (await readyFiles(db, sale.id)).length })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {

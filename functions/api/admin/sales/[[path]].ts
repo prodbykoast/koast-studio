@@ -46,7 +46,7 @@ import {
   newId,
   nowIso,
   orderFor,
-  orderNumber,
+  withOrderNumber,
   orderQuery,
   PART_BYTES,
   PAYMENT_LABEL_MAX,
@@ -156,19 +156,28 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
 async function list(env: Env, db: D1Database, url: URL) {
   const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100)
   const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-  // an order number (K-XXXXXXXX, or an older KS-XXXXXXXX) finds its sale by id
-  const code = orderQuery(q)
+  // an order number finds its sale: KST-123 by its stored number, an older K- / KS-XXXXXXXX by the sale id
+  const oq = orderQuery(q)
+  const kst = oq && 'kst' in oq ? oq.kst : '-'
+  const code = oq && 'code' in oq ? `s_${oq.code}%` : '-'
   const where = "customer_name LIKE ?1 ESCAPE '\\' OR customer_email LIKE ?1 ESCAPE '\\' OR beat_title LIKE ?1 ESCAPE '\\' OR id LIKE ?2"
-  const run = (sql: string) => (q ? db.prepare(sql).bind(like, code ? `s_${code}%` : '-') : db.prepare(sql)).all<SaleRow & { item_count?: number }>()
+  const items = '(SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = sales.id) AS item_count'
+  const more = "OR id IN (SELECT sale_id FROM sale_items WHERE beat_title LIKE ?1 ESCAPE '\\')"
+  // newest schema first; a database without migration 0006 (order_no) or 0005 (sale_items) falls back a step
+  const tries = [
+    q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} OR order_no = ?3 ORDER BY created_at DESC LIMIT 200` : `SELECT *, ${items} FROM sales ORDER BY created_at DESC LIMIT 200`,
+    q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} ORDER BY created_at DESC LIMIT 200` : null,
+    q ? `SELECT * FROM sales WHERE ${where} ORDER BY created_at DESC LIMIT 200` : 'SELECT * FROM sales ORDER BY created_at DESC LIMIT 200',
+  ].filter((x): x is string => !!x)
   let results: (SaleRow & { item_count?: number })[] | undefined
-  try {
-    // with migration 0005: every beat on a sale is searchable, and the list shows how many beats there are
-    const items = "(SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = sales.id) AS item_count"
-    const more = "OR id IN (SELECT sale_id FROM sale_items WHERE beat_title LIKE ?1 ESCAPE '\\')"
-    results = (await run(q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} ORDER BY created_at DESC LIMIT 200` : `SELECT *, ${items} FROM sales ORDER BY created_at DESC LIMIT 200`)).results
-  } catch (e) {
-    if (!isMissingSchema(e)) throw e
-    results = (await run(q ? `SELECT * FROM sales WHERE ${where} ORDER BY created_at DESC LIMIT 200` : 'SELECT * FROM sales ORDER BY created_at DESC LIMIT 200')).results
+  for (const sql of tries) {
+    try {
+      const stmt = db.prepare(sql)
+      results = (await (q ? stmt.bind(like, code, ...(sql.includes('?3') ? [kst] : [])) : stmt).all<SaleRow & { item_count?: number }>()).results
+      break
+    } catch (e) {
+      if (!isMissingSchema(e) || sql === tries[tries.length - 1]) throw e
+    }
   }
   return json({
     config: salesConfig(env),
@@ -243,7 +252,30 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
 
   const id = newId('s_')
   const at = nowIso()
-  const order = orderNumber(id)
+  // a KST- number no sale has yet (see withOrderNumber: unique index + retry on collision)
+  const r = await withOrderNumber(
+    async () => ((await db.prepare('SELECT order_no FROM sales WHERE order_no IS NOT NULL').all<{ order_no: string }>()).results ?? []).map((x) => x.order_no),
+    (order) => insertSale(env, db, origin, { id, at, order, name, email, method, cents, label: label.label, notes, items }),
+  )
+  if ('exhausted' in r) return bad('every order number (KST-100 to KST-999) is used: the order number format needs more digits.', 503)
+  return r.value
+}
+
+type NewSale = {
+  id: string
+  at: string
+  order: string
+  name: string
+  email: string
+  method: string
+  cents: number
+  label: string
+  notes: string
+  items: ItemInput[]
+}
+
+async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) {
+  const { id, at, order, name, email, method, cents, notes, items } = s
   const amount = method === 'free' ? 'free' : items.length > 1 ? `${money(cents)} order total` : money(cents)
   const rows = await Promise.all(
     items.map(async (it, i) => {
@@ -264,10 +296,10 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
     db
       .prepare(
         `INSERT INTO sales (id, created_at, updated_at, customer_name, customer_email, beat_title, beat_ref, beat_key, license_type, license_name, license_version,
-          license_terms, custom_terms, notes, amount_cents, currency, payment_method, payment_label, status)
-         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, ?16, 'draft')`,
+          license_terms, custom_terms, notes, amount_cents, currency, payment_method, payment_label, order_no, status)
+         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, ?16, ?17, 'draft')`,
       )
-      .bind(id, at, name, email, head.title, head.ref || null, head.key, head.type, head.tpl.name, head.tpl.version, head.terms, head.custom, notes, cents, method, label.label),
+      .bind(id, at, name, email, head.title, head.ref || null, head.key, head.type, head.tpl.name, head.tpl.version, head.terms, head.custom, notes, cents, method, s.label, order),
     ...rows.map((r) =>
       db
         .prepare(
@@ -277,8 +309,8 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
         .bind(r.id, id, r.position, r.title, r.ref || null, r.key, r.type, r.tpl.name, r.tpl.version, r.terms, r.custom, at),
     ),
   ])
-  const pay = method === 'free' ? 'free' : `${money(cents)} · ${methodLabel({ payment_method: method, payment_label: label.label })}`
-  await logEvent(db, id, 'created', `${rows.map((r) => `${r.title} (${r.tpl.name} v${r.tpl.version})`).join(', ')} · ${pay}`)
+  const pay = method === 'free' ? 'free' : `${money(cents)} · ${methodLabel({ payment_method: method, payment_label: s.label })}`
+  await logEvent(db, id, 'created', `${order} · ${rows.map((r) => `${r.title} (${r.tpl.name} v${r.tpl.version})`).join(', ')} · ${pay}`)
 
   const warnings: string[] = []
   for (const r of rows) {
@@ -322,14 +354,23 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
   return detail(env, db, sale.id, origin)
 }
 
-/** Every beat needs at least one ready file before it can be sold. Returns the problem, or null. */
-async function missingFiles(db: D1Database, sale: SaleRow): Promise<string | null> {
+/**
+ * No file slot is required: a sale can go out with any mix of mp3 / stems / artwork, or with none (the customer
+ * still gets the download page with their license as .txt and .pdf). A beat with no files at all is the one case
+ * that needs the admin to say so (`no_files: true`), so an empty send is never an accident. Returns the
+ * question to ask, or null when every beat has at least one file or the admin already confirmed.
+ */
+async function unconfirmedEmpty(db: D1Database, sale: SaleRow, confirmed: unknown): Promise<string | null> {
+  if (confirmed === true) return null
   const items = await itemsOf(db, sale)
-  const groups = groupFiles(items, await readyFiles(db, sale.id))
-  const empty = groups.filter((g) => !g.files.length).map((g) => g.item.beat_title)
+  const empty = groupFiles(items, await readyFiles(db, sale.id)).filter((g) => !g.files.length).map((g) => g.item.beat_title)
   if (!empty.length) return null
-  return items.length > 1 ? `upload files for ${empty.map((t) => `"${t}"`).join(', ')} first.` : 'upload at least one file first.'
+  return items.length > 1 && empty.length < items.length
+    ? `no files on ${empty.map((t) => `"${t}"`).join(', ')}: those beats go out as license only. send anyway?`
+    : 'no files uploaded: the customer gets the license only. send anyway?'
 }
+
+const noFiles = (question: string) => bad(question, 409, { code: 'no_files' })
 
 function needsDelivery(env: Env): string | null {
   if (!env.DELIVERIES_BUCKET) return 'file storage not connected (DELIVERIES_BUCKET binding missing).'
@@ -361,8 +402,8 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
   if (sale.status !== 'draft' && sale.status !== 'awaiting_payment') return bad(`can't record a payment on a ${sale.status.replace('_', ' ')} sale.`, 409)
   const missing = needsDelivery(env)
   if (missing) return bad(missing, 503)
-  const noFiles = await missingFiles(db, sale)
-  if (noFiles) return bad(noFiles, 409)
+  const empty = await unconfirmedEmpty(db, sale, b.no_files)
+  if (empty) return noFiles(empty)
 
   // a pending stripe link must be switched off first, or the customer could still pay it
   if (sale.status === 'awaiting_payment' && sale.stripe_link_id) {
@@ -388,14 +429,17 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
   return detail(env, db, sale.id, origin, { email: { sent: sent.ok, error: sent.error } })
 }
 
-async function stripeLink(env: Env, db: D1Database, sale: SaleRow, origin: string) {
+async function stripeLink(env: Env, db: D1Database, request: Request, sale: SaleRow, origin: string) {
+  const b = await body(request)
+  if (b instanceof Response) return b
   if (sale.status !== 'draft') return bad(`a stripe link can only be made for a draft sale (this one is ${sale.status.replace('_', ' ')}).`, 409)
   if (sale.payment_method !== 'stripe') return bad('this sale is set to a manual payment method. record the payment instead.', 409)
   if (!env.STRIPE_SECRET_KEY) return bad('stripe is not connected (STRIPE_SECRET_KEY missing).', 503)
   if (!env.STRIPE_WEBHOOK_SECRET) return bad('stripe payments can’t be confirmed yet (STRIPE_WEBHOOK_SECRET missing), so no link was made.', 503)
   const missing = needsDelivery(env)
   if (missing) return bad(missing, 503)
-  if (await missingFiles(db, sale)) return bad('upload the files for every beat first, so they can go out the moment the payment clears.', 409)
+  const empty = await unconfirmedEmpty(db, sale, b.no_files)
+  if (empty) return noFiles(empty.replace('send anyway?', 'make the link anyway?'))
   const items = await storedItems(db, sale.id)
 
   try {
@@ -677,7 +721,7 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
       case 'record-payment':
         return await recordPayment(env, db, request, sale, origin)
       case 'stripe-link':
-        return await stripeLink(env, db, sale, origin)
+        return await stripeLink(env, db, request, sale, origin)
       case 'resend':
         return await resend(env, db, sale, origin)
       case 'new-link':
@@ -692,7 +736,8 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
   } catch (e) {
     const msg = String(e)
     if (/no such table: (sales|sale_files|sale_events|stripe_events|license_templates)\b/i.test(msg)) return bad('sales tables missing: apply migrations/0004_direct_sales.sql', 503)
-    if (isMissingSchema(e)) return bad('sales tables are out of date: apply migrations/0005_sale_items.sql', 503)
+    if (/no such column: order_no/i.test(msg)) return bad('sales tables are out of date: apply migrations/0006_order_numbers.sql', 503)
+    if (isMissingSchema(e)) return bad('sales tables are out of date: apply migrations/0005_sale_items.sql (then 0006_order_numbers.sql)', 503)
     console.error('sales api', msg)
     return bad('something went wrong. try again.', 500)
   }

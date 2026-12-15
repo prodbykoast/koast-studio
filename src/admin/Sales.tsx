@@ -28,10 +28,11 @@ const STATUS: Record<string, string> = {
   refunded: 'refunded',
   disputed: 'disputed',
 }
-const SLOTS: { slot: SlotName; label: string; accept: string; exts: string[]; optional?: boolean }[] = [
+// every slot is optional: a sale can go out with any mix of files, or none (license only, after a confirm)
+const SLOTS: { slot: SlotName; label: string; accept: string; exts: string[] }[] = [
   { slot: 'mp3', label: 'mp3', accept: '.mp3,audio/mpeg', exts: ['mp3'] },
   { slot: 'stems', label: 'stems', accept: '.zip,application/zip', exts: ['zip'] },
-  { slot: 'artwork', label: 'artwork', accept: '.jpg,.jpeg,.png,image/jpeg,image/png', exts: ['jpg', 'jpeg', 'png'], optional: true },
+  { slot: 'artwork', label: 'artwork', accept: '.jpg,.jpeg,.png,image/jpeg,image/png', exts: ['jpg', 'jpeg', 'png'] },
 ]
 const LABEL_MAX = 40
 
@@ -195,7 +196,6 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
 
 function Slot({
   label,
-  optional,
   accept,
   exts,
   name,
@@ -206,7 +206,6 @@ function Slot({
   onClear,
 }: {
   label: string
-  optional?: boolean
   accept: string
   exts: string[]
   name?: string
@@ -251,7 +250,7 @@ function Slot({
       >
         <span className="flex items-baseline justify-between gap-2">
           <span className="t-label text-mute">{label}</span>
-          {optional && !name && <span className="t-small text-dim">optional</span>}
+          {!name && <span className="t-small text-dim">optional</span>}
         </span>
         <span className="mt-auto block min-w-0">
           {busy ? (
@@ -394,7 +393,6 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
                     <Slot
                       key={s.slot}
                       label={s.label}
-                      optional={s.optional}
                       accept={s.accept}
                       exts={s.exts}
                       name={it.files[s.slot]?.name}
@@ -529,7 +527,6 @@ function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: 
             <Slot
               key={s.slot}
               label={s.label}
-              optional={s.optional}
               accept={s.accept}
               exts={s.exts}
               name={p?.name ?? f?.filename}
@@ -603,7 +600,9 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const { sale, items, config } = d
   const first = firstName(sale.customer_name)
   const open = sale.status === 'draft' || sale.status === 'awaiting_payment'
-  const allReady = items.every((it) => it.files.some((f) => f.status === 'ready'))
+  // beats with no files yet. files are optional: sending without them asks first and goes out license-only
+  const bare = items.filter((it) => !it.files.some((f) => f.status === 'ready')).map((it) => it.beat_title)
+  const emptyNote = bare.length === 0 ? '' : items.length > 1 && bare.length < items.length ? `no files on ${bare.map((t) => `“${t}”`).join(', ')}: those beats go out as license only.` : 'no files uploaded: the customer gets the license only.'
   const what = items.length > 1 ? `${items.length} beats` : `“${items[0]?.beat_title ?? sale.beat_title}”`
   const paidWith = sale.payment_method === 'free' ? 'free' : `${sale.amount} · ${sale.method_label.toLowerCase()}`
 
@@ -637,15 +636,20 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
       {sale.status === 'draft' && (
         <Block label="get paid">
           {sale.payment_method === 'stripe' ? (
-            <button type="button" className="btn-solid" disabled={!!busy || !allReady} onClick={() => act('stripe', () => salesApi.action(sale.id, 'stripe-link'))}>
+            <button
+              type="button"
+              className="btn-solid"
+              disabled={!!busy}
+              onClick={() => act('stripe', () => salesApi.action(sale.id, 'stripe-link', bare.length ? { no_files: true } : {}), emptyNote ? `${emptyNote} make the link anyway?` : undefined)}
+            >
               {busy === 'stripe' ? 'making link…' : `stripe link · ${sale.amount}`}
             </button>
           ) : (
-            <RecordPayment sale={sale} busy={busy} ready={allReady} act={act} />
+            <RecordPayment sale={sale} busy={busy} emptyNote={emptyNote} act={act} />
           )}
-          {!allReady && (
+          {emptyNote && (
             <div className="mt-3">
-              <Note>add files to every beat first.</Note>
+              <Note>{emptyNote} files are optional.</Note>
             </div>
           )}
         </Block>
@@ -660,7 +664,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
             <details className="sale-more">
               <summary>paid another way</summary>
               <div className="mt-5">
-                <RecordPayment sale={sale} busy={busy} ready={allReady} act={act} />
+                <RecordPayment sale={sale} busy={busy} emptyNote={emptyNote} act={act} />
               </div>
             </details>
           </div>
@@ -789,7 +793,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   )
 }
 
-function RecordPayment({ sale, busy, ready, act }: { sale: SaleDetail['sale']; busy: string; ready: boolean; act: (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void> }) {
+function RecordPayment({ sale, busy, emptyNote, act }: { sale: SaleDetail['sale']; busy: string; emptyNote: string; act: (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void> }) {
   const free = sale.amount_cents === 0
   const options = METHODS.filter((m) => m.value !== 'stripe' && m.value !== 'free')
   const [method, setMethod] = useState(free ? 'free' : sale.payment_method === 'stripe' || sale.payment_method === 'free' ? 'zelle' : sale.payment_method)
@@ -810,14 +814,15 @@ function RecordPayment({ sale, busy, ready, act }: { sale: SaleDetail['sale']; b
       <button
         type="button"
         className="btn-solid justify-self-start"
-        disabled={!!busy || !ready}
+        disabled={!!busy}
         onClick={() => {
           if (other && !label.trim()) return setProblem('name the payment.')
           setProblem('')
+          const paid = free ? '' : `got ${sale.amount} by ${named.toLowerCase()}? the files go out now.`
           act(
             'pay',
-            () => salesApi.action(sale.id, 'record-payment', { method, payment_ref: ref, ...(other ? { payment_label: label.trim() } : {}) }),
-            free ? undefined : `got ${sale.amount} by ${named.toLowerCase()}? the files go out now.`,
+            () => salesApi.action(sale.id, 'record-payment', { method, payment_ref: ref, ...(other ? { payment_label: label.trim() } : {}), ...(emptyNote ? { no_files: true } : {}) }),
+            emptyNote ? `${paid ? `${paid}\n\n` : ''}${emptyNote} send anyway?` : paid || undefined,
           )
         }}
       >

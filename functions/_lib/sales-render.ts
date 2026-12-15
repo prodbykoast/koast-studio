@@ -12,6 +12,10 @@ const BONE = '#efe7d6'
 const MUTE = '#a9a397'
 const DIM = '#858075'
 const FONT = `'Inter Tight', 'Helvetica Neue', Helvetica, Arial, sans-serif`
+const WHITE = '#ffffff'
+// the site's font stack (src/index.css --font-sans), used for the button so it matches .btn-solid exactly
+const SITE_FONT = `'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif`
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap'
 
 export const RETENTION_NOTE = 'your files stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
 
@@ -98,7 +102,21 @@ export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Ar
 
 /* ---------------- email ---------------- */
 
-export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string }) {
+/**
+ * The site's primary button (.btn-solid in src/index.css) as email markup: white pill, 1px white border, #060606
+ * text, Inter Tight 600 at 15px, line-height 1, 0 24px side padding, 48px tall, lowercase, normal letter-spacing.
+ * The 1px border is a locked (gradient) white ring around an unlocked white pill: in Gmail's forced inversion the
+ * pill and its text flip together (light text on black) inside a ring that stays white, so it reads as an outlined
+ * pill instead of vanishing into the black page. Everywhere else it renders exactly like the site button.
+ */
+export function emailButton(href: string, text: string): string {
+  const ring = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
+<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${ring}"><a class="btn" href="${esc(href)}" style="display:inline-block;background-color:${WHITE} !important;border-radius:999px;padding:15px 24px 16px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;">${esc(text)}</a></td>
+</tr></table>`
+}
+
+export function deliveryEmail({ sale, items, url, origin, fileCount }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number }) {
   const order = orderFor(sale)
   const many = items.length > 1
   // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
@@ -128,7 +146,8 @@ export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; ite
   //     (Gmail-only selector "u + .body"): when Gmail inverts, "difference" against the inverted (white) layer undoes the
   //     inversion exactly; with no inversion both layers are black and change nothing.
   //  6. the logo has its black background baked in (opaque PNG): no white-on-transparent art that can vanish on white.
-  //  7. the button is NOT locked: its cream ground and black text invert together, so it stays readable either way.
+  //  7. the button (emailButton) keeps an unlocked white pill inside a locked white 1px ring: its ground and text invert
+  //     together, so it stays readable either way, and the ring keeps the pill's outline on the black page.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
@@ -162,7 +181,9 @@ ${custom}
     })
     .join('\n')
 
-  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}`
+  // no files at all (a license-only send): the button opens the page with the license downloads
+  const cta = fileCount === 0 ? (many ? 'download your licenses' : 'download your license') : 'download your files'
+  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
 <head>
@@ -171,10 +192,12 @@ ${custom}
 <meta name="color-scheme" content="dark only">
 <meta name="supported-color-schemes" content="dark only">
 <title>${esc(subject)}</title>
+<link href="${FONT_CSS}" rel="stylesheet">
 <style>
 :root{color-scheme:dark only;supported-color-schemes:dark only}
 ${reassert}
 @media (prefers-color-scheme:dark){${reassert}}
+[data-ogsc] .btn{color:${INK}!important}[data-ogsb] .btn{background-color:${WHITE}!important}
 [data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${MUTE}!important}[data-ogsc] .dm{color:${DIM}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 u + .body .gs{background:${BLACK};mix-blend-mode:screen}
@@ -191,9 +214,7 @@ u + .body .gd{background:${BLACK};mix-blend-mode:difference}
 <tr><td ${cell('0 0 32px')}>${ink(`${label(`receipt · ${order}`)}
 <h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">your files are ready.</h1>
 <p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
-<td bgcolor="${BONE}" style="background-color:${BONE} !important;border-radius:3px;"><a href="${esc(url)}" style="display:inline-block;padding:13px 22px;${t(14, INK, 'line-height:18px;font-weight:600;text-decoration:none;')}">download your files</a></td>
-</tr></table>
+${emailButton(url, cta)}
 ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
 ${rule}
 <tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
@@ -213,7 +234,7 @@ ${rule}
     'your files are ready.',
     intro.replace(/[“”]/g, '"'),
     '',
-    `download your files: ${url}`,
+    `${cta}: ${url}`,
     `${RETENTION_NOTE} keep this link private.`,
     '',
     '---',
@@ -272,7 +293,6 @@ li{display:flex;align-items:center;justify-content:space-between;gap:16px;paddin
 .custom{margin-top:20px}
 .lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:20px}
 .lic-dl span{font-size:13px;color:${DIM};margin-right:4px}
-.empty{margin:14px 0 0;color:${MUTE};font-size:15px}
 .note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
 footer{margin-top:28px;font-size:13px;color:${DIM}}
 footer a{color:${DIM};text-decoration:none}
@@ -317,7 +337,7 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
                 `<li><span><span class="fname">${esc(f.filename)}</span><span class="fmeta">${esc(kindLabel(f.kind))} · ${esc(size(f.size))}</span></span><a class="btn" href="/d/${token}/${esc(f.id)}" download aria-label="download ${esc(f.filename)}">download</a></li>`,
             )
             .join('')}</ul>`
-        : '<p class="empty">no files for this beat yet. reply to your receipt email and we’ll sort it out.</p>'
+        : '' // files are optional: a beat with none is delivered as its license only (below)
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
@@ -332,7 +352,7 @@ ${list}
   return page(
     `${items.length > 1 ? `${items.length} beats` : items[0].beat_title} · ${order}`,
     `<p class="label">order ${esc(order)}</p>
-<h1>your files.</h1>
+<h1>${files.length ? 'your files.' : items.length > 1 ? 'your licenses.' : 'your license.'}</h1>
 <p class="meta">${esc(paidLine(sale))} · ${esc(longDate(sale.paid_at ?? sale.created_at))}</p>
 ${beats}
 <p class="note">${esc(RETENTION_NOTE.replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,

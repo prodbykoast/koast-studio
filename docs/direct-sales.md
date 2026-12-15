@@ -7,17 +7,24 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 
 - **New sale**: customer name + email, then **one or more beats** (add / remove). Each beat has a title, optional BeatStars id,
   its own license (lease / unlimited / exclusive / sync / custom), optional custom terms (shown word for word) and three drop
-  slots: **MP3**, **STEMS** (zip), **Artwork** (jpg / png, optional). Drag a file onto a slot or tap it to browse. Then the order
+  slots: **MP3**, **STEMS** (zip), **Artwork** (jpg / png). **Every slot is optional.** Drag a file onto a slot or tap it to browse. Then the order
   total, payment method (Stripe, Apple Pay, Zelle, Venmo, Other, Free; **Other needs a short label**, e.g. "Service", max 40
   characters, shown wherever the method is) and private notes. Each beat's license text is filled in and **copied into the
   sale** at this moment. Editing a template later never changes a past sale. On a multi-beat order `{{amount}}` reads
   "$X order total".
-- **Order numbers** are `K-XXXXXXXX` (first 8 hex of the sale id). Sales made before this change were given `KS-XXXXXXXX`; they
-  keep showing that (it's in their stored license), and search finds either form or the bare code. No data is migrated.
+- **Order numbers** are `KST-` + 3 random digits (`KST-100` to `KST-999`, 900 numbers), stored in `sales.order_no` (migration
+  `0006`) under a unique index. A new sale reads every stored number, picks a free one at random, and inserts; if another sale
+  took it in between, the unique index rejects the insert and it picks again (up to 5 tries). When all 900 are used, creating a
+  sale says so (503) instead of looping: the format then needs a 4th digit. Older sales keep the number they were issued,
+  derived from their id: `K-XXXXXXXX`, or `KS-XXXXXXXX` for the very first ones (it's in their stored license). Those can't
+  collide with `KST-`. Search finds `KST-123` (also `kst 123`), `K-` / `KS-` forms, or the bare 8-character code. No data is migrated.
 - **Files**: mp3, wav, zip (stems), jpg, png. Up to 2 GB each, uploaded in 32 MB parts straight into the private `DELIVERIES_BUCKET`.
   Extension allow-list + the file's first bytes must match its type (a renamed file is rejected and nothing is kept). A slot only
   takes its type (MP3 slot: .mp3, STEMS: .zip, Artwork: .jpg / .png); dropping a new file on a filled slot replaces the old one.
-  Every beat needs at least one file before the sale can be paid or get a Stripe link.
+  No file is required: a sale goes out with any mix (MP3 only, stems only, artwork only...) and no confirm. A beat with **no
+  files at all** asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
+  `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download your
+  license" and opens the page, which shows that beat's license and its .txt / .pdf downloads, with no empty file list.
 - **Get paid**
   - Manual / free: "mark paid · send files" (optional payment reference, e.g. the Zelle confirmation). Releases at once.
   - Stripe: "create stripe payment link" makes a one-use Stripe Payment Link (limit 1 completed payment). Copy, share sheet,
@@ -25,7 +32,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     and the amount + currency match the sale. Visiting the success page unlocks nothing.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
   subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only),
-  black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button, then each beat's
+  black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button (the site's white pill: same values as `.btn-solid`), then each beat's
   license and custom terms with **.txt / .pdf** license links. The button opens `/d/<token>`: files grouped by beat, each beat's
   license and its .txt / .pdf downloads. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
   indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
@@ -39,7 +46,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   Access, revoke, refund and cancel always apply to the whole order.
 - **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link
   off first; on a paid sale it stops downloads but moves no money), fix the customer email, notes, timeline of everything.
-- **History**: search by customer name, email, any beat title on the order, or order number (K-, KS- or the bare code).
+- **History**: search by customer name, email, any beat title on the order, or order number (KST-, K-, KS- or the bare code).
 - **Exclusive**: a second live exclusive of the same beat (same BeatStars id, or same title) is flagged on creation and on the sale.
   After an exclusive is paid, the sale reminds you to take the beat down from BeatStars (not automatic).
 - **Stripe after the fact**: full refund -> `refunded`, chargeback opened -> `disputed` (downloads stop either way); chargeback won
@@ -61,6 +68,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 | file | what |
 | --- | --- |
 | `migrations/0004_direct_sales.sql` | `sales`, `sale_files`, `sale_events`, `stripe_events`, `license_templates`, `admin_login_failures` (new tables only) |
+| `migrations/0006_order_numbers.sql` | `sales.order_no` (KST-###) + a unique index (new column only; old rows stay NULL) |
 | `migrations/0005_sale_items.sql` | `sale_items` (one row per beat), `sale_files.item_id` + `slot`, `sales.payment_label` (new table + new columns only) |
 | `functions/_lib/pdf.ts` | dependency-free PDF writer for the license download |
 | `functions/api/admin/sales/[[path]].ts` | admin API (behind the existing admin login: `functions/api/admin/_middleware.ts`) |
@@ -106,10 +114,11 @@ the account that owns the `koast-studio` Pages project.
    npx wrangler d1 migrations apply koast-studio-content --remote
    ```
 
-   It should list `0004_direct_sales.sql` and `0005_sale_items.sql` as new. If it also lists 0001-0003 (they were applied by hand
+   It should list `0004_direct_sales.sql`, `0005_sale_items.sql` and `0006_order_numbers.sql` as new. If it also lists 0001-0003 (they were applied by hand
    before), that's safe: every statement there is `CREATE ... IF NOT EXISTS`. `0005` adds columns (`ALTER TABLE ... ADD COLUMN`),
    which wrangler runs once and records; don't run its SQL by hand on top. Keep the backup file out of git. Until `0005` is
-   applied, the sales tab says so instead of creating sales.
+   applied, the sales tab says so instead of creating sales. Same for `0006` (`sales.order_no` + its unique index): until it is
+   applied, creating a sale answers "apply migrations/0006_order_numbers.sql"; existing sales still list and deliver.
 
 4. **Secrets** (Pages project `koast-studio`, Production). Each one:
 
