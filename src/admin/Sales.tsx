@@ -710,7 +710,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
                     onChange={(x) => setItem(it.key, { value_price: x })}
                     problem={f('value_price')}
                     placeholder="e.g. 250"
-                    hint="for a trade: shown crossed out on the receipt, then “$0 / trade”. doesn’t change what’s charged."
+                    hint="for a trade: on a $0 receipt it shows crossed out, then “$0 / trade”. not shown on a paid receipt. doesn’t change what’s charged."
                   />
                 </div>
                 <div className="grid gap-x-4 gap-y-1 sm:grid-cols-3">
@@ -1296,6 +1296,8 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
       return x
     })
   const shownValue = it.value_cents === null || it.value_cents === undefined ? '' : usd(it.value_cents)
+  // same rule as the receipt: the crossed-out value + "$0 / trade" only when the sale's total is $0
+  const zeroTotal = !!sale.amount_omitted || sale.amount_cents <= 0
   const saveValue = (text: string) =>
     act('value', async () => {
       setValueProblem('')
@@ -1366,7 +1368,7 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
         <div className="mt-6 grid gap-3" data-value={it.id}>
           {value !== null ? (
             <>
-              <Field label={`value price for ${it.beat_title} (optional)`} inputMode="decimal" value={value} onChange={setValue} problem={valueProblem || undefined} placeholder="e.g. 250" hint="blank = none. display only: the receipt shows it crossed out, then “$0 / trade”." />
+              <Field label={`value price for ${it.beat_title} (optional)`} inputMode="decimal" value={value} onChange={setValue} problem={valueProblem || undefined} placeholder="e.g. 250" hint="blank = none. display only: on a $0 receipt it shows crossed out, then “$0 / trade”; not shown on a paid one." />
               <div className="flex flex-wrap items-center gap-3">
                 <button type="button" className="btn-solid admin-mini" disabled={!!busy} onClick={() => saveValue(value)}>
                   {busy === 'value' ? 'saving…' : 'save value price'}
@@ -1381,7 +1383,15 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
               <p className="t-label">value price</p>
               {shownValue ? (
                 <p className="t-small" data-value-shown>
-                  <s>{shownValue}</s> <span className="text-mute">$0 / trade on the receipt</span>
+                  {zeroTotal ? (
+                    <>
+                      <s>{shownValue}</s> <span className="text-mute">$0 / trade on the receipt</span>
+                    </>
+                  ) : (
+                    <>
+                      {shownValue} <span className="text-mute">· kept, not shown: this receipt isn’t $0</span>
+                    </>
+                  )}
                 </p>
               ) : (
                 <Note>none.</Note>

@@ -530,7 +530,7 @@ test('footers: the email and the download page link the landing page socials, sa
   assert.ok(page.includes('<footer>') && page.indexOf('<ul class="socials"') > page.indexOf('<footer>'))
 })
 
-test('value price: a traded beat shows its value crossed out, then "$0 / trade"; no value, no crossed-out line; payment untouched', () => {
+test('value price: on a $0 receipt a traded beat shows its value crossed out, then "$0 / trade"; never on a paid receipt; no value, no crossed-out line; payment untouched', () => {
   const a = { ...realItem('lease'), id: 'i_a', beat_title: 'Traded One', value_cents: 25000 }
   const b = { ...realItem('lease'), id: 'i_b', beat_title: 'Plain Two', value_cents: null }
   const trade = { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }
@@ -555,6 +555,20 @@ test('value price: a traded beat shows its value crossed out, then "$0 / trade";
   assert.ok(lib.deliveryEmail(args([b], priced)).text.includes('YOUR ORDER\nPlain Two\nMP3\n$0.00\n'))
   const one = lib.deliveryEmail(args([a], priced))
   assert.ok(one.text.includes('YOUR ORDER\nTraded One\nMP3\n$250.00 value, $0 / trade\n') && one.text.includes('PAYMENT\nSubtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00\n'))
+  // a paid receipt (total > $0) keeps its own price line: no crossed-out value, no "$0 / trade", same totals
+  for (const paid of [{ ...realSale, payment_method: 'venmo', amount_cents: 7500 }, { ...realSale, payment_method: 'stripe', amount_cents: 7500 }, { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 7500 }]) {
+    const withValue = lib.deliveryEmail(args([a], paid))
+    const without = lib.deliveryEmail(args([{ ...a, value_cents: null }], paid))
+    assert.ok(!/<s[\s>]/.test(withValue.html) && !withValue.html.includes('trade') && !withValue.text.includes('trade') && !withValue.text.includes('value,') && !withValue.html.includes('$250'), paid.payment_method)
+    assert.equal(withValue.html, without.html, `${paid.payment_method}: html identical to no value price`)
+    assert.equal(withValue.text, without.text, `${paid.payment_method}: text identical to no value price`)
+    assert.ok(withValue.text.includes('YOUR ORDER\nTraded One\nMP3\n$75.00\n') && withValue.text.includes('Total paid: $75.00'))
+  }
+  const paidMulti = lib.deliveryEmail(args([a, b], { ...realSale, payment_method: 'zelle', amount_cents: 12000 }))
+  assert.ok(!paidMulti.text.includes('trade') && !/<s[\s>]/.test(paidMulti.html) && paidMulti.text.includes('Total paid: $120.00'))
+  // every $0 shape still shows it: free, no amount, explicit $0 (above), $0 + label (above)
+  for (const zero of [{ ...realSale, payment_method: 'free', amount_cents: 0 }, { ...realSale, payment_method: 'zelle', amount_cents: 0, amount_omitted: 1 }])
+    assert.ok(lib.deliveryEmail(args([a], zero)).text.includes('$250.00 value, $0 / trade'), zero.payment_method)
   // blank / absent (older beats have no column at all) read as none
   for (const v of [null, undefined]) {
     const x = lib.deliveryEmail(args([{ ...a, value_cents: v }]))

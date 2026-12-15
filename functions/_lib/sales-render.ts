@@ -298,10 +298,13 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
         ? [['Subtotal', amount], ['Paid with', methodLabel(sale)], ['Total paid', amount]]
         : [['Paid with', methodLabel(sale)]]
   const itemPrice = !many && priced ? amount : !many && sale.payment_method === 'free' ? 'Free' : ''
-  // a beat with a value price (a trade): its value crossed out, then what it cost, "$0 / trade". Display only: the
-  // payment rows and the amount charged are the sale's own, untouched. No value price, no crossed-out line.
+  // a beat with a value price on a $0 receipt (a trade: free, an explicit $0, a $0 + Other label, or no amount): its
+  // value crossed out, then "$0 / trade". On a paid receipt (total > $0) the stored value is kept but not shown: "$0 /
+  // trade" next to a paid total would be false. Display only: the payment rows and the amount charged are the sale's
+  // own, untouched. No value price, no crossed-out line.
   const TRADE = '$0 / trade'
-  const valueOf = (it: ItemRow) => (typeof it.value_cents === 'number' && it.value_cents >= 0 ? money(it.value_cents, sale.currency) : null)
+  const zeroTotal = !hasAmount(sale)
+  const valueOf = (it: ItemRow) => (zeroTotal && typeof it.value_cents === 'number' && it.value_cents >= 0 ? money(it.value_cents, sale.currency) : null)
   const priceHtml = (it: ItemRow) => {
     const v = valueOf(it)
     if (v) return `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}"><s style="text-decoration:line-through;">${esc(v)}</s>&nbsp;&nbsp;${esc(TRADE)}</p>`

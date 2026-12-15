@@ -2470,7 +2470,7 @@ describe('direct sales', () => {
     for (const q of [`K-${kc}`, kc.toLowerCase()]) assert.deepEqual((await api(`/api/admin/sales?q=${q}`)).data.sales.map((x) => x.id), [k.id], q)
   })
 
-  test('value price: optional per beat, validated, editable until sent; the receipt crosses it out with "$0 / trade"; charge, page and license unchanged', async () => {
+  test('value price: optional per beat, validated, editable until sent; a $0 receipt crosses it out with "$0 / trade", a paid one never; charge, page and license unchanged', async () => {
     // blank (and absent) saves, and stores nothing
     const blank = await newSale({ customer_name: 'Blank Value', customer_email: 'blankvalue@example.com', beat_title: 'No Value Beat', value_price: '' })
     assert.equal(blank.status, 200, JSON.stringify(blank.data))
@@ -2545,6 +2545,22 @@ describe('direct sales', () => {
     // stored as given, on the beat; the sale row unchanged
     assert.deepEqual(d1json(`SELECT value_cents FROM sale_items WHERE sale_id = '${sid}' ORDER BY position`).map((r) => r.value_cents), [25000, null])
     assert.equal(d1json(`SELECT amount_cents FROM sales WHERE id = '${sid}'`)[0].amount_cents, 0)
+
+    // a paid sale (total > $0) with a value price: saved and kept, but the receipt never says "$0 / trade" or crosses
+    // anything out; its price line and total are the sale's own
+    const pd = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'Paid Value', customer_email: 'paidvalue@example.com', amount: '90', payment_method: 'venmo', items: [{ beat_title: 'Paid Beat', license_type: 'lease', value_price: '300' }] } })
+    assert.equal(pd.status, 200, JSON.stringify(pd.data))
+    assert.equal(pd.data.items[0].value_cents, 30000, 'saving it on a paid sale is not blocked')
+    await upload(pd.data.sale.id, 'paid.mp3', mp3(), { item_id: pd.data.items[0].id, slot: 'mp3' })
+    const pp = await api(`/api/admin/sales/${pd.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'venmo' } })
+    assert.equal(pp.status, 200, JSON.stringify(pp.data))
+    assert.equal(pp.data.sale.amount_cents, 9000)
+    const [pm] = emailsTo('paidvalue@example.com')
+    linkFrom(pm)
+    assert.ok(!/<s[\s>]/.test(pm.body.html) && !pm.body.html.includes('$300') && !pm.body.html.includes('trade'), 'no crossed-out value, no $0 / trade (html)')
+    assert.ok(!pm.body.text.includes('$300') && !pm.body.text.includes('trade') && !pm.body.text.includes('value,'), 'none in the plain text')
+    assert.ok(pm.body.text.includes('YOUR ORDER\nPaid Beat\nMP3\n$90.00\n') && pm.body.text.includes('PAYMENT\nSubtotal: $90.00\nPaid with: Venmo\nTotal paid: $90.00\n'), 'its own price and total')
+    assert.equal(d1json(`SELECT value_cents FROM sale_items WHERE sale_id = '${pd.data.sale.id}'`)[0].value_cents, 30000, 'the stored value is kept')
   })
 
   test('admin login is rate limited after 5 wrong passwords', async () => {

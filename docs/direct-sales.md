@@ -66,8 +66,9 @@ receipt and the license by email. Separate from the rest of the site: its own ad
      it stays on the sale, the download page and the license files;
   3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend layers), "Beat", the title, what it
      carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and its price
-     line: a beat with a **value price** shows it crossed out, then "$0 / trade" (~~$250.00~~ $0 / trade; plain text:
-     `$250.00 value, $0 / trade`); otherwise, on a one-beat order, the order's price; on a multi-beat order nothing (the
+     line: on a **$0 receipt** (free, an explicit $0, a $0 + Other label, or no amount) a beat with a **value price** shows
+     it crossed out, then "$0 / trade" (~~$250.00~~ $0 / trade; plain text: `$250.00 value, $0 / trade`). On a paid
+     receipt (total > $0) the value price is never shown (no crossed-out amount, no "$0 / trade"); otherwise, on a one-beat order, the order's price; on a multi-beat order nothing (the
      total is under Payment). No value price, no crossed-out amount or placeholder;
   4. one full-width primary button reading exactly **"Download your files"** (plain text: `Download your files: <link>`) to
      the same `/d/<token>` link as before, then the retention line. Bulletproof: the white fill (gradient-locked) and the
@@ -90,8 +91,9 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   "250" | ""}}`); locked once the receipt is sent (409). Blank = none (null) and never blocks saving. Entered like the sale
   amount ("250", "249.99", "$1,250"), non-negative, max $100,000; anything else is refused on that beat's field (422).
   Display only: it never changes the amount charged, the payment rows, the order total, Stripe, downloads or the license
-  copy, and it is not shown on the download page or in the license .txt / .pdf. The receipt always pairs it with
-  "$0 / trade" (it is meant for trades). Older beats (no column, or the pre-0005 single-beat sales) simply have none.
+  copy, and it is not shown on the download page or in the license .txt / .pdf. The receipt shows it only when the sale's
+  total is $0, always paired with "$0 / trade"; a paid sale can still store one (saving isn't blocked, the admin notes
+  "kept, not shown: this receipt isn't $0"), and its receipt is exactly as without it. Older beats (no column, or the pre-0005 single-beat sales) simply have none.
   Each change is logged in the sale timeline.
 - **Download page** (`/d/<token>`), same simplification: headline ("your files." / "your license." / "your licenses."), then
   the item(s) (cover, title · tier) with the order on the very next line, then amount + method and date, no header. Then per
