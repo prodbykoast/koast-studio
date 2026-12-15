@@ -64,6 +64,22 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 - **Stripe after the fact**: full refund -> `refunded`, chargeback opened -> `disputed` (downloads stop either way); chargeback won
   -> `paid` again. Partial refunds are logged and keep access.
 - **Admin login** is now rate limited: 5 wrong passwords per IP per 15 minutes (table `admin_login_failures`).
+- **Amount and label** (migration `0007_optional_amount.sql`, additive: one column `amount_omitted` default 0). The amount is
+  optional. Blank = no amount stated; "0" = an explicit $0. Neither one turns into "free": only the free method says free.
+  Negative or non-numeric amounts are refused. An Other label (e.g. "Forearm Tattoo", trimmed, max 40, required with Other,
+  escaped) stands in for the amount. One rule everywhere (admin, email, download page, license .txt / .pdf; `paidText` /
+  `feeText` in `functions/_lib/sales.ts`):
+  | method / amount | shown | license "Fee:" |
+  |---|---|---|
+  | free | Free | free |
+  | Other label, amount > 0 | $75.00 · Forearm Tattoo | $75.00 (Forearm Tattoo) |
+  | Other label, $0 or blank | Forearm Tattoo | Forearm Tattoo |
+  | other method, amount > 0 | $50.00 · Zelle | $50.00 |
+  | other method, explicit $0 | $0.00 · Zelle | $0.00 |
+  | other method, blank | (no amount line) | (the Fee sentence is left out) |
+  Stripe needs at least $0.50: a blank or $0 Stripe sale is refused when made, and a stripe-link request for one is refused
+  (409 `code: no_amount`) without calling Stripe. If a sale is recorded with a different method / label than it was made
+  with, the "Fee: ..." sentence in its license copy is restated to match (only where the copy has that exact sentence).
 - **Custom terms per beat** can be added, edited or cleared on an open sale (draft / awaiting payment) from the beat card
   ("add/edit custom terms"). Empty means the standard license, with no custom section anywhere. Saved text is trimmed, control
   characters stripped, capped at 20,000 characters and escaped everywhere it shows. They appear in the license .txt / .pdf

@@ -126,5 +126,7 @@ export async function readTemplate(db: D1Database, type: LicenseType): Promise<T
 }
 
 export function fillTemplate(body: string, v: { customer: string; beat: string; date: string; amount: string; order: string }): string {
+  // no amount to state (left blank, no label): the "Fee: {{amount}}." sentence goes, rather than an empty or invented fee
+  if (!v.amount) body = body.replace(/[ \t]*Fee: \{\{amount\}\}\.?/g, '')
   return body.replace(/\{\{(customer|beat|date|amount|order)\}\}/g, (_, k: keyof typeof v) => v[k])
 }

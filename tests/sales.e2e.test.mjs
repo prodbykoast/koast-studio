@@ -563,12 +563,147 @@ describe('direct sales', () => {
 
   test('manual payment rules: stripe sales are not marked paid by hand without a method, free must be $0', async () => {
     assert.equal((await newSale({ amount: '10', payment_method: 'free' })).status, 422)
-    assert.equal((await newSale({ amount: '0', payment_method: 'zelle' })).status, 422)
     assert.equal((await newSale({ amount: '0.20', payment_method: 'stripe' })).status, 422)
+    assert.equal((await newSale({ amount: '-5', payment_method: 'zelle' })).data.fields.amount, "the amount can't be negative.")
+    assert.equal((await newSale({ amount: 'ten', payment_method: 'zelle' })).status, 422)
     const s = (await newSale({ customer_name: 'Rules', customer_email: 'rules@example.com', amount: '25', payment_method: 'venmo' })).data.sale
     await upload(s.id, 'r.mp3', mp3())
     assert.equal((await api(`/api/admin/sales/${s.id}/record-payment`, { method: 'POST', body: { method: 'stripe' } })).status, 422)
     assert.equal((await api(`/api/admin/sales/${s.id}/stripe-link`, { method: 'POST', body: {} })).status, 409)
+  })
+
+  test('amount is optional; $0 is allowed; an Other label stands in for the amount everywhere, never "free"', async () => {
+    // paid = record the payment (with an mp3, so no license-only confirm) and collect what the customer sees
+    const deliver = async (body, record) => {
+      const c = await newSale({ customer_name: body.customer_name, customer_email: body.customer_email, beat_title: body.beat_title ?? 'Amount Beat', license_type: 'unlimited', ...body }) // (the lease template is edited earlier in this run)
+      assert.equal(c.status, 200, JSON.stringify(c.data))
+      await upload(c.data.sale.id, 'a.mp3', mp3())
+      const p = await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: record })
+      assert.equal(p.status, 200, JSON.stringify(p.data))
+      const [m] = emailsTo(body.customer_email)
+      const url = linkFrom(m)
+      const page = (await fetchText(url)).text
+      const txt = (await fetchText(`${url}/license.txt`)).text
+      const pdf = Buffer.from(await (await fetch(`${url}/license.pdf`)).arrayBuffer()).toString('latin1')
+      const listed = (await api(`/api/admin/sales?q=${encodeURIComponent(body.customer_email)}`)).data.sales[0]
+      return { created: c.data, paid: p.data, m, html: m.body.html, text: m.body.text, page, txt, pdf, listed }
+    }
+    const noFree = (r, where) => {
+      for (const [k, v] of [['email', r.text], ['page', r.page.replace(/<[^>]+>/g, ' ')], ['txt', r.txt.split('\n').slice(0, 8).join('\n')]]) {
+        assert.ok(!/\bfree\b/i.test(v.replace(/royalty[- ]free/gi, '')), `${where}: ${k} never says free`)
+      }
+    }
+
+    // blank, no label: the amount line is left out (no "$0", no "free", no "Fee:" sentence)
+    const blank = await deliver({ customer_name: 'Blank Amt', customer_email: 'blankamt@example.com', amount: '', payment_method: 'zelle' }, { method: 'zelle' })
+    assert.equal(blank.created.sale.amount_omitted, true)
+    assert.equal(blank.created.sale.paid_text, null)
+    assert.ok(!/Fee:/.test(blank.created.items[0].license_terms), 'no fee sentence in the license copy')
+    assert.ok(!blank.text.includes('Paid:') && !blank.html.includes('>Paid<'), 'no Paid row in the email')
+    assert.ok(!/\$0/.test(blank.html + blank.text + blank.page + blank.txt), 'never shown as $0')
+    assert.ok(!/^Paid:/m.test(blank.txt) && !blank.pdf.includes('(Paid'), 'no Paid line in the license files')
+    assert.equal(blank.listed.paid_text, null)
+    noFree(blank, 'blank')
+
+    // explicit $0, no label: shows $0 with its method, never "free"
+    const zero = await deliver({ customer_name: 'Zero Amt', customer_email: 'zeroamt@example.com', amount: '0', payment_method: 'venmo' }, { method: 'venmo' })
+    assert.equal(zero.created.sale.amount_omitted, false)
+    assert.equal(zero.created.sale.paid_text, '$0.00 · Venmo')
+    assert.match(zero.created.items[0].license_terms, /Fee: \$0\.00\./)
+    assert.ok(zero.text.includes('Paid: $0.00 · Venmo') && zero.page.includes('$0.00 · Venmo') && zero.txt.includes('$0.00 · Venmo'))
+    noFree(zero, 'zero')
+
+    // $0 + Other "Forearm Tattoo": the label everywhere, no $0, no free
+    const tat = await deliver({ customer_name: 'Ink Person', customer_email: 'ink@example.com', amount: '0', payment_method: 'other', payment_label: 'Forearm Tattoo' }, { method: 'other' })
+    assert.equal(tat.created.sale.paid_text, 'Forearm Tattoo')
+    assert.match(tat.created.items[0].license_terms, /Fee: Forearm Tattoo\./)
+    assert.ok(tat.text.includes('Paid: Forearm Tattoo') && tat.html.includes('Forearm Tattoo'))
+    assert.ok(tat.page.includes('<p class="meta">Forearm Tattoo · '))
+    assert.ok(tat.txt.includes('Forearm Tattoo') && tat.pdf.includes('Forearm Tattoo'))
+    assert.equal(tat.listed.paid_text, 'Forearm Tattoo')
+    assert.ok(!/\$0/.test(tat.html + tat.text + tat.page + tat.txt), 'the label replaces $0')
+    noFree(tat, 'tattoo')
+
+    // blank + label: same as $0 + label
+    const blankLabel = await deliver({ customer_name: 'Trade Person', customer_email: 'trade@example.com', amount: '', payment_method: 'other', payment_label: 'Studio Time' }, { method: 'other' })
+    assert.equal(blankLabel.created.sale.paid_text, 'Studio Time')
+    assert.ok(blankLabel.text.includes('Paid: Studio Time') && !/\$0/.test(blankLabel.text))
+    noFree(blankLabel, 'blank + label')
+
+    // positive + label: the amount shows, the label rides along
+    const both = await deliver({ customer_name: 'Both Person', customer_email: 'both@example.com', amount: '75', payment_method: 'other', payment_label: 'Forearm Tattoo' }, { method: 'other' })
+    assert.equal(both.created.sale.paid_text, '$75.00 · Forearm Tattoo')
+    assert.match(both.created.items[0].license_terms, /Fee: \$75\.00 \(Forearm Tattoo\)\./)
+    assert.ok(both.text.includes('Paid: $75.00 · Forearm Tattoo'))
+
+    // escaped label in html; Other without a label is refused
+    assert.equal((await newSale({ customer_name: 'L', customer_email: 'l@example.com', amount: '0', payment_method: 'other', payment_label: '   ' })).status, 422)
+    const evil = await newSale({ customer_name: 'Evil', customer_email: 'evil-amt@example.com', amount: '', payment_method: 'other', payment_label: '<img src=x> Tat & Co' })
+    assert.equal(evil.data.sale.paid_text, '<img src=x> Tat & Co')
+
+    // a $0 sale recorded as Other "Forearm Tattoo": the license copy is restated to match the receipt
+    const sw = await deliver({ customer_name: 'Switch Person', customer_email: 'switch@example.com', amount: '0', payment_method: 'zelle' }, { method: 'other', payment_label: 'Forearm Tattoo' })
+    assert.match(sw.paid.items[0].license_terms, /Fee: Forearm Tattoo\./)
+    assert.ok(sw.text.includes('Paid: Forearm Tattoo') && sw.txt.includes('Fee: Forearm Tattoo.'))
+
+    // stripe: never a $0 / unpriced checkout
+    for (const amount of ['', '0']) {
+      const r = await newSale({ customer_name: 'S', customer_email: 's0@example.com', amount, payment_method: 'stripe' })
+      assert.equal(r.status, 422, `stripe with "${amount}"`)
+      assert.match(r.data.fields.amount, /stripe needs an amount of at least \$0\.50/)
+    }
+    const legacy = (await newSale({ customer_name: 'Old Stripe', customer_email: 'oldstripe@example.com', amount: '20', payment_method: 'stripe' })).data.sale
+    await upload(legacy.id, 'o.mp3', mp3())
+    d1(`UPDATE sales SET amount_cents = 0 WHERE id = '${legacy.id}'`)
+    const before = mock.stripe.length
+    const link = await api(`/api/admin/sales/${legacy.id}/stripe-link`, { method: 'POST', body: {} })
+    assert.equal(link.status, 409)
+    assert.equal(link.data.code, 'no_amount')
+    assert.match(link.data.error, /stripe can't take that, so no link was made/)
+    assert.equal(mock.stripe.length, before, 'no stripe call at all')
+  })
+
+  test('admin shows a $0 "Forearm Tattoo" sale by its label (real browser)', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const c = (await newSale({ customer_name: 'Tattoo Trade', customer_email: 'tattoo@example.com', beat_title: 'Ink Beat', amount: '0', payment_method: 'other', payment_label: 'Forearm Tattoo' })).data
+    const blank = (await newSale({ customer_name: 'No Price', customer_email: 'noprice@example.com', beat_title: 'Unpriced', amount: '', payment_method: 'venmo' })).data
+    const name = cookie.slice(0, cookie.indexOf('='))
+    const value = cookie.slice(cookie.indexOf('=') + 1)
+    const shotDir = process.env.SALES_SHOTS
+    const browser = await chromium.launch()
+    try {
+      for (const [w, h, label] of [[1280, 900, 'desktop'], [390, 844, 'phone']]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: shotDir ? 2 : 1 })
+        await ctx.addCookies([{ name, value, url: site.base }])
+        const pg = await ctx.newPage()
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        const row = pg.getByRole('button', { name: new RegExp(`open ${c.sale.order}, `) })
+        assert.ok((await row.innerText()).includes('Forearm Tattoo'), 'list shows the label')
+        assert.ok(!/\$0|free/i.test(await row.innerText()))
+        assert.ok((await pg.getByRole('button', { name: new RegExp(`open ${blank.sale.order}, `) }).innerText()).includes('no amount'))
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `amount-list-${label}.png`) })
+        await row.click()
+        await pg.locator('.sale-title').waitFor()
+        const head = pg.locator('.sale-title + p')
+        assert.equal(await head.innerText(), 'Forearm Tattoo')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `amount-tattoo-${label}.png`), fullPage: true })
+        // new sale: the amount reads optional for manual methods
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.getByRole('button', { name: 'new sale' }).click()
+        await pg.locator('#admin-sales').getByLabel('method', { exact: true }).selectOption('other')
+        assert.equal(await pg.locator('#admin-sales').getByLabel('amount (usd)', { exact: true }).getAttribute('placeholder'), 'optional')
+        await pg.locator('#admin-sales').getByLabel('paid as', { exact: true }).fill('Forearm Tattoo')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `amount-new-${label}.png`), fullPage: true })
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
   })
 
   test('a failed email is recorded on the sale and can be resent', async () => {
@@ -822,7 +957,7 @@ describe('direct sales', () => {
     const p = await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'other', payment_ref: 'R-1' } })
     assert.equal(p.status, 200)
     assert.equal(p.data.sale.method_label, 'Svc & <Co>')
-    assert.ok(p.data.events.some((e) => e.type === 'paid' && e.detail.includes('Svc & <Co> $75.00')))
+    assert.ok(p.data.events.some((e) => e.type === 'paid' && e.detail.includes('$75.00 · Svc & <Co>')))
     const [m] = emailsTo('label@example.com')
     assert.ok(m.body.html.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
     assert.ok(!m.body.html.includes('<Co>'))

@@ -256,7 +256,7 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
                   </span>
                 </span>
                 <span className="text-right">
-                  <span className="block text-bone tabular-nums">{s.amount}</span>
+                  <span className="block text-bone tabular-nums">{listAmount(s.paid_text)}</span>
                   <span className="t-small block whitespace-nowrap text-dim">
                     {s.access === 'revoked' ? 'revoked' : (STATUS[s.status] ?? s.status)} · {day(s.created_at)}
                   </span>
@@ -268,6 +268,21 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
       )}
     </div>
   )
+}
+
+/** The list's amount column: "$50.00", "free", "$0.00", the Other label ("Forearm Tattoo"), or "no amount". */
+function listAmount(paid: string | null): string {
+  if (paid === null) return 'no amount'
+  if (paid === 'Free') return 'free'
+  return paid.startsWith('$') ? paid.split(' · ')[0] : paid
+}
+
+/** One sale's payment line in the admin: same rule as the receipt (paid_text), method lowercased; blank = "no amount". */
+function paidWithText(sale: { paid_text: string | null; method_label: string; payment_method: string }): string {
+  const m = sale.method_label.toLowerCase()
+  if (sale.payment_method === 'free') return 'free'
+  if (sale.paid_text === null) return `no amount · ${m}`
+  return sale.payment_method === 'other' ? sale.paid_text : sale.paid_text.replace(` · ${sale.method_label}`, ` · ${m}`)
 }
 
 /** One-line beat summary for a minimized card. Cover art is shown, not counted as a file. */
@@ -535,8 +550,8 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
       <Block label="payment">
         <div className="grid gap-6 sm:grid-cols-3">
           <Select label="method" value={v.payment_method} options={METHODS} onChange={set('payment_method')} />
-          <Field label={items.length > 1 ? 'order total (usd)' : 'amount (usd)'} inputMode="decimal" value={v.amount} onChange={set('amount')} problem={fields.amount} placeholder="50" />
-          {other && <Field label="paid as" value={v.payment_label} onChange={(x) => set('payment_label')(x.slice(0, LABEL_MAX))} problem={fields.payment_label} placeholder="service" />}
+          <Field label={items.length > 1 ? 'order total (usd)' : 'amount (usd)'} inputMode="decimal" value={v.amount} onChange={set('amount')} problem={fields.amount} placeholder={v.payment_method === 'stripe' ? '50' : 'optional'} />
+          {other && <Field label="paid as" value={v.payment_label} onChange={(x) => set('payment_label')(x.slice(0, LABEL_MAX))} problem={fields.payment_label} placeholder="e.g. forearm tattoo" />}
         </div>
       </Block>
 
@@ -715,7 +730,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const bare = items.filter((it) => !it.files.some((f) => f.status === 'ready' && f.kind !== 'artwork')).map((it) => it.beat_title)
   const emptyNote = bare.length === 0 ? '' : items.length > 1 && bare.length < items.length ? `no files on ${bare.map((t) => `“${t}”`).join(', ')}: those beats go out as license only.` : 'no files uploaded: the customer gets the license only.'
   const what = items.length > 1 ? `${items.length} beats` : `“${items[0]?.beat_title ?? sale.beat_title}”`
-  const paidWith = sale.payment_method === 'free' ? 'free' : `${sale.amount} · ${sale.method_label.toLowerCase()}`
+  const paidWith = paidWithText(sale)
 
   return (
     <div className="grid gap-12">
@@ -876,7 +891,8 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
 }
 
 function RecordPayment({ sale, busy, emptyNote, act }: { sale: SaleDetail['sale']; busy: string; emptyNote: string; act: (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void> }) {
-  const free = sale.amount_cents === 0
+  // free means the free method, never just a $0 amount (a $0 or blank sale is recorded with its own method)
+  const free = sale.payment_method === 'free'
   const options = METHODS.filter((m) => m.value !== 'stripe' && m.value !== 'free')
   const [method, setMethod] = useState(free ? 'free' : sale.payment_method === 'stripe' || sale.payment_method === 'free' ? 'zelle' : sale.payment_method)
   const [label, setLabel] = useState(sale.payment_label ?? '')
@@ -900,7 +916,12 @@ function RecordPayment({ sale, busy, emptyNote, act }: { sale: SaleDetail['sale'
         onClick={() => {
           if (other && !label.trim()) return setProblem('name the payment.')
           setProblem('')
-          const paid = free ? '' : `got ${sale.amount} by ${named.toLowerCase()}? the files go out now.`
+          const priced = !sale.amount_omitted && sale.amount_cents > 0
+          const paid = free
+            ? ''
+            : priced
+              ? `got ${sale.amount} by ${named.toLowerCase()}? the files go out now.`
+              : `record this ${sale.amount_omitted ? 'unpriced' : `${sale.amount}`} sale as ${other ? `“${label.trim()}”` : named.toLowerCase()}? the files go out now.`
           act(
             'pay',
             () => salesApi.action(sale.id, 'record-payment', { method, payment_ref: ref, ...(other ? { payment_label: label.trim() } : {}), ...(emptyNote ? { no_files: true } : {}) }),

@@ -76,6 +76,8 @@ export type SaleSummary = {
   beats: number
   license_name: string
   amount: string
+  /** the amount as shown everywhere: "$50.00 · Zelle", "Free", "Forearm Tattoo", "$0.00 · Venmo"; null = no amount stated */
+  paid_text: string | null
   method_label: string
   status: SaleStatus
   access: 'open' | 'revoked' | 'closed'
@@ -88,6 +90,7 @@ export type Sale = SaleSummary & {
   custom_terms: string
   notes: string
   amount_cents: number
+  amount_omitted: boolean
   payment_method: string
   payment_label: string
   payment_ref: string

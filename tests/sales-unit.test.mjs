@@ -115,3 +115,27 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;">/)
   assert.ok(html.startsWith('<table role="presentation"'), 'table-based')
 })
+
+test('amount display: one rule for every combination of method, amount and Other label', () => {
+  const s = (payment_method, amount_cents, extra = {}) => ({ payment_method, amount_cents, currency: 'usd', payment_label: '', amount_omitted: 0, ...extra })
+  const rows = [
+    // [sale, paidText, feeText]
+    [s('free', 0), 'Free', 'free'],
+    [s('free', 0, { amount_omitted: 1 }), 'Free', 'free'],
+    [s('zelle', 5000), '$50.00 · Zelle', '$50.00'],
+    [s('zelle', 0), '$0.00 · Zelle', '$0.00'],
+    [s('zelle', 0, { amount_omitted: 1 }), null, ''],
+    [s('other', 0, { payment_label: 'Forearm Tattoo' }), 'Forearm Tattoo', 'Forearm Tattoo'],
+    [s('other', 0, { payment_label: 'Forearm Tattoo', amount_omitted: 1 }), 'Forearm Tattoo', 'Forearm Tattoo'],
+    [s('other', 7500, { payment_label: 'Forearm Tattoo' }), '$75.00 · Forearm Tattoo', '$75.00 (Forearm Tattoo)'],
+    [s('stripe', 2500), '$25.00 · Stripe', '$25.00'],
+  ]
+  for (const [sale, paid, fee] of rows) {
+    assert.equal(lib.paidText(sale), paid, JSON.stringify(sale))
+    assert.equal(lib.feeText(sale), fee, JSON.stringify(sale))
+    // a $0 or blank sale is never called free unless the free method was picked
+    if (sale.payment_method !== 'free') assert.ok(!/free/i.test(`${paid} ${fee}`), JSON.stringify(sale))
+  }
+  assert.equal(lib.feeText(s('venmo', 9000), 2), '$90.00 order total')
+  assert.equal(lib.feeText(s('other', 0, { payment_label: 'Trade' }), 2), 'Trade', 'no "order total" without an amount')
+})

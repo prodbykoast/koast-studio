@@ -38,6 +38,8 @@ export type SaleRow = {
   custom_terms: string
   notes: string
   amount_cents: number
+  /** migration 0007: 1 = the amount was left blank (amount_cents is 0, shown as nothing, never "$0" / "free") */
+  amount_omitted?: number
   currency: string
   payment_method: Method
   payment_ref: string
@@ -181,6 +183,35 @@ export function orderQuery(q: string): { kst: string } | { code: string } | null
   if (kst) return { kst: `KST-${kst[1]}` }
   const m = t.match(/^(?:ks?-)?([0-9a-f]{8})$/i)
   return m ? { code: m[1].toLowerCase() } : null
+}
+
+/* ---- amount + label: one display rule everywhere (admin, email, download page, license .txt / .pdf) ----
+ * free method                      -> "Free"
+ * Other label, amount > 0          -> "$50.00 · Forearm Tattoo"
+ * Other label, $0 or blank         -> "Forearm Tattoo"         (the label stands in for the amount; never "free" / "$0")
+ * other method, amount > 0         -> "$50.00 · Zelle"
+ * other method, explicit $0        -> "$0.00 · Zelle"          (shown as $0, never called free)
+ * other method, blank              -> nothing (the amount line is left out)
+ */
+type Amounted = { payment_method: string; payment_label?: string | null; amount_cents: number; currency?: string; amount_omitted?: number | null }
+const otherLabel = (s: Amounted) => (s.payment_method === 'other' ? (s.payment_label ?? '').trim() : '')
+export const hasAmount = (s: Amounted) => !s.amount_omitted && s.amount_cents > 0
+export function paidText(s: Amounted): string | null {
+  if (s.payment_method === 'free') return 'Free'
+  const label = otherLabel(s)
+  const amt = money(s.amount_cents, s.currency)
+  if (label) return hasAmount(s) ? `${amt} · ${label}` : label
+  if (s.amount_omitted) return null
+  return `${amt} · ${methodLabel(s)}`
+}
+/** The fee as the license words it: "free", "$50.00", "$90.00 order total", "Forearm Tattoo", "$50.00 (Forearm Tattoo)", "$0.00", or "" (left out). */
+export function feeText(s: Amounted, beats = 1): string {
+  if (s.payment_method === 'free') return 'free'
+  const label = otherLabel(s)
+  const amt = `${money(s.amount_cents, s.currency)}${beats > 1 ? ' order total' : ''}`
+  if (label) return hasAmount(s) ? `${amt} (${label})` : label
+  if (s.amount_omitted) return ''
+  return amt
 }
 
 export function money(cents: number, currency = 'usd'): string {

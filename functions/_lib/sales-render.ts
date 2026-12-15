@@ -3,7 +3,7 @@
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
 import { textPdf, type PdfLine } from './pdf'
 import type { FileRow, ItemRow, SaleRow } from './sales'
-import { longDate, methodLabel, money, orderFor } from './sales'
+import { hasAmount, longDate, orderFor, paidText } from './sales'
 
 const BLACK = '#000000'
 const INK = '#060606'
@@ -39,11 +39,8 @@ export function size(bytes: number): string {
 const KIND_LABEL: Record<string, string> = { mp3: 'MP3', wav: 'WAV', stems: 'Stems', artwork: 'Artwork' }
 export const kindLabel = (k: string) => KIND_LABEL[k] ?? 'File'
 
-/** "$50.00 · Zelle", "Free". */
-export function paidLine(s: SaleRow): string {
-  if (s.payment_method === 'free') return 'Free'
-  return `${money(s.amount_cents, s.currency)} · ${methodLabel(s)}`
-}
+/** "$50.00 · Zelle", "Free", "Forearm Tattoo", "$0.00 · Venmo", or null (no amount stated: leave the line out). See paidText. */
+export const paidLine = (s: SaleRow): string | null => paidText(s)
 
 /** Path of an item's license file, relative to the download link: license.txt, license-2.pdf, ... */
 export const licensePath = (index: number, ext: 'txt' | 'pdf') => `license${index === 0 ? '' : `-${index + 1}`}.${ext}`
@@ -70,8 +67,15 @@ function licenseHeader(sale: SaleRow, item: ItemRow, count: number): [string, st
     ['License', `${item.license_name} (v${item.license_version})`],
     ['Licensee', `${sale.customer_name} <${sale.customer_email}>`],
     ['Date', longDate(sale.paid_at ?? sale.created_at)],
-    ['Paid', count > 1 && sale.payment_method !== 'free' ? `${paidLine(sale)} (order total, ${count} beats)` : paidLine(sale)],
+    ...paidRow(sale, count),
   ]
+}
+
+/** The "Paid" row, or none when the sale states no amount. The order-total note only goes with a real amount. */
+function paidRow(sale: SaleRow, count: number): [string, string][] {
+  const p = paidLine(sale)
+  if (!p) return []
+  return [['Paid', count > 1 && hasAmount(sale) && sale.payment_method !== 'free' ? `${p} (order total, ${count} beats)` : p]]
 }
 
 /** The license as a plain text file: a short header, then the exact license copy stored on the sale. */
@@ -143,7 +147,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
   const summary: [string, string][] = [
     ['Order', order],
     ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}`]),
-    ['Paid', paidLine(sale)],
+    ...paidRow(sale, 1),
     ['Date', date],
   ]
 
@@ -393,7 +397,7 @@ ${list}
     `${items.length > 1 ? `${items.length} beats` : items[0].beat_title} · ${order}`,
     `<p class="label">order ${esc(order)}</p>
 <h1>${files.length ? 'your files.' : items.length > 1 ? 'your licenses.' : 'your license.'}</h1>
-<p class="meta">${esc(paidLine(sale))} · ${esc(longDate(sale.paid_at ?? sale.created_at))}</p>
+<p class="meta">${[paidLine(sale), longDate(sale.paid_at ?? sale.created_at)].filter(Boolean).map((x) => esc(x as string)).join(' · ')}</p>
 ${beats}
 <p class="note">${esc(RETENTION_NOTE.replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,
   )

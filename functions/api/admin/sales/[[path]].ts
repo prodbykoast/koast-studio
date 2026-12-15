@@ -48,6 +48,8 @@ import {
   MAX_FILE_BYTES,
   METHOD_LABEL,
   methodLabel,
+  paidText,
+  feeText,
   money,
   newId,
   nowIso,
@@ -122,6 +124,8 @@ async function view(env: Env, db: D1Database, sale: SaleRow, items: ItemRow[], o
     payment_label: sale.payment_label ?? '',
     order: orderFor(sale),
     amount: money(sale.amount_cents, sale.currency),
+    amount_omitted: !!sale.amount_omitted,
+    paid_text: paidText(sale),
     method_label: methodLabel(sale),
     access: accessOf(sale),
     download_url,
@@ -203,6 +207,7 @@ async function list(env: Env, db: D1Database, url: URL) {
       beats: Math.max(1, s.item_count ?? 1),
       license_name: s.license_name,
       amount: money(s.amount_cents, s.currency),
+      paid_text: paidText(s),
       method_label: methodLabel(s),
       status: s.status,
       access: accessOf(s),
@@ -229,7 +234,10 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
   const email = str(b.customer_email, 254)
   const method = b.payment_method
   const notes = typeof b.notes === 'string' ? b.notes.replace(/\r\n/g, '\n') : ''
-  const cents = toCents(b.amount)
+  // the amount is optional: blank = no amount stated (stored as 0 + amount_omitted); "0" = an explicit $0
+  const rawAmount = typeof b.amount === 'number' ? String(b.amount) : typeof b.amount === 'string' ? b.amount.trim() : ''
+  const omitted = rawAmount === '' && b.amount !== 0
+  const cents = omitted ? 0 : toCents(rawAmount)
   const label = paymentLabel(method, b.payment_label)
 
   // several beats ({items: [...]}) or the older single-beat fields
@@ -256,18 +264,22 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
   if (!isMethod(method)) errors.payment_method = 'pick a payment method.'
   if (label.error) errors.payment_label = label.error
   if (notes.length > 5000) errors.notes = 'max 5,000 characters.'
-  if (cents === null || cents > 100_000_00) errors.amount = 'enter an amount like 50 or 49.99.'
-  else if (method === 'free' && cents !== 0) errors.amount = 'a free sale is 0.'
-  else if (method !== 'free' && cents === 0) errors.amount = '0 means free: pick free as the payment method.'
-  else if (method === 'stripe' && cents < 50) errors.amount = 'stripe needs at least $0.50.'
+  if (/^-/.test(rawAmount)) errors.amount = "the amount can't be negative."
+  else if (cents === null || cents > 100_000_00) errors.amount = 'enter an amount like 50 or 49.99, or leave it blank.'
+  else if (method === 'free' && cents !== 0) errors.amount = 'a free sale is 0 (or leave the amount blank).'
+  else if (method === 'stripe' && (omitted || cents < 50)) errors.amount = 'stripe needs an amount of at least $0.50. for a $0 or unpriced sale, pick another method (other, zelle, venmo, apple pay).'
   if (Object.keys(errors).length || !isMethod(method) || cents === null) return bad('invalid', 422, { fields: errors })
+  if (omitted && method !== 'free') {
+    const missing = await db.prepare('SELECT amount_omitted FROM sales LIMIT 0').all().then(() => false, (e) => isMissingSchema(e))
+    if (missing) return bad('apply migrations/0007_optional_amount.sql to leave the amount blank (or enter one).', 503)
+  }
 
   const id = newId('s_')
   const at = nowIso()
   // a KST- number no sale has yet (see withOrderNumber: unique index + retry on collision)
   const r = await withOrderNumber(
     async () => ((await db.prepare('SELECT order_no FROM sales WHERE order_no IS NOT NULL').all<{ order_no: string }>()).results ?? []).map((x) => x.order_no),
-    (order) => insertSale(env, db, origin, { id, at, order, name, email, method, cents, label: label.label, notes, items }),
+    (order) => insertSale(env, db, origin, { id, at, order, name, email, method, cents, omitted: omitted && method !== 'free', label: label.label, notes, items }),
   )
   if ('exhausted' in r) return bad('every order number (KST-100 to KST-999) is used: the order number format needs more digits.', 503)
   return r.value
@@ -281,6 +293,7 @@ type NewSale = {
   email: string
   method: string
   cents: number
+  omitted: boolean
   label: string
   notes: string
   items: ItemInput[]
@@ -288,7 +301,8 @@ type NewSale = {
 
 async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) {
   const { id, at, order, name, email, method, cents, notes, items } = s
-  const amount = method === 'free' ? 'free' : items.length > 1 ? `${money(cents)} order total` : money(cents)
+  const money_ = { payment_method: method, payment_label: s.label, amount_cents: cents, amount_omitted: s.omitted ? 1 : 0 }
+  const amount = feeText(money_, items.length)
   const rows = await Promise.all(
     items.map(async (it, i) => {
       const tpl = await readTemplate(db, it.type as Parameters<typeof readTemplate>[1])
@@ -308,8 +322,8 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
     db
       .prepare(
         `INSERT INTO sales (id, created_at, updated_at, customer_name, customer_email, beat_title, beat_ref, beat_key, license_type, license_name, license_version,
-          license_terms, custom_terms, notes, amount_cents, currency, payment_method, payment_label, order_no, status)
-         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, ?16, ?17, 'draft')`,
+          license_terms, custom_terms, notes, amount_cents, currency, payment_method, payment_label, order_no, status${s.omitted ? ', amount_omitted' : ''})
+         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, ?16, ?17, 'draft'${s.omitted ? ', 1' : ''})`,
       )
       .bind(id, at, name, email, head.title, head.ref || null, head.key, head.type, head.tpl.name, head.tpl.version, head.terms, head.custom, notes, cents, method, s.label, order),
     ...rows.map((r) =>
@@ -321,7 +335,8 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
         .bind(r.id, id, r.position, r.title, r.ref || null, r.key, r.type, r.tpl.name, r.tpl.version, r.terms, r.custom, at),
     ),
   ])
-  const pay = method === 'free' ? 'free' : `${money(cents)} · ${methodLabel({ payment_method: method, payment_label: s.label })}`
+  const shown = paidText(money_)
+  const pay = shown === 'Free' ? 'free' : (shown ?? `no amount · ${methodLabel({ payment_method: method })}`)
   await logEvent(db, id, 'created', `${order} · ${rows.map((r) => `${r.title} (${r.tpl.name} v${r.tpl.version})`).join(', ')} · ${pay}`)
 
   const warnings: string[] = []
@@ -446,7 +461,6 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
   if (label.error) return bad('invalid', 422, { fields: { payment_label: label.error } })
   if (!isManual(method)) return bad('pick a manual method: free, apple pay, zelle, venmo or other. stripe payments are recorded by stripe.', 422)
   if (method === 'free' && sale.amount_cents !== 0) return bad(`this sale is ${money(sale.amount_cents)}, not free. cancel it and make a free one instead.`, 422)
-  if (method !== 'free' && sale.amount_cents === 0) return bad('this sale is $0: record it as free.', 422)
   if (sale.status !== 'draft' && sale.status !== 'awaiting_payment') return bad(`can't record a payment on a ${sale.status.replace('_', ' ')} sale.`, 409)
   const missing = needsDelivery(env)
   if (missing) return bad(missing, 503)
@@ -470,7 +484,19 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
     .bind(...[at, method, ref, sale.id, ...(withLabel ? [label.label] : [])])
     .run()
   if (!r.meta.changes) return bad('this sale changed at the same time. reload it.', 409)
-  await logEvent(db, sale.id, 'paid', `${method === 'free' ? 'free' : `${methodLabel({ payment_method: method, payment_label: label.label })} ${money(sale.amount_cents)}`}${ref ? ` · ref ${ref}` : ''} (recorded by admin)`)
+  // the license copy states the fee from when the sale was made; if the method / label recorded now words it
+  // differently (e.g. a $0 sale recorded as Other "Forearm Tattoo"), restate it so the license matches the receipt
+  const items = await storedItems(db, sale.id)
+  const before = feeText(sale, Math.max(1, items.length))
+  const after = feeText({ ...sale, payment_method: method, payment_label: label.label }, Math.max(1, items.length))
+  if (before && after && before !== after) {
+    const swap = (t: string) => t.split(`Fee: ${before}.`).join(`Fee: ${after}.`)
+    await db.batch([
+      db.prepare('UPDATE sales SET license_terms = ?1 WHERE id = ?2').bind(swap(sale.license_terms), sale.id),
+      ...items.map((it) => db.prepare('UPDATE sale_items SET license_terms = ?1 WHERE id = ?2').bind(swap(it.license_terms), it.id)),
+    ])
+  }
+  await logEvent(db, sale.id, 'paid', `${paidText({ ...sale, payment_method: method, payment_label: label.label }) ?? `no amount · ${methodLabel({ payment_method: method })}`}${ref ? ` · ref ${ref}` : ''} (recorded by admin)`)
   await issueToken(db, env.DELIVERY_LINK_SECRET!, { id: sale.id, token_version: sale.token_version })
   await logEvent(db, sale.id, 'link_created')
   const sent = await sendDelivery(env, db, sale.id, origin, 'delivery')
@@ -482,6 +508,8 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
   if (b instanceof Response) return b
   if (sale.status !== 'draft') return bad(`a stripe link can only be made for a draft sale (this one is ${sale.status.replace('_', ' ')}).`, 409)
   if (sale.payment_method !== 'stripe') return bad('this sale is set to a manual payment method. record the payment instead.', 409)
+  // never a $0 or unpriced checkout: stripe can't take it, and a "pay $0" page would just confuse the customer
+  if (sale.amount_omitted || sale.amount_cents < 50) return bad(`this sale has ${sale.amount_omitted ? 'no amount' : `an amount of ${money(sale.amount_cents, sale.currency)}`}: stripe can't take that, so no link was made. record the payment with another method (other, zelle, venmo, apple pay) to send it.`, 409, { code: 'no_amount' })
   if (!env.STRIPE_SECRET_KEY) return bad('stripe is not connected (STRIPE_SECRET_KEY missing).', 503)
   if (!env.STRIPE_WEBHOOK_SECRET) return bad('stripe payments can’t be confirmed yet (STRIPE_WEBHOOK_SECRET missing), so no link was made.', 503)
   const missing = needsDelivery(env)
