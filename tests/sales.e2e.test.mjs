@@ -135,8 +135,8 @@ const api = async (path, { method = 'GET', body, raw, headers = {}, auth = true 
   return { status: r.status, data, headers: r.headers }
 }
 
-async function upload(saleId, filename, buf) {
-  const start = await api(`/api/admin/sales/${saleId}/files`, { method: 'POST', body: { filename, size: buf.length } })
+async function upload(saleId, filename, buf, to = {}) {
+  const start = await api(`/api/admin/sales/${saleId}/files`, { method: 'POST', body: { filename, size: buf.length, ...to } })
   if (start.status !== 200) return start
   const { file, partSize, parts } = start.data
   const done = []
@@ -158,6 +158,19 @@ const newSale = (over = {}) =>
 const webhook = (event, secret) => {
   const { raw, header } = signed(event, secret)
   return api('/api/stripe/webhook', { method: 'POST', raw, headers: { 'Stripe-Signature': header, 'Content-Type': 'application/json' }, auth: false })
+}
+
+/** Run SQL against the local D1 the site is using (to fake a sale made before a migration). */
+const d1 = (sql) =>
+  execFileSync('npx', ['wrangler', 'd1', 'execute', 'koast-studio-content', '--local', '--persist-to', state, '--command', sql], {
+    cwd: ROOT,
+    env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
+    stdio: 'pipe',
+  })
+
+const fetchText = async (url) => {
+  const r = await fetch(url)
+  return { status: r.status, headers: r.headers, text: await r.text() }
 }
 
 const linkFrom = (email) => email.body.text.match(/download your files: (\S+)/)?.[1]
@@ -554,6 +567,328 @@ describe('direct sales', () => {
     const r = await api(`/api/admin/sales/${s.id}/resend`, { method: 'POST', body: {} })
     assert.equal(r.data.sale.email_count, 1)
     assert.equal(r.data.sale.email_error, null)
+  })
+
+  test('order numbers are K-XXXXXXXX everywhere (email, page, license, stripe, search)', async () => {
+    const order = `K-${freeSale.id.slice(2, 10).toUpperCase()}`
+    const d = (await api(`/api/admin/sales/${freeSale.id}`)).data
+    assert.equal(d.sale.order, order)
+    assert.ok(d.sale.license_terms.includes(`Order ${order},`))
+    const [m] = emailsTo('free@example.com')
+    assert.ok(m.body.subject.endsWith(order))
+    assert.ok(m.body.text.includes(`RECEIPT · ${order}`))
+    assert.ok(m.body.html.includes(`receipt · ${order}`))
+    const page = await fetchText(freeLink)
+    assert.ok(page.text.includes(`order ${order}`))
+    const lic = await fetchText(`${freeLink}/license.txt`)
+    assert.ok(lic.text.includes(`Order:     ${order}`))
+    const stripeName = mock.stripe.find((x) => x.path === '/v1/prices' && x.params['metadata[sale_id]'] === stripeSale.id).params['product_data[name]']
+    assert.ok(stripeName.endsWith(`(K-${stripeSale.id.slice(2, 10).toUpperCase()})`), stripeName)
+    for (const q of [order, order.toLowerCase(), order.slice(2), `KS-${order.slice(2)}`]) {
+      const hits = (await api(`/api/admin/sales?q=${encodeURIComponent(q)}`)).data.sales
+      assert.deepEqual(hits.map((x) => x.id), [freeSale.id], q)
+    }
+    // nothing in the new output still says KS-
+    for (const s of [m.body.html, m.body.text, page.text, lic.text, d.sale.license_terms]) assert.ok(!s.includes('KS-'))
+  })
+
+  test('license downloads: .txt and .pdf with the exact license, behind the same link checks', async () => {
+    const sale = (await api(`/api/admin/sales/${freeSale.id}`)).data.sale
+    const order = sale.order
+    const txt = await fetch(`${freeLink}/license.txt`)
+    assert.equal(txt.status, 200)
+    assert.equal(txt.headers.get('content-type'), 'text/plain; charset=utf-8')
+    assert.match(txt.headers.get('content-disposition'), new RegExp(`^attachment; filename="koast-license-${order}-free-beat\\.txt"`))
+    assert.equal(txt.headers.get('cache-control'), 'private, no-store')
+    const body = await txt.text()
+    for (const line of [`Order:     ${order}`, 'Product:   Beat: "Free Beat"', `License:   ${sale.license_name} (v1)`, 'Licensee:  Free Person <free@example.com>', 'Paid:      Free']) assert.ok(body.includes(line), line)
+    assert.match(body, /Date: {6}[A-Z][a-z]+ \d{1,2}, \d{4}/)
+    assert.ok(body.includes(sale.license_terms), 'the exact stored license copy')
+
+    const pdf = await fetch(`${freeLink}/license.pdf`)
+    assert.equal(pdf.status, 200)
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf')
+    assert.match(pdf.headers.get('content-disposition'), new RegExp(`^attachment; filename="koast-license-${order}-free-beat\\.pdf"`))
+    const bytes = Buffer.from(await pdf.arrayBuffer())
+    assert.equal(Number(pdf.headers.get('content-length')), bytes.length)
+    const raw = bytes.toString('latin1')
+    assert.ok(raw.startsWith('%PDF-1.4'))
+    assert.ok(raw.trimEnd().endsWith('%%EOF'))
+    assert.match(raw, /\/Type \/Catalog/)
+    for (const s of [`(Order:  ${order})`, '(Licensee:  Free Person <free@example.com>)', '(LEASE LICENSE \\(NON-EXCLUSIVE\\))']) assert.ok(raw.includes(s), s)
+    // xref offsets point at real objects
+    const xref = Number(raw.match(/startxref\n(\d+)/)[1])
+    assert.ok(raw.slice(xref).startsWith('xref'))
+    const first = Number(raw.slice(xref).split('\n')[3].slice(0, 10))
+    assert.ok(raw.slice(first).startsWith('1 0 obj'))
+
+    // HEAD works too, with no body
+    const head = await fetch(`${freeLink}/license.pdf`, { method: 'HEAD' })
+    assert.equal(head.status, 200)
+
+    // denied: bad names, beats that don't exist, wrong / unpaid / revoked / refunded links
+    for (const p of ['license-1.txt', 'license-2.txt', 'license.doc', 'license-01.pdf', 'LICENSE.txt']) assert.equal((await fetch(`${freeLink}/${p}`)).status, 404, p)
+    assert.equal((await fetch(`${site.base}/d/${'A'.repeat(43)}/license.txt`)).status, 404)
+    assert.equal((await fetch(`${site.base}/d/${tokenFor(stripeSale.id, 4)}/license.pdf`)).status, 404, 'refunded sale')
+    assert.equal((await fetch(`${site.base}/d/${tokenFor(stripeSale.id, 1)}/license.txt`)).status, 404, 'replaced link')
+  })
+
+  test('delivery email: dark, minimal receipt with one button and license downloads; text in sync', async () => {
+    const [m] = emailsTo('free@example.com')
+    const { html, text, subject } = m.body
+    assert.equal(subject, `your files for "Free Beat" · K-${freeSale.id.slice(2, 10).toUpperCase()}`)
+    // stays dark in mail clients
+    assert.ok(html.includes('<meta name="color-scheme" content="dark">'))
+    assert.ok(html.includes('<meta name="supported-color-schemes" content="dark">'))
+    assert.ok(html.includes('<body bgcolor="#000000"'))
+    assert.match(html, /<table role="presentation" width="100%" bgcolor="#000000"/)
+    // one button, no pills or panels
+    assert.equal((html.match(/download your files<\/a>/g) ?? []).length, 1)
+    assert.ok(!html.includes('999px'))
+    assert.ok(!/border:1px solid/.test(html))
+    // receipt: order, item and tier, amount
+    for (const s of ['Order', 'Free Beat · Lease', 'Paid', '>Free<']) assert.ok(html.includes(s), s)
+    // license under a divider, then .txt / .pdf links on the same link
+    const url = linkFrom(m)
+    const at = (s) => html.indexOf(s)
+    assert.ok(at('download your files</a>') < at('LEASE LICENSE (NON-EXCLUSIVE)'))
+    assert.ok(at('LEASE LICENSE (NON-EXCLUSIVE)') < at(`${url}/license.txt`))
+    assert.ok(html.includes(`href="${url}/license.pdf"`))
+    assert.ok(!html.includes('koastbeats@'))
+    // plain text: same pieces, same order
+    const t = (s) => text.indexOf(s)
+    for (const s of ['your files are ready.', `download your files: ${url}`, 'Item: Free Beat · Lease', 'Paid: Free', 'LICENSE', `${url}/license.txt (.txt)`, `${url}/license.pdf (.pdf)`, 'reply to this email']) assert.ok(text.includes(s), s)
+    assert.ok(t('download your files:') < t('Item:') && t('Item:') < t('LEASE LICENSE') && t('LEASE LICENSE') < t('download license:'))
+    // the links in the email work
+    assert.equal((await fetch(`${url}/license.txt`)).status, 200)
+    assert.equal((await fetch(`${url}/license.pdf`)).status, 200)
+  })
+
+  test('download page states: ready, unpaid, revoked / refunded, invalid', async () => {
+    const ready = await fetchText(freeLink)
+    assert.equal(ready.status, 200)
+    for (const s of ['your files.', 'Free Beat.mp3', 'Free Beat.wav', 'cover.png', 'MP3 · 4 KB', 'download license', '/license.txt"', '/license.pdf"', 'Lease license']) assert.ok(ready.text.includes(s), s)
+    assert.ok(!ready.text.includes('<table'), 'no admin-style tables')
+    // the file list, then the license, then its downloads
+    const i = (s) => ready.text.indexOf(s)
+    assert.ok(i('Free Beat.mp3') < i('LEASE LICENSE') && i('LEASE LICENSE') < i('/license.txt"'))
+
+    const unpaid = (await newSale({ customer_name: 'Unpaid', customer_email: 'unpaid@example.com', beat_title: 'Later', amount: '10', payment_method: 'zelle' })).data.sale
+    for (const [label, url] of [
+      ['unpaid', `${site.base}/d/${tokenFor(unpaid.id, 1)}`],
+      ['refunded', stripeLink],
+      ['invalid', `${site.base}/d/not-a-token`],
+    ]) {
+      const r = await fetchText(url)
+      assert.equal(r.status, 404, label)
+      assert.ok(r.text.includes('link not active.'), label)
+      assert.ok(!r.text.includes('download license'), label)
+    }
+    // revoked
+    const s = (await newSale({ customer_name: 'Revoked', customer_email: 'revoked@example.com', beat_title: 'Cut' })).data.sale
+    await upload(s.id, 'cut.mp3', mp3())
+    const paid = (await api(`/api/admin/sales/${s.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).data.sale
+    assert.equal((await fetch(paid.download_url)).status, 200)
+    await api(`/api/admin/sales/${s.id}/revoke`, { method: 'POST', body: {} })
+    const rv = await fetchText(paid.download_url)
+    assert.equal(rv.status, 404)
+    assert.ok(rv.text.includes('link not active.'))
+    assert.equal((await fetch(`${paid.download_url}/license.txt`)).status, 404)
+  })
+
+  test('"other" payment needs a label; it is stored, escaped and shown everywhere', async () => {
+    const base = { customer_name: 'Labeler', customer_email: 'label@example.com', beat_title: 'Label', amount: '75', payment_method: 'other' }
+    const none = await newSale(base)
+    assert.equal(none.status, 422)
+    assert.ok(none.data.fields.payment_label)
+    const long = await newSale({ ...base, payment_label: 'x'.repeat(41) })
+    assert.equal(long.status, 422)
+    assert.ok(long.data.fields.payment_label)
+
+    const c = await newSale({ ...base, payment_label: '  Svc & <Co>\n' })
+    assert.equal(c.status, 200)
+    assert.equal(c.data.sale.payment_label, 'Svc & <Co>')
+    assert.equal(c.data.sale.method_label, 'Svc & <Co>')
+    const listed = (await api('/api/admin/sales?q=label%40example')).data.sales[0]
+    assert.equal(listed.method_label, 'Svc & <Co>')
+
+    await upload(c.data.sale.id, 'label.mp3', mp3())
+    // recording it without a label is refused; the sale's own label is used when none is sent
+    const p = await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'other', payment_ref: 'R-1' } })
+    assert.equal(p.status, 200)
+    assert.equal(p.data.sale.method_label, 'Svc & <Co>')
+    assert.ok(p.data.events.some((e) => e.type === 'paid' && e.detail.includes('Svc & <Co> $75.00')))
+    const [m] = emailsTo('label@example.com')
+    assert.ok(m.body.html.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
+    assert.ok(!m.body.html.includes('<Co>'))
+    assert.ok(m.body.text.includes('Paid: $75.00 · Svc & <Co>'))
+    const page = await fetchText(p.data.sale.download_url)
+    assert.ok(page.text.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
+    const lic = await fetchText(`${p.data.sale.download_url}/license.txt`)
+    assert.ok(lic.text.includes('Paid:      $75.00 · Svc & <Co>'))
+
+    // a manual sale switched to "other" at payment time needs a label then
+    const z = (await newSale({ customer_name: 'Switch', customer_email: 'switch@example.com', amount: '20', payment_method: 'zelle' })).data.sale
+    await upload(z.id, 'z.mp3', mp3())
+    const noLabel = await api(`/api/admin/sales/${z.id}/record-payment`, { method: 'POST', body: { method: 'other' } })
+    assert.equal(noLabel.status, 422)
+    const ok = await api(`/api/admin/sales/${z.id}/record-payment`, { method: 'POST', body: { method: 'other', payment_label: 'Cash' } })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.data.sale.method_label, 'Cash')
+  })
+
+  let multi
+  test('multi-beat sale: per-beat files, slots and licenses; one email; page and license files grouped by beat', async () => {
+    const custom = 'Beat 2 only: 30/70 split & credit "prod. koast".'
+    const c = await api('/api/admin/sales', {
+      method: 'POST',
+      body: {
+        customer_name: 'Multi Buyer',
+        customer_email: 'multi@example.com',
+        items: [
+          { beat_title: 'Sunset Loop', beat_ref: '', license_type: 'lease', custom_terms: '' },
+          { beat_title: 'Harbor Lights', beat_ref: 'BS-42', license_type: 'unlimited', custom_terms: custom },
+        ],
+        amount: '120',
+        payment_method: 'other',
+        payment_label: 'Service',
+        notes: '',
+      },
+    })
+    assert.equal(c.status, 200)
+    multi = c.data.sale
+    const [a, b] = c.data.items
+    assert.equal(c.data.items.length, 2)
+    assert.equal(a.beat_title, 'Sunset Loop')
+    assert.equal(b.beat_title, 'Harbor Lights')
+    assert.equal(a.license_name, 'Lease')
+    assert.equal(b.license_name, 'Unlimited')
+    assert.equal(b.custom_terms, custom)
+    // (the lease template was edited earlier in this run, so check the amount on the unlimited one)
+    assert.ok(a.license_terms.includes('Sunset Loop'))
+    assert.ok(b.license_terms.includes('$120.00 order total'), b.license_terms)
+    assert.ok(b.license_terms.includes('Harbor Lights') && b.license_terms.includes(multi.order))
+    // the first beat is mirrored on the sale row (older readers keep working)
+    assert.equal(multi.beat_title, 'Sunset Loop')
+
+    // slot + beat rules
+    const start = (body) => api(`/api/admin/sales/${multi.id}/files`, { method: 'POST', body: { size: 100, ...body } })
+    assert.equal((await start({ filename: 'x.mp3', slot: 'mp3' })).status, 400, 'beat required on a multi-beat sale')
+    assert.equal((await start({ filename: 'x.mp3', slot: 'mp3', item_id: 'i_000000000000000000000000' })).status, 400, 'beat must be on this sale')
+    assert.equal((await start({ filename: 'x.zip', slot: 'mp3', item_id: a.id })).status, 415, 'mp3 slot takes mp3')
+    assert.equal((await start({ filename: 'x.mp3', slot: 'stems', item_id: a.id })).status, 415, 'stems slot takes zip')
+    assert.equal((await start({ filename: 'x.wav', slot: 'artwork', item_id: a.id })).status, 415, 'artwork is jpg / png')
+    assert.equal((await start({ filename: 'x.mp3', slot: 'vocals', item_id: a.id })).status, 400, 'unknown slot')
+
+    const aMp3 = mp3()
+    assert.equal((await upload(multi.id, 'sunset first.mp3', mp3(), { item_id: a.id, slot: 'mp3' })).status, 200)
+    assert.equal((await upload(multi.id, 'sunset.mp3', aMp3, { item_id: a.id, slot: 'mp3' })).status, 200)
+    assert.equal((await upload(multi.id, 'sunset stems.zip', zip(3000), { item_id: a.id, slot: 'stems' })).status, 200)
+    assert.equal((await upload(multi.id, 'sunset art.png', png(), { item_id: a.id, slot: 'artwork' })).status, 200)
+    let d = (await api(`/api/admin/sales/${multi.id}`)).data
+    assert.deepEqual(d.items[0].files.map((f) => `${f.slot}:${f.filename}`).sort(), ['artwork:sunset art.png', 'mp3:sunset.mp3', 'stems:sunset stems.zip'], 'a new file replaces the slot')
+    assert.ok(d.events.some((e) => e.type === 'file_replaced' && e.detail === 'sunset first.mp3 -> sunset.mp3'))
+    assert.equal(d.items[1].files.length, 0)
+
+    // every beat needs a file before it can be paid
+    const early = await api(`/api/admin/sales/${multi.id}/record-payment`, { method: 'POST', body: {} })
+    assert.equal(early.status, 409)
+    assert.match(early.data.error, /Harbor Lights/)
+    assert.equal((await upload(multi.id, 'harbor.mp3', mp3(), { item_id: b.id, slot: 'mp3' })).status, 200)
+    assert.equal((await upload(multi.id, 'harbor stems.zip', zip(2000), { item_id: b.id, slot: 'stems' })).status, 200)
+
+    const p = await api(`/api/admin/sales/${multi.id}/record-payment`, { method: 'POST', body: {} })
+    assert.equal(p.status, 200)
+    assert.equal(p.data.sale.method_label, 'Service')
+    const mails = emailsTo('multi@example.com')
+    assert.equal(mails.length, 1, 'one email for the whole order')
+    const { subject, html, text } = mails[0].body
+    assert.equal(subject, `your files · 2 beats · ${multi.order}`)
+    const url = linkFrom(mails[0])
+    for (const s of ['Beat: Sunset Loop · Lease', 'Beat: Harbor Lights · Unlimited', 'Paid: $120.00 · Service', 'LICENSE 1 OF 2', 'LICENSE 2 OF 2', custom, `${url}/license.txt (.txt)`, `${url}/license-2.pdf (.pdf)`]) assert.ok(text.includes(s), s)
+    assert.ok(text.indexOf('LICENSE 1 OF 2') < text.indexOf('LICENSE 2 OF 2') && text.indexOf('LICENSE 2 OF 2') < text.indexOf(custom))
+    for (const s of ['license 1 of 2', 'license 2 of 2', '$120.00 · Service', `${url}/license-2.txt`, 'Beat 2 only: 30/70 split &amp; credit &quot;prod. koast&quot;.']) assert.ok(html.includes(s), s)
+    assert.equal((html.match(/download your files<\/a>/g) ?? []).length, 1)
+
+    // the page groups files and licenses by beat
+    const page = await fetchText(url)
+    assert.equal(page.status, 200)
+    const i = (s) => page.text.indexOf(s)
+    assert.ok(i('<h2>Sunset Loop</h2>') < i('sunset.mp3') && i('sunset.mp3') < i('/license.txt"') && i('/license.txt"') < i('<h2>Harbor Lights</h2>'))
+    assert.ok(i('<h2>Harbor Lights</h2>') < i('harbor.mp3') && i('harbor.mp3') < i('Beat 2 only') && i('Beat 2 only') < i('/license-2.pdf"'))
+    assert.ok(!page.text.includes('sunset first.mp3'))
+
+    // each beat's license files
+    const l1 = await fetch(`${url}/license.txt`)
+    assert.match(l1.headers.get('content-disposition'), new RegExp(`filename="koast-license-${multi.order}-sunset-loop\\.txt"`))
+    const t1 = await l1.text()
+    assert.ok(t1.includes('Product:   Beat: "Sunset Loop"') && t1.includes(a.license_terms) && !t1.includes('CUSTOM TERMS'))
+    assert.ok(t1.includes('Paid:      $120.00 · Service (order total, 2 beats)'))
+    const l2 = await fetch(`${url}/license-2.txt`)
+    assert.match(l2.headers.get('content-disposition'), new RegExp(`filename="koast-license-${multi.order}-harbor-lights\\.txt"`))
+    const t2 = await l2.text()
+    assert.ok(t2.includes('Product:   Beat: "Harbor Lights" (BS-42)') && t2.includes('License:   Unlimited (v1)') && t2.includes(b.license_terms) && t2.includes(`CUSTOM TERMS\n\n${custom}`))
+    const p2 = await fetch(`${url}/license-2.pdf`)
+    assert.equal(p2.headers.get('content-type'), 'application/pdf')
+    assert.match(p2.headers.get('content-disposition'), /harbor-lights\.pdf"/)
+    assert.ok(Buffer.from(await p2.arrayBuffer()).toString('latin1').includes('(Harbor Lights)'))
+    assert.equal((await fetch(`${url}/license-3.txt`)).status, 404)
+
+    // files download from either beat; the replaced one is gone from storage
+    const files = p.data.files
+    const sunset = files.find((f) => f.filename === 'sunset.mp3')
+    assert.equal(sha(Buffer.from(await (await fetch(`${url}/${sunset.id}`)).arrayBuffer())), sha(aMp3))
+
+    // the list and search know about both beats
+    const hit = (await api('/api/admin/sales?q=harbor')).data.sales
+    assert.deepEqual(hit.map((s) => s.id), [multi.id])
+    assert.equal(hit[0].beats, 2)
+    assert.equal(hit[0].method_label, 'Service')
+
+    // access rules apply to the whole order
+    await api(`/api/admin/sales/${multi.id}/revoke`, { method: 'POST', body: {} })
+    for (const p of ['', '/license.txt', '/license-2.pdf', `/${sunset.id}`]) assert.equal((await fetch(`${url}${p}`)).status, 404, p || 'page')
+  })
+
+  test('a second exclusive is caught across beats of multi-beat sales', async () => {
+    const one = await api('/api/admin/sales', {
+      method: 'POST',
+      body: { customer_name: 'Multi Ex', customer_email: 'mx@example.com', items: [{ beat_title: 'Plain', license_type: 'lease' }, { beat_title: 'Crown', beat_ref: 'CR-1', license_type: 'exclusive' }], amount: '900', payment_method: 'venmo' },
+    })
+    assert.equal(one.status, 200)
+    assert.ok(one.data.warnings.some((w) => /"Crown"/.test(w) && /beatstars/i.test(w)))
+    for (const it of one.data.items) await upload(one.data.sale.id, `${it.beat_title}.mp3`, mp3(), { item_id: it.id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${one.data.sale.id}/record-payment`, { method: 'POST', body: {} })).status, 200)
+    const two = await newSale({ customer_name: 'Late Ex', customer_email: 'lx@example.com', beat_title: 'Crown again', beat_ref: 'CR-1', license_type: 'exclusive', amount: '900', payment_method: 'zelle' })
+    assert.ok(two.data.warnings.some((w) => /already has an exclusive/.test(w) && w.includes(one.data.sale.order)))
+  })
+
+  test('older sales keep working: no beat rows, no slots, KS- order number', async () => {
+    // a sale exactly as it was stored before migration 0005 (and before the K- prefix)
+    const s = (await newSale({ customer_name: 'Old Timer', customer_email: 'old@example.com', beat_title: 'Vintage' })).data.sale
+    const code = s.id.slice(2, 10).toUpperCase()
+    d1(`DELETE FROM sale_items WHERE sale_id = '${s.id}'; UPDATE sales SET license_terms = 'LEASE LICENSE. Order KS-${code}, dated today.' WHERE id = '${s.id}'`)
+    const old = (await api(`/api/admin/sales/${s.id}`)).data
+    assert.equal(old.sale.order, `KS-${code}`)
+    assert.equal(old.items.length, 1)
+    assert.equal(old.items[0].id, 'main')
+    assert.equal(old.items[0].beat_title, 'Vintage')
+    // plain upload (no beat, no slot), exactly like the old admin did
+    assert.equal((await upload(s.id, 'vintage.mp3', mp3())).status, 200)
+    // and a slot upload on it lands on its one beat
+    assert.equal((await upload(s.id, 'vintage.png', png(), { item_id: 'main', slot: 'artwork' })).status, 200)
+    const files = (await api(`/api/admin/sales/${s.id}`)).data.items[0].files
+    assert.deepEqual(files.map((f) => [f.filename, f.item_id, f.slot]), [['vintage.mp3', null, null], ['vintage.png', null, 'artwork']])
+    const p = await api(`/api/admin/sales/${s.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
+    assert.equal(p.status, 200)
+    const [m] = emailsTo('old@example.com')
+    assert.ok(m.body.subject.endsWith(`KS-${code}`))
+    const page = await fetchText(linkFrom(m))
+    assert.equal(page.status, 200)
+    for (const t of [`order KS-${code}`, 'vintage.mp3', 'vintage.png', '<h2>Vintage</h2>']) assert.ok(page.text.includes(t), t)
+    const lic = await fetch(`${linkFrom(m)}/license.txt`)
+    assert.match(lic.headers.get('content-disposition'), new RegExp(`koast-license-KS-${code}-vintage\\.txt`))
+    assert.deepEqual((await api(`/api/admin/sales?q=KS-${code}`)).data.sales.map((x) => x.id), [s.id])
   })
 
   test('admin login is rate limited after 5 wrong passwords', async () => {
