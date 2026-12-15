@@ -7,7 +7,9 @@ import { usePageTitle } from '../usePageTitle.ts'
 import { api, ApiError, type Message } from './api.ts'
 import { Card, Check, Field, Group, Hint, isHttp, ItemControls, labelClass, move, Pair, Problem, Select, Upload } from './ui.tsx'
 import { ID_FORMAT } from '../analytics.ts'
-import Sales from './Sales.tsx'
+import Sales, { leaveSale } from './Sales.tsx'
+import { ABOUT_TAB, Crumbs, type Tab } from './nav.tsx'
+import Overview from './Overview.tsx'
 
 type Status = 'checking' | 'locked' | 'open' | 'unavailable'
 
@@ -43,36 +45,53 @@ export default function Admin() {
   }, [])
 
   const onExpired = useCallback(() => setStatus('locked'), [])
+  // how many content sections have unsaved edits (reported by the editor): logging out asks first
+  const [unsaved, setUnsaved] = useState(0)
 
   const logout = async () => {
+    if (!leaveSale()) return
+    if (unsaved && !window.confirm(`log out? ${unsaved === 1 ? 'one section has' : `${unsaved} sections have`} unsaved changes; they'll be lost.`)) return
     await api.logout().catch(() => {})
     setStatus('locked')
   }
 
   return (
     <main className="gutter admin selectable mx-auto min-h-dvh max-w-[76rem] pt-[calc(env(safe-area-inset-top)+clamp(24px,1rem+2vw,56px))]">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-        <div>
-          <p className="t-label">koast.studio</p>
-          <h1 className="t-display mt-3">admin.</h1>
-        </div>
-        {status === 'open' && (
-          <div className="flex flex-wrap gap-3">
-            <a href="/" target="_blank" rel="noopener noreferrer" className="btn-line">
-              view site ↗
+      <header className="admin-top">
+        <h1 className="admin-brand">
+          {status === 'open' ? (
+            <a href="#overview" className="admin-brand-link" aria-label="koast.studio admin: overview">
+              <span className="t-label">koast.studio</span>
+              <span className="admin-brand-name">admin.</span>
             </a>
-            <button type="button" onClick={logout} className="btn-line">
+          ) : (
+            <>
+              <span className="t-label">koast.studio</span>
+              <span className="admin-brand-name">admin.</span>
+            </>
+          )}
+        </h1>
+        {status === 'open' && (
+          <div className="flex flex-wrap gap-2">
+            <a href="/" target="_blank" rel="noopener noreferrer" className="btn-line admin-mini">
+              view site ↗<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+            <button type="button" onClick={logout} className="btn-line admin-mini">
               log out
             </button>
           </div>
         )}
       </header>
 
-      <div className="mt-[clamp(24px,1rem+2vw,48px)]">
-        {status === 'checking' && <p className="text-mute lowercase">loading…</p>}
+      <div className="mt-[clamp(16px,0.5rem+1.5vw,32px)]">
+        {status === 'checking' && (
+          <p className="text-mute lowercase" role="status">
+            loading…
+          </p>
+        )}
         {status === 'unavailable' && <Problem>{message}</Problem>}
         {status === 'locked' && <Gate onOpen={() => window.location.reload()} />}
-        {status === 'open' && <Editor info={info} onExpired={onExpired} />}
+        {status === 'open' && <Editor info={info} onExpired={onExpired} onUnsaved={setUnsaved} />}
       </div>
     </main>
   )
@@ -116,8 +135,9 @@ function Gate({ onOpen }: { onOpen: () => void }) {
         {err && <Problem>{err}</Problem>}
       </div>
       <button type="submit" className="btn-solid w-full" disabled={busy || !password}>
-        {busy ? 'checking…' : 'enter'}
+        {busy ? 'checking…' : 'log in'}
       </button>
+      <p className="t-small -mt-2 text-dim lowercase">the admin password set for this site. too many wrong tries locks it for a while.</p>
     </form>
   )
 }
@@ -126,18 +146,26 @@ type SaveState = { state: 'idle' | 'saving' | 'saved' | 'error'; msg?: string }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const TITLES: Record<SectionKey, string> = { home: 'home', beats: 'beats', music: 'music', sounds: 'sounds', about: 'about', contact: 'contact', settings: 'settings' }
-type Tab = SectionKey | 'messages' | 'sales'
-const isSectionTab = (t: Tab): t is SectionKey => t !== 'messages' && t !== 'sales'
-// the order of the tabs (site order, then the inbox, then settings)
-const TABS: Tab[] = ['home', 'beats', 'sounds', 'music', 'about', 'contact', 'messages', 'sales', 'settings']
+const isSectionTab = (t: Tab): t is SectionKey => t !== 'overview' && t !== 'messages' && t !== 'sales'
+/** The nav, in groups: the overview first, then the site's pages in site order, then the business side, then setup. */
+const GROUPS: { label: string; tabs: Tab[] }[] = [
+  { label: '', tabs: ['overview'] },
+  { label: 'site pages', tabs: ['home', 'beats', 'sounds', 'music', 'about', 'contact'] },
+  { label: 'business', tabs: ['messages', 'sales'] },
+  { label: 'setup', tabs: ['settings'] },
+]
+const TABS: Tab[] = GROUPS.flatMap((g) => g.tabs)
+const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t))?.label ?? ''
 const isTab = (v: string): v is Tab => (TABS as string[]).includes(v)
+/** The tab from the url: "#music" -> music, "#sales/new" -> sales (the rest is the sales screen's own); none -> overview. */
 const tabFromHash = (): Tab => {
-  const h = window.location.hash.replace(/^#/, '')
-  return isTab(h) ? h : 'home'
+  const h = window.location.hash.replace(/^#/, '').split('/')[0]
+  return isTab(h) ? h : 'overview'
 }
+const tabLabel = (t: Tab) => (isSectionTab(t) ? TITLES[t] : t)
 const clock = () => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date()).toLowerCase()
 
-function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; onExpired: () => void }) {
+function Editor({ info, onExpired, onUnsaved }: { info: { db: boolean; media: boolean }; onExpired: () => void; onUnsaved: (n: number) => void }) {
   const [stored, setStored] = useState<Record<string, unknown> | null>(null)
   const [draft, setDraft] = useState<SiteContent>(DEFAULTS)
   const [saves, setSaves] = useState<Partial<Record<SectionKey, SaveState>>>({})
@@ -158,12 +186,23 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   }, [info.db, onExpired])
 
   // the tab lives in the url (#music), so back / forward and reloads land on the same section
+  // leaving sales with an open sale's edits unsaved asks first (back / forward included)
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const lastHash = useRef(window.location.hash)
   useEffect(() => {
-    const on = () => setActive(tabFromHash())
+    const on = () => {
+      const t = tabFromHash()
+      if (activeRef.current === 'sales' && t !== 'sales' && !leaveSale()) return window.location.replace(lastHash.current || '#sales')
+      lastHash.current = window.location.hash
+      setActive(t)
+    }
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)
   }, [])
   const go = useCallback((t: Tab) => {
+    if (activeRef.current === 'sales' && t !== 'sales' && !leaveSale()) return
+    lastHash.current = `#${t}`
     if (window.location.hash !== `#${t}`) window.location.hash = t
     setActive(t)
   }, [])
@@ -177,6 +216,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
   // what the live site shows right now, per section: the baseline for "unsaved changes"
   const live = useMemo(() => mergeContent(stored ?? {}), [stored])
   const dirty = useMemo(() => SECTION_KEYS.filter((k) => !same(draft[k], live[k])), [draft, live])
+  useEffect(() => onUnsaved(dirty.length), [dirty.length, onUnsaved])
 
   // leaving with unsaved edits asks first
   useEffect(() => {
@@ -236,7 +276,12 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
 
   if (!info.db) return <Problem>database not connected (DB binding missing). see docs/admin-setup.md.</Problem>
   if (loadErr) return <Problem>{loadErr}</Problem>
-  if (!stored) return <p className="text-mute lowercase">loading content…</p>
+  if (!stored)
+    return (
+      <p className="text-mute lowercase" role="status">
+        loading content…
+      </p>
+    )
 
   const props = (key: SectionKey) => ({
     id: key,
@@ -256,22 +301,33 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
         <Search onJump={go} />
         <nav aria-label="admin sections" className="admin-nav">
           <ul>
-            {TABS.map((t) => (
-              <li key={t}>
-                <a href={`#${t}`} data-tab-link={t} aria-current={active === t ? 'page' : undefined} className="admin-tab" onClick={(e) => (e.preventDefault(), go(t))}>
-                  {isSectionTab(t) ? TITLES[t] : t}
-                  {isSectionTab(t) && dirty.includes(t) && (
-                    <>
-                      <span aria-hidden="true" className="admin-dot" />
-                      <span className="sr-only">(unsaved changes)</span>
-                    </>
-                  )}
-                  {t === 'messages' && unread > 0 && (
-                    <span className="cart-count tabular-nums" aria-label={`${unread} unread`}>
-                      {unread}
-                    </span>
-                  )}
-                </a>
+            {GROUPS.map((g) => (
+              <li key={g.label || 'top'} className="admin-group">
+                {g.label && (
+                  <span className="admin-group-label" aria-hidden="true">
+                    {g.label}
+                  </span>
+                )}
+                <ul aria-label={g.label || undefined}>
+                  {g.tabs.map((t) => (
+                    <li key={t}>
+                      <a href={`#${t}`} data-tab-link={t} aria-current={active === t ? 'page' : undefined} className="admin-tab" onClick={(e) => (e.preventDefault(), go(t))}>
+                        {tabLabel(t)}
+                        {isSectionTab(t) && dirty.includes(t) && (
+                          <>
+                            <span aria-hidden="true" className="admin-dot" />
+                            <span className="sr-only">(unsaved changes)</span>
+                          </>
+                        )}
+                        {t === 'messages' && unread > 0 && (
+                          <span className="cart-count tabular-nums" aria-label={`${unread} unread`}>
+                            {unread}
+                          </span>
+                        )}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>
@@ -280,6 +336,7 @@ function Editor({ info, onExpired }: { info: { db: boolean; media: boolean }; on
 
       <div id="admin-sections" className="min-w-0">
         {!info.media && <Problem>media storage not connected (MEDIA_BUCKET binding missing). uploads will fail.</Problem>}
+        <Overview hidden={active !== 'overview'} go={go} dirty={dirty} customized={SECTION_KEYS.filter((k) => k in stored)} unread={unread} media={info.media} onExpired={onExpired} />
         <Section {...props('home')}>
           <HomeEditor value={draft.home} onChange={set('home')} />
         </Section>
@@ -325,6 +382,7 @@ function Search({ onJump }: { onJump: (t: Tab) => void }) {
     const seen = new Set<string>()
     for (const sec of document.querySelectorAll<HTMLElement>('#admin-sections [data-tab]')) {
       const tab = sec.dataset.tab as Tab
+      if (tab === 'overview') continue
       for (const el of sec.querySelectorAll('h2, h3, label, [data-find]')) {
         const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')
         if (!text || !text.toLowerCase().includes(term)) continue
@@ -492,32 +550,58 @@ function Messages({ hidden, onExpired, onUnread }: { hidden: boolean; onExpired:
               <p className="t-small break-all text-mute select-all">{m.email}</p>
               <p className="mt-3 break-words whitespace-pre-wrap text-bone">{m.message}</p>
               {emailOn && !m.emailed && <p className="t-small mt-2 text-dim">not emailed{m.email_error ? `: ${m.email_error}` : ''}</p>}
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" className="btn-line admin-mini" disabled={busy === m.id} onClick={() => setRead(m, !m.read)} aria-label={`mark message from ${m.name} ${m.read ? 'unread' : 'read'}`}>
-                  {m.read ? 'mark unread' : 'mark read'}
-                </button>
-                <button type="button" className="btn-line admin-mini" disabled={busy === m.id} onClick={() => remove(m)} aria-label={`delete message from ${m.name}`}>
-                  delete
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {/^[^\s@?&#%]+@[^\s@?&#%]+$/.test(m.email) && (
+                    <a href={`mailto:${m.email}`} className="btn-solid admin-mini" aria-label={`reply to ${m.name} by email`}>
+                      reply
+                    </a>
+                  )}
+                  <button type="button" className="btn-line admin-mini" disabled={busy === m.id} onClick={() => setRead(m, !m.read)} aria-label={`mark message from ${m.name} ${m.read ? 'unread' : 'read'}`}>
+                    {busy === m.id ? 'saving…' : m.read ? 'mark unread' : 'mark read'}
+                  </button>
+                </div>
+                {/* destructive: apart from the rest, and it asks first */}
+                <button type="button" className="sale-x" disabled={busy === m.id} onClick={() => remove(m)} aria-label={`delete message from ${m.name}`}>
+                  delete…
                 </button>
               </div>
             </li>
           ))}
         </ul>
       )}
-      <button type="button" className="btn-line admin-mini mt-6" onClick={load}>
-        refresh
+      <button type="button" className="btn-line admin-mini mt-6" onClick={load} disabled={!list && !err}>
+        {!list && !err ? 'loading…' : 'refresh'}
       </button>
     </section>
   )
 }
 
-function SectionHead({ id, title, state }: { id: string; title: string; state: string }) {
+/** The trail for a top-level tab: overview / group / tab. */
+const trailFor = (t: Tab) => [{ label: 'overview', href: '#overview' }, ...(groupOf(t) ? [{ label: groupOf(t) }] : []), { label: tabLabel(t) }]
+
+function SectionHead({ id, title, state }: { id: Tab; title: string; state: string }) {
+  const about = ABOUT_TAB[id]
   return (
-    <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-      <h2 id={`admin-${id}-h`} className="t-headline" tabIndex={-1}>
-        {title}.
-      </h2>
-      <span className="t-label">{state}</span>
+    <div className="admin-head">
+      <Crumbs trail={trailFor(id)} />
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h2 id={`admin-${id}-h`} className="t-headline" tabIndex={-1}>
+          {title}.
+        </h2>
+        {state && <span className="t-label">{state}</span>}
+      </div>
+      <p className="admin-blurb">
+        {about.blurb}
+        {about.page && (
+          <>
+            {' '}
+            <a href={about.page} target="_blank" rel="noopener noreferrer" className="admin-inline-link">
+              view {about.page === '/' ? 'the home page' : about.page} ↗<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </>
+        )}
+      </p>
     </div>
   )
 }

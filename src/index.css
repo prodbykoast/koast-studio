@@ -1365,6 +1365,326 @@ textarea.field-line {
   }
 }
 
+/* admin top bar: one compact row (the brand goes back to the overview), the actions on the right */
+.admin-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+.admin-brand {
+  margin: 0;
+  font: inherit;
+}
+.admin-brand-link,
+.admin-brand > .t-label {
+  border-radius: 6px;
+}
+.admin-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+}
+.admin-brand > .admin-brand-name,
+.admin-brand-link > .admin-brand-name {
+  color: var(--color-bone);
+  font-size: clamp(1.5rem, 1.1rem + 1vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.admin-brand:not(:has(a)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+}
+.admin-brand-link:focus-visible {
+  outline: 2px solid var(--color-bone);
+  outline-offset: 4px;
+}
+/* the nav's groups: a small label over each (desktop); on phones one swipeable row, groups split by a hairline */
+.admin-nav > ul {
+  align-items: center;
+}
+.admin-group {
+  display: contents;
+}
+.admin-group > ul {
+  display: contents;
+}
+.admin-group + .admin-group::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 1.25rem;
+  background: var(--color-line);
+}
+.admin-group-label {
+  display: none;
+}
+@media (min-width: 64rem) {
+  .admin-nav > ul {
+    align-items: stretch;
+  }
+  .admin-group {
+    display: block;
+  }
+  .admin-group > ul {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .admin-group + .admin-group {
+    margin-top: 1rem;
+  }
+  .admin-group + .admin-group::before {
+    display: none;
+  }
+  .admin-group-label {
+    display: block;
+    padding: 0 0.875rem 0.375rem;
+    color: var(--color-dim);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+}
+/* where you are: overview / site pages / home */
+.admin-head {
+  margin-bottom: 2rem;
+}
+.admin-head:has(+ .mb-10) {
+  margin-bottom: 0;
+}
+.admin-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+  color: var(--color-dim);
+  font-size: 0.8125rem;
+}
+.admin-crumbs li + li::before {
+  content: "/";
+  margin-right: 0.5rem;
+  color: var(--color-line);
+}
+.admin-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--color-mute);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  transition:
+    color var(--dur-hover) var(--ease-hover),
+    text-decoration-color var(--dur-hover) var(--ease-hover);
+}
+.admin-crumbs a:hover,
+.admin-crumbs a:focus-visible {
+  color: var(--color-bone);
+  text-decoration-color: currentColor;
+}
+.admin-crumbs [aria-current="page"] {
+  color: var(--color-bone);
+}
+.admin-blurb {
+  max-width: 62ch;
+  margin-top: 0.75rem;
+  color: var(--color-mute);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  text-transform: lowercase;
+}
+.admin-inline-link {
+  color: var(--color-bone);
+  text-decoration: underline;
+  text-decoration-color: var(--color-dim);
+  text-underline-offset: 4px;
+  white-space: nowrap;
+  transition: text-decoration-color var(--dur-hover) var(--ease-hover);
+}
+.admin-inline-link:hover,
+.admin-inline-link:focus-visible {
+  text-decoration-color: currentColor;
+}
+/* the overview: hairline panels, rows that go somewhere */
+.admin-overview {
+  display: grid;
+  gap: 2.5rem 3rem;
+  margin-top: 1.5rem;
+}
+@media (min-width: 64rem) {
+  .admin-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .admin-panel-wide {
+    grid-column: 1 / -1;
+  }
+}
+.admin-panel {
+  min-width: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-line);
+}
+.admin-rows {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-rows > li + li {
+  border-top: 1px solid var(--color-line);
+}
+.admin-row {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 0.5rem;
+  margin-inline: -0.5rem;
+  width: calc(100% + 1rem);
+  max-width: none;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-hover);
+}
+.admin-row:focus-visible {
+  outline: 2px solid var(--color-bone);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .admin-row:hover {
+    background: var(--color-ink-3);
+  }
+}
+.admin-row-go {
+  flex: none;
+  color: var(--color-mute);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.admin-allclear {
+  margin-top: 1rem;
+  color: var(--color-mute);
+  text-transform: lowercase;
+}
+.admin-page-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.admin-page-row > .admin-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+@media (max-width: 40rem) {
+  .admin-page-row > .admin-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.375rem;
+  }
+}
+.admin-row-view {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 0.25rem;
+  color: var(--color-mute);
+  font-size: 0.8125rem;
+  text-transform: lowercase;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  transition:
+    color var(--dur-hover) var(--ease-hover),
+    text-decoration-color var(--dur-hover) var(--ease-hover);
+}
+.admin-row-view:hover,
+.admin-row-view:focus-visible {
+  color: var(--color-bone);
+  text-decoration-color: currentColor;
+}
+/* a status, said in words with a mark in front: filled = needs doing, ring = done, faint = nothing to do */
+.admin-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-mute);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  text-transform: lowercase;
+}
+.admin-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-dim);
+}
+.admin-status:is([data-status="draft"], [data-status="awaiting_payment"], [data-status="unsaved"], [data-status="disputed"]) {
+  color: var(--color-bone);
+}
+.admin-status:is([data-status="draft"], [data-status="awaiting_payment"], [data-status="unsaved"], [data-status="disputed"])::before {
+  background: var(--color-bone);
+}
+.admin-status:is([data-status="paid"], [data-status="custom"])::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-bone);
+}
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-line);
+}
+.admin-stats dd {
+  margin: 0.25rem 0 0;
+}
+.admin-stat {
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--color-bone);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color var(--dur-hover) var(--ease-hover);
+}
+.admin-stat:hover,
+.admin-stat:focus-visible {
+  text-decoration-color: currentColor;
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-row,
+  .admin-row-view,
+  .admin-crumbs a,
+  .admin-stat,
+  .admin-inline-link {
+    transition: none;
+  }
+}
+
 /* film grain over everything: sparse film specks at opacity .42 (dialled back a notch from .55).
    Measured on /beats: ground mean 9.7, grain contrast sd 3.2 (was 6 at .55; 1.9 = the washed original). */
 .grain-wrap {

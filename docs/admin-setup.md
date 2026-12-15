@@ -12,9 +12,28 @@ What it edits:
 | sounds | kits (add / remove / reorder; name, type, price, cover upload, BeatStars link, description, contents, total line), "sounds heard on" songs (song, artist, kit, youtube link, cover upload) |
 | about | bio paragraphs, photo (upload, alt text, footer credit), stats (number + label, up to 2), which sync logos show, "worked with" names (add / remove / reorder; empty = built-in list), Genius link |
 | contact | where the contact form sends (never shown on the site or sent to the browser), instagram / tiktok / youtube links |
-| messages | contact form submissions: read / unread / delete (not a content section, no save/reset) |
+| messages | contact form submissions: reply (opens your email app), read / unread, delete (asks first; not a content section, no save/reset) |
 | sales | direct sales / beat delivery: Stripe links or manual / free payments, private file delivery, receipts, licenses. Setup: `docs/direct-sales.md` |
 | settings | favicon (upload), which socials show in the footer + their links |
+
+## finding your way (layout)
+
+- **Overview** (`/admin`, `#overview`) is where the admin opens: "needs you" (unread messages, sections with unsaved
+  edits, draft sales not sent, sales waiting on payment, missing sales setup, media storage off), each line going straight
+  there; the latest sales with their status and draft / awaiting / paid counts (each opens that filter); every site page
+  with what it controls, its state (unsaved / customized / built-in defaults) and a link to the live page. It only reads.
+- **Nav** in groups: overview · site pages (home, beats, sounds, music, about, contact) · business (messages, sales) ·
+  setup (settings). Sidebar on desktop, one swipeable row on phones. The current section is marked; sections with unsaved
+  edits get a dot; messages shows the unread count. Search (`/`) jumps to any field.
+- **Breadcrumbs** on every screen (`overview / site pages / music`, `overview / business / sales / KST-123`), each step
+  but the last a link back, plus a one-line description of the section and a link to the page it edits.
+- **The url follows you**: `#music`, `#sales`, `#sales/new`, `#sales/licenses`, `#sales/<sale id>`. Back / forward and
+  reload land where you were. Leaving an open sale with unsaved email / notes (nav, breadcrumbs, back, log out) asks first;
+  logging out with unsaved section edits asks first.
+- **One primary action per screen** (filled button): save on a section, new sale on the sales list and overview, the
+  payment step on a sale. Destructive actions (reset to defaults, delete message, delete sale) sit apart and confirm.
+- Admin styles are all `.admin-*` / `.sale-*` classes in `src/index.css`, and the admin's code is its own lazy chunk, so
+  none of it reaches the public pages.
 
 Every section has **save**, **undo changes** (unsaved edits) and **reset to defaults**. The section nav marks sections with unsaved
 edits, and leaving the page with unsaved edits asks first. Anything never saved uses the built-in defaults in `src/content/defaults.ts`.

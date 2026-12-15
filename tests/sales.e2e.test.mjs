@@ -1887,6 +1887,81 @@ describe('direct sales', () => {
     }
   })
 
+  test('admin navigation (real browser): lands on the overview, says where you are, deep links and back work, unsaved sale edits ask before leaving, public pages untouched', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const s = (await newSale({ customer_name: 'Nav Walker', customer_email: 'navwalker@example.com', beat_title: 'Nav Beat', amount: '25', payment_method: 'zelle' })).data.sale
+    const browser = await chromium.launch()
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      await ctx.addCookies([{ name: cookie.slice(0, cookie.indexOf('=')), value: cookie.slice(cookie.indexOf('=') + 1), url: site.base }])
+      const pg = await ctx.newPage()
+      const errors = []
+      pg.on('pageerror', (e) => errors.push(String(e)))
+      // no hash: the overview, marked current in the nav
+      await pg.goto(`${site.base}/admin?v=${Date.now()}`)
+      const ov = pg.locator('#admin-overview')
+      await ov.getByRole('heading', { name: 'overview.' }).waitFor()
+      assert.equal(await pg.locator('[data-tab-link="overview"]').getAttribute('aria-current'), 'page')
+      // grouped nav, every section reachable
+      for (const tab of ['overview', 'home', 'beats', 'sounds', 'music', 'about', 'contact', 'messages', 'sales', 'settings']) assert.equal(await pg.locator(`[data-tab-link="${tab}"]`).count(), 1, tab)
+      // needs you: the draft count goes straight to the drafts filter
+      await ov.locator('[data-overview="todo"]').getByRole('button', { name: /draft sales? not sent yet/ }).click()
+      await pg.waitForFunction(() => location.hash === '#sales')
+      await pg.locator('#admin-sales [data-filter="draft"][aria-pressed="true"]').waitFor()
+      // a section says where you are, with a way back
+      await pg.locator('[data-tab-link="music"]').click()
+      const crumbs = pg.locator('#admin-music .admin-crumbs')
+      assert.equal(norm(await crumbs.textContent()), 'overviewsite pagesmusic')
+      assert.equal(await crumbs.locator('[aria-current="page"]').textContent(), 'music')
+      await crumbs.getByRole('link', { name: 'overview' }).click()
+      await ov.waitFor({ state: 'visible' })
+      // deep link to a sale, the crumb names it; back returns to where you were
+      await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+      await pg.getByRole('button', { name: new RegExp(`open ${s.order}, `) }).click()
+      await pg.waitForFunction((id) => location.hash === `#sales/${id}`, s.id)
+      assert.equal(await pg.locator('#admin-sales .admin-crumbs [aria-current="page"]').textContent(), s.order)
+      await pg.goBack()
+      await pg.locator('#admin-sales [data-sale]').first().waitFor()
+      await pg.goForward()
+      await pg.locator('#admin-sales .sale-title').waitFor()
+      await pg.reload()
+      await pg.locator('#admin-sales .sale-title').waitFor()
+      // unsaved notes: leaving asks; saying no keeps the edit, saying yes leaves
+      await pg.locator('#admin-sales').getByLabel('private notes', { exact: true }).fill('do not lose this')
+      let asked = 0
+      pg.once('dialog', (d) => (asked++, assert.match(d.message(), new RegExp(`${s.order} has unsaved changes`)), d.dismiss()))
+      await pg.locator('[data-tab-link="home"]').click()
+      assert.equal(asked, 1)
+      assert.equal(await pg.locator('#admin-sales').isVisible(), true, 'stayed on the sale')
+      assert.equal(await pg.locator('#admin-sales').getByLabel('private notes', { exact: true }).inputValue(), 'do not lose this')
+      pg.once('dialog', (d) => (asked++, d.dismiss()))
+      await pg.locator('#admin-sales').getByRole('button', { name: 'all sales' }).click()
+      assert.equal(asked, 2)
+      assert.ok(pg.url().endsWith(`#sales/${s.id}`))
+      pg.once('dialog', (d) => (asked++, d.accept()))
+      await pg.locator('[data-tab-link="home"]').click()
+      await pg.locator('#admin-home').waitFor({ state: 'visible' })
+      assert.equal(asked, 3)
+      assert.notEqual((await api(`/api/admin/sales/${s.id}`)).data.sale.notes, 'do not lose this', 'leaving never saves')
+      assert.deepEqual(errors, [])
+      // the public site carries none of the admin's markup or noindex
+      for (const path of ['/', '/beats', '/contact']) {
+        await pg.goto(`${site.base}${path}?v=${Date.now()}`)
+        await pg.waitForLoadState('networkidle')
+        assert.equal(await pg.locator('[class*="admin-"]').count(), 0, path)
+        assert.equal(await pg.locator('meta[name="robots"][content*="noindex"]').count(), 0, path)
+      }
+      await ctx.close()
+    } finally {
+      await browser.close()
+    }
+  })
+
   test('admin sales screen shows the cover art thumbnail (real browser), with a clean fallback', async (t) => {
     let chromium
     try {
@@ -2127,8 +2202,7 @@ describe('direct sales', () => {
         await pg.getByRole('button', { name: 'expand beat' }).click()
         assert.equal(await pg.getByLabel('custom terms for Toggle Beat').inputValue(), 'keep me, edited', 'unsaved edit survives minimize')
         await pg.getByRole('button', { name: 'minimize beat' }).click()
-        await pg.reload()
-        await pg.getByRole('button', { name: new RegExp(`open ${s.sale.order}, `) }).click()
+        await pg.reload() // the url keeps the open sale (#sales/<id>): a reload lands back on it
         await pg.getByRole('button', { name: 'expand beat' }).waitFor()
         await pg.getByRole('button', { name: 'expand beat' }).click()
         await pg.getByRole('button', { name: 'edit custom terms' }).click()
@@ -2569,8 +2643,7 @@ describe('direct sales', () => {
         await shot(pg, `form-stripe-art-autosaved-${label}.png`)
 
         // reload: the form comes back, says so, and nothing was created
-        await pg.reload()
-        await sales.getByRole('button', { name: 'new sale' }).click()
+        await pg.reload() // the url keeps the open form (#sales/new): a reload lands back on it
         await sales.locator('[data-autosave="restored"]').waitFor()
         assert.equal(await field('name').inputValue(), `${who} Buyer`)
         assert.equal(await field('email').inputValue(), `${who}@example.com`)

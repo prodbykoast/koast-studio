@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError, salesApi, type LicenseTemplate, type NewSale, type NewSaleItem, type SaleDetail, type SaleFile, type SaleFilter, type SaleItem, type SaleList, type SalesConfig, type SlotName } from './api.ts'
 import { Field, labelClass, Pair, Problem, Select } from './ui.tsx'
+import { ABOUT_TAB, Crumbs } from './nav.tsx'
 
 // admin > sales: direct sales / beat delivery. Several beats per sale, each with its own files (MP3, stems,
 // artwork) and license. Not a content section: no save bar. Server: functions/api/admin/sales. Docs: docs/direct-sales.md
@@ -91,8 +92,72 @@ const pad2 = (n: number) => String(n).padStart(2, '0')
 type View = { kind: 'list'; flash?: string } | { kind: 'new' } | { kind: 'sale'; id: string; flash?: string[] } | { kind: 'licenses' }
 type Fail = (e: unknown, set: (m: string) => void) => void
 
+/** The sales screen lives in the url too, so back / forward and reloads land where you were:
+ *  #sales (the list), #sales/new, #sales/licenses, #sales/<sale id>. */
+const hashFor = (v: View) => (v.kind === 'list' ? '#sales' : v.kind === 'new' ? '#sales/new' : v.kind === 'licenses' ? '#sales/licenses' : `#sales/${encodeURIComponent(v.id)}`)
+const viewFromHash = (): View | null => {
+  const [tab, sub] = window.location.hash.replace(/^#/, '').split('/')
+  if (tab !== 'sales') return null
+  if (!sub) return { kind: 'list' }
+  if (sub === 'new') return { kind: 'new' }
+  if (sub === 'licenses') return { kind: 'licenses' }
+  return { kind: 'sale', id: decodeURIComponent(sub) }
+}
+/** Open the sales list on a status filter (the overview's shortcuts). */
+export function openSalesFilter(f: SaleFilter) {
+  try {
+    if (f === 'all') sessionStorage.removeItem(FILTER_KEY)
+    else sessionStorage.setItem(FILTER_KEY, f)
+  } catch {
+    /* storage off: the list opens on its last filter */
+  }
+  window.location.hash = 'sales'
+}
+
+/** Set while an open sale has edits that aren't saved; anything that would leave it asks first. */
+const unsavedSale = { current: '' }
+/** True when it's fine to leave the open sale (nothing unsaved, or the admin said so). */
+export function leaveSale(): boolean {
+  if (!unsavedSale.current) return true
+  if (!window.confirm(`${unsavedSale.current} has unsaved changes. leave without saving them?`)) return false
+  unsavedSale.current = ''
+  return true
+}
+
 export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpired: () => void }) {
-  const [view, setView] = useState<View>({ kind: 'list' })
+  const [view, setViewState] = useState<View>(() => viewFromHash() ?? { kind: 'list' })
+  const [order, setOrder] = useState('')
+  const viewRef = useRef(view)
+  viewRef.current = view
+  // every move inside sales goes through here: asks before dropping unsaved edits, and keeps the url in step
+  const setView = useCallback((v: View, opts: { replace?: boolean; force?: boolean } = {}) => {
+    if (!opts.force && !leaveSale()) return
+    unsavedSale.current = ''
+    viewRef.current = v // before the url changes: its hashchange must see this screen as the current one
+    setViewState(v)
+    const h = hashFor(v)
+    if (window.location.hash !== h) {
+      if (opts.replace) window.location.replace(h)
+      else window.location.hash = h
+    }
+  }, [])
+  // back / forward (or a link) changed the url: follow it, unless that would drop unsaved edits
+  useEffect(() => {
+    const on = () => {
+      const v = viewFromHash()
+      if (!v) return
+      const cur = viewRef.current
+      if (hashFor(v) === hashFor(cur)) return // same screen: keep its notice
+      if (!leaveSale()) {
+        window.location.replace(hashFor(cur))
+        return
+      }
+      viewRef.current = v
+      setViewState(v)
+    }
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
   const fail = useCallback<Fail>(
     (e, set) => {
       if (e instanceof ApiError && e.status === 401) return onExpired()
@@ -103,14 +168,28 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
 
   return (
     <section id="admin-sales" data-tab="sales" hidden={hidden} aria-labelledby="admin-sales-h" className="admin-section">
+      <div className="admin-head">
+        <Crumbs
+          trail={[
+            { label: 'overview', href: '#overview' },
+            { label: 'business' },
+            ...(view.kind === 'list' ? [{ label: 'sales' }] : [{ label: 'sales', href: '#sales', onClick: () => setView({ kind: 'list' }) }, { label: view.kind === 'new' ? 'new sale' : view.kind === 'licenses' ? 'licenses' : order || 'sale' }]),
+          ]}
+        />
+      </div>
       <div className="mb-10 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-        <h2 id="admin-sales-h" className="t-headline" tabIndex={-1}>
-          {view.kind === 'new' ? 'new sale.' : view.kind === 'licenses' ? 'licenses.' : 'sales.'}
-        </h2>
+        <div>
+          <h2 id="admin-sales-h" className="t-headline" tabIndex={-1}>
+            {view.kind === 'new' ? 'new sale.' : view.kind === 'licenses' ? 'licenses.' : view.kind === 'sale' ? 'sale.' : 'sales.'}
+          </h2>
+          {view.kind === 'list' && <p className="admin-blurb">{ABOUT_TAB.sales.blurb}</p>}
+          {view.kind === 'new' && <p className="admin-blurb">fill in who it’s for and what they’re getting, then save it as a draft. nothing is sent or charged until you say so.</p>}
+          {view.kind === 'licenses' && <p className="admin-blurb">the license text each new sale starts from. changing one never changes a sale already made.</p>}
+        </div>
         <nav className="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="sales">
           {view.kind !== 'list' && (
             <button type="button" className="sale-link" onClick={() => setView({ kind: 'list' })}>
-              all sales
+              ← all sales
             </button>
           )}
           {view.kind !== 'licenses' && (
@@ -119,7 +198,7 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
             </button>
           )}
           {view.kind !== 'new' && (
-            <button type="button" className="btn-solid admin-mini" onClick={() => setView({ kind: 'new' })}>
+            <button type="button" className={`${view.kind === 'list' ? 'btn-solid' : 'btn-line'} admin-mini`} onClick={() => setView({ kind: 'new' })}>
               new sale
             </button>
           )}
@@ -134,7 +213,8 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
           flash={view.flash}
           fail={fail}
           opened={(id, flash) => setView({ kind: 'sale', id, flash })}
-          deleted={(msg) => setView({ kind: 'list', flash: msg })}
+          deleted={(msg) => setView({ kind: 'list', flash: msg }, { replace: true, force: true })}
+          onOrder={setOrder}
         />
       )}
       {!hidden && view.kind === 'licenses' && <Licenses fail={fail} />}
@@ -972,7 +1052,7 @@ function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes:
   )
 }
 
-function SaleView({ id, flash, fail, opened, deleted }: { id: string; flash?: string[]; fail: Fail; opened: (id: string, flash: string[]) => void; deleted: (msg: string) => void }) {
+function SaleView({ id, flash, fail, opened, deleted, onOrder }: { id: string; flash?: string[]; fail: Fail; opened: (id: string, flash: string[]) => void; deleted: (msg: string) => void; onOrder?: (order: string) => void }) {
   const [d, setD] = useState<SaleDetail | null>(null)
   const [err, setErr] = useState('')
   const [note, setNote] = useState<string[]>(flash ?? [])
@@ -985,6 +1065,15 @@ function SaleView({ id, flash, fail, opened, deleted }: { id: string; flash?: st
   const [dupFiles, setDupFiles] = useState(false)
   const [removing, setRemoving] = useState(false)
   const dirty = email !== null || notes !== null
+  const orderNo = d?.sale.order ?? ''
+  useEffect(() => onOrder?.(orderNo), [orderNo, onOrder])
+  // tell the sales screen (and the admin's tabs) there's something unsaved here
+  useEffect(() => {
+    unsavedSale.current = dirty ? orderNo || 'this sale' : ''
+    return () => {
+      unsavedSale.current = ''
+    }
+  }, [dirty, orderNo])
   // leaving with unsaved edits asks first (nothing is presented as saved that isn't)
   useEffect(() => {
     if (!dirty) return
