@@ -320,8 +320,9 @@ function Editor({ info, onExpired, onUnsaved }: { info: { db: boolean; media: bo
                           </>
                         )}
                         {t === 'messages' && unread > 0 && (
-                          <span className="cart-count tabular-nums" aria-label={`${unread} unread`}>
-                            {unread}
+                          <span className="cart-count tabular-nums">
+                            <span aria-hidden="true">{unread}</span>
+                            <span className="sr-only">({unread} unread)</span>
                           </span>
                         )}
                       </a>

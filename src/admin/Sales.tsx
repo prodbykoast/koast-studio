@@ -311,6 +311,8 @@ const FILTERS: { value: SaleFilter; label: string; empty: string }[] = [
   { value: 'closed', label: 'cancelled / refunded', empty: 'nothing cancelled or refunded.' },
 ]
 const FILTER_KEY = 'koast-sales-filter'
+/** The list shows at most this many rows (the server's LIMIT in GET /api/admin/sales). */
+const LIST_CAP = 200
 const readFilter = (): SaleFilter => {
   try {
     const v = sessionStorage.getItem(FILTER_KEY)
@@ -382,6 +384,11 @@ function SalesList({ fail, open, flash }: { fail: Fail; open: (id: string) => vo
       {err && <Problem>{err}</Problem>}
       {!shown && !err && <p className="mt-6 text-mute lowercase">loading…</p>}
       {shown && shown.sales.length === 0 && <p className="mt-8 text-mute lowercase">{q ? 'nothing matches.' : empty}</p>}
+      {shown && shown.sales.length >= LIST_CAP && (
+        <p className="t-small mt-6 text-dim lowercase" data-list-cap>
+          showing the latest {LIST_CAP}. search by name, email, beat or order number to find an older sale.
+        </p>
+      )}
       {shown && shown.sales.length > 0 && (
         <ul className="mt-6 border-t border-line" aria-label="sales">
           {shown.sales.map((s) => (
@@ -1013,8 +1020,14 @@ const YES: Record<string, string> = { stripe: 'make the link', pay: 'send', 'new
  * An in-page confirm (a modal <dialog>): works where native confirm() is suppressed, keeps focus inside, Escape or
  * "go back" says no. Same look as the rest of the admin.
  */
-function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes: () => void; onNo: () => void }) {
+/** Confirms that undo something (revoke, cancel, a new link, clearing terms): focus starts on "go back", so a stray
+ *  enter never does it. */
+const CAREFUL = new Set(['revoke', 'cancel', 'new-link', 'terms'])
+
+function Confirm({ text, yes, careful = false, onYes, onNo }: { text: string; yes: string; careful?: boolean; onYes: () => void; onNo: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const yesBtn = useRef<HTMLButtonElement>(null)
+  const backBtn = useRef<HTMLButtonElement>(null)
   const id = useId()
   useEffect(() => {
     const d = ref.current
@@ -1024,7 +1037,9 @@ function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes:
     } catch {
       d.setAttribute('open', '') // no modal support: still shown, in place
     }
-  }, [])
+    // showModal focuses the first button on its own: put focus where it belongs (after it)
+    ;(careful ? backBtn : yesBtn).current?.focus()
+  }, [careful])
   return (
     <dialog
       ref={ref}
@@ -1041,10 +1056,10 @@ function Confirm({ text, yes, onYes, onNo }: { text: string; yes: string; onYes:
         {text}
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
-        <button type="button" className="btn-solid" autoFocus onClick={onYes}>
+        <button ref={yesBtn} type="button" className="btn-solid" onClick={onYes}>
           {yes}
         </button>
-        <button type="button" className="btn-line" onClick={onNo}>
+        <button ref={backBtn} type="button" className="btn-line" onClick={onNo}>
           go back
         </button>
       </div>
@@ -1134,6 +1149,7 @@ function SaleView({ id, flash, fail, opened, deleted, onOrder }: { id: string; f
         <Confirm
           text={ask.text}
           yes={YES[ask.label] ?? 'yes'}
+          careful={CAREFUL.has(ask.label)}
           onYes={() => (setAsk(null), void go(ask.label, ask.run))}
           onNo={() => setAsk(null)}
         />
@@ -1420,30 +1436,37 @@ function DeleteSale({ id, order, who, paid, files, onNo, onDone, fail }: { id: s
       <label htmlFor={input} className="t-small mt-5 block text-mute lowercase">
         type {order} to confirm
       </label>
-      <input id={input} className="field mt-2 max-w-xs" value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} data-delete-confirm />
-      {err && <Problem>{err}</Problem>}
-      <div className="mt-6 flex flex-wrap gap-3">
-        <button
-          type="button"
-          className="btn-solid"
-          disabled={!ok || busy}
-          onClick={async () => {
-            setBusy(true)
-            setErr('')
-            try {
-              onDone(await salesApi.remove(id, order))
-            } catch (e) {
-              fail(e, setErr)
-              setBusy(false)
-            }
-          }}
-        >
-          {busy ? 'deleting…' : `delete ${order}`}
-        </button>
-        <button type="button" className="btn-line" autoFocus disabled={busy} onClick={onNo}>
-          go back
-        </button>
-      </div>
+      {/* a form: enter deletes once the number matches (never before), and only once */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (!ok || busy) return
+          setBusy(true)
+          setErr('')
+          try {
+            onDone(await salesApi.remove(id, order))
+          } catch (e2) {
+            fail(e2, setErr)
+            setBusy(false)
+          }
+        }}
+      >
+        <input id={input} className="field mt-2 max-w-xs" value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} data-delete-confirm aria-describedby={ok ? undefined : `${input}-why`} />
+        {!ok && (
+          <p id={`${input}-why`} className="t-small mt-2 text-dim lowercase">
+            the delete button turns on once {order} is typed exactly.
+          </p>
+        )}
+        {err && <Problem>{err}</Problem>}
+        <div className="mt-6 flex flex-wrap gap-3">
+          <button type="submit" className="btn-solid" disabled={!ok || busy}>
+            {busy ? 'deleting…' : `delete ${order}`}
+          </button>
+          <button type="button" className="btn-line" autoFocus disabled={busy} onClick={onNo}>
+            go back
+          </button>
+        </div>
+      </form>
     </dialog>
   )
 }

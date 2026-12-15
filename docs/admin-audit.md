@@ -39,3 +39,36 @@ throwaway D1/R2 and mock Stripe / Resend (nothing real is called).
    (the new sales filter row already has one).
 4. **License copy on license-only sales**: the built-in templates list "Files: ... as delivered with this order"; on a
    license-only sale that line is true but empty. It is license text, so it is left for Cory to word, not auto-edited.
+
+## round G: admin + direct sales + public site (after the overhaul)
+
+Audited auth / request protection, uploads and media, download routes and caching, the sales API and its delete /
+duplicate / save-draft paths, admin UX and accessibility, bundle sizes, and how the admin touches the public site.
+
+**Already solid (no change):** HMAC session cookie (HttpOnly, Secure, SameSite=Strict, scoped to `/api/admin`),
+timing-safe password compare, login rate limit, every JSON response `no-store`, uploads sniffed by magic bytes (no SVG),
+`/media/*` keys pattern-locked with `nosniff`, paid files only in the private bucket behind signed `/d/` links
+(`private, no-store`, noindex), admin code in its own lazy chunk, KST-403 refused server-side.
+
+**Fixed:**
+1. **Cross-site writes without an Origin header.** The admin middleware refused a foreign `Origin` but let a request
+   with none through. It now also refuses `Sec-Fetch-Site: cross-site` on every non-GET admin request (login included).
+2. **Enter could undo things.** In-page confirms for revoke, cancel, new link and clearing custom terms now start focused
+   on "go back" (`showModal` was focusing the first button, the destructive one). Sending / paying confirms keep focus
+   on the action the admin just chose.
+3. **Delete dialog**: enter submits only once the order number matches (it's a form now), with a line saying why the
+   button is off until then.
+4. **Silent list cap**: the sales list shows at most 200 rows; past that it now says so and points to search.
+5. **Unread badge** announced its count through `aria-label` on a plain span (ignored by screen readers); now real
+   screen-reader text.
+
+**Deferred (with reasons):**
+- *Logout can't revoke a copied session token* (stateless, 7-day expiry). Needs a server-side session table: a schema
+  change. Changing `ADMIN_PASSWORD` still ends every session.
+- *Public bundle is 531 kB (181 kB gzip).* Splitting the public routes changes how the live site loads; worth its own
+  measured pass, not a side effect of an admin round.
+- *Admin CSS ships in the shared stylesheet* (scoped `.admin-*` / `.sale-*`, so it can't style public pages, but it is
+  downloaded there). Moving it into the admin chunk is a build change with flash-of-unstyled-admin risk.
+- *Real pagination for sales* past 200: an API change; search covers older sales today.
+- *Paid sales can be deleted* (typed confirmation, the customer's link stops). An archive state instead would change
+  the data model and the agreed delete behaviour.

@@ -1550,6 +1550,11 @@ describe('direct sales', () => {
     // another site can't post it with the admin's cookie
     const cross = await remove(s.id, s.order, { headers: { Origin: 'https://evil.example' } })
     assert.equal(cross.status, 403)
+    // nor when its browser leaves Origin off but says (Sec-Fetch-Site) the request is from another site
+    const blind = await remove(s.id, s.order, { headers: { 'Sec-Fetch-Site': 'cross-site' } })
+    assert.equal(blind.status, 403)
+    assert.equal((await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'X' }, headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403)
+    assert.equal((await api('/api/admin/login', { method: 'POST', body: { password: 'x' }, auth: false, headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403)
     // no confirmation, a wrong one, the wrong case of another order, an empty body: 422 / 415, nothing deleted
     assert.equal((await remove(s.id)).status, 422)
     const wrong = await remove(s.id, 'KST-000')
@@ -1867,11 +1872,28 @@ describe('direct sales', () => {
       assert.equal(await dlg.count(), 0)
       assert.equal((await api(`/api/admin/sales?q=${copyOrder}`)).data.sales.length, 1, 'going back deletes nothing')
       await sales.getByRole('button', { name: 'delete sale' }).click()
+      assert.match(await dlg.textContent(), new RegExp(`the delete button turns on once ${copyOrder} is typed exactly`))
+      await dlg.locator('[data-delete-confirm]').fill('KST-00')
+      await dlg.locator('[data-delete-confirm]').press('Enter') // not the number yet: nothing happens
+      assert.equal(await dlg.count(), 1)
+      assert.equal((await api(`/api/admin/sales?q=${copyOrder}`)).data.sales.length, 1)
       await dlg.locator('[data-delete-confirm]').fill(copyOrder)
-      await go.click()
+      await dlg.locator('[data-delete-confirm]').press('Enter') // the number: enter deletes
       await sales.locator('[data-flash="list"]').waitFor()
       assert.match(await sales.locator('[data-flash="list"]').textContent(), new RegExp(`^deleted ${copyOrder}\\. 0 files removed from storage\\.$`))
       assert.equal((await api(`/api/admin/sales?q=${copyOrder}`)).data.sales.length, 0)
+
+      // a confirm that undoes something starts on "go back": a stray enter never revokes
+      const paidUp = await api(`/api/admin/sales/${made[0].id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })
+      assert.equal(paidUp.status, 200, JSON.stringify(paidUp.data))
+      await pg.goto(`${site.base}/admin?v=${Date.now()}#sales/${made[0].id}`)
+      await sales.getByRole('button', { name: 'revoke' }).click()
+      const ask = pg.locator('dialog.sale-confirm[open]')
+      await ask.waitFor()
+      assert.equal(await pg.evaluate(() => document.activeElement?.textContent), 'go back')
+      await pg.keyboard.press('Enter')
+      await ask.waitFor({ state: 'detached' })
+      assert.equal((await api(`/api/admin/sales/${made[0].id}`)).data.sale.access, 'open', 'not revoked')
 
       // KST-403: no delete action, a clear reason instead
       await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
@@ -1880,7 +1902,7 @@ describe('direct sales', () => {
       assert.equal(await sales.locator('[data-delete-protected]').textContent(), 'KST-403 is protected: it can’t be deleted.')
       assert.equal(await sales.getByRole('button', { name: 'delete sale' }).count(), 0)
       assert.equal(rowsOf(pid).sales, 1)
-      assert.equal(mock.emails.length, mails, 'nothing in this walk-through sent an email')
+      assert.equal(mock.emails.length, mails + 1, 'only the payment recorded on purpose (via the api) emailed: saving, duplicating, deleting and the dismissed revoke sent nothing')
       await ctx.close()
     } finally {
       await browser.close()
