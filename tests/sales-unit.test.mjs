@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, downloadPage, retentionNote, LICENSE_ONLY } from './functions/_lib/sales-render'; export { restateFee, fillTemplate } from './functions/_lib/licenses'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, downloadPage, retentionNote, LICENSE_ONLY, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -97,11 +97,12 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.ok(!/letter-spacing/.test(solid), 'site button sets no letter-spacing')
   assert.match(css, /--font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif/)
 
-  const html = lib.emailButton('https://koast.studio/d/abc', 'download your files')
-  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)">download your files<\/a>/)?.[1]
+  const html = lib.emailButton('https://koast.studio/d/abc', 'download')
+  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)"><span class="bm"><span class="bdf"><span class="bt">download<\/span><\/span><\/span><\/a>/)?.[1]
   assert.ok(a, html)
   const style = Object.fromEntries(a.split(';').filter(Boolean).map((d) => d.split(/:(.*)/s).slice(0, 2).map((x) => x.trim())))
   assert.equal(style['background-color'], '#ffffff !important')
+  assert.equal(style['background-image'], 'linear-gradient(#ffffff,#ffffff) !important', 'the white fill is locked as an image too (Gmail inverts colours, not images)')
   assert.equal(style.color, '#060606 !important')
   assert.equal(style['border-radius'], '999px')
   assert.equal(style['font-family'], `'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif`)
@@ -182,4 +183,197 @@ test('license only: the page and the email mark the same beats with the same wor
   assert.equal(m2.subject, '"One" · your license is ready')
   assert.ok(m2.text.includes('Item: One · Lease · license only') && m2.text.includes('download your license: https://x/d/T'))
   assert.ok(m2.text.includes(lib.retentionNote(true, false)) && !/your files/.test(m2.text + m2.html))
+})
+
+test('license documents name the license without its version; the version stays on the data', () => {
+  const sale = { id: 's_' + '2'.repeat(24), order_no: 'KST-222', customer_name: 'Ann', customer_email: 'ann@example.com', created_at: '2026-05-01T10:00:00Z', paid_at: '2026-05-01T10:00:00Z', payment_method: 'zelle', payment_label: '', amount_cents: 5000, amount_omitted: 0, currency: 'usd', license_terms: 'x', beat_title: 'One', license_version: 7 }
+  const item = { id: 'i_a', beat_title: 'One', beat_ref: null, license_name: 'Lease', license_type: 'lease', license_version: 7, license_terms: 'terms', custom_terms: '' }
+  const rows = lib.licenseTable(sale, item, [item])
+  assert.deepEqual(rows.find(([k]) => k === 'License'), ['License', 'Lease'])
+  const txt = lib.licenseText(sale, item, [item])
+  assert.ok(txt.split('\n').includes('License: Lease') && !/\bv7\b|\(v|version/i.test(txt))
+  assert.equal(item.license_version, 7, 'the input is not changed')
+})
+
+/* ---- license details stacked, one page per license type, collapsed license on the download page ---- */
+
+const realSale = { id: 's_' + '3'.repeat(24), order_no: 'KST-480', customer_name: 'Jordan Ellis-Whitfield', customer_email: 'jordan.ellis.whitfield@example.com', created_at: '2026-05-01T10:00:00Z', paid_at: '2026-05-01T10:00:00Z', payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 7500, amount_omitted: 0, currency: 'usd', beat_title: 'Midnight Coastline' }
+const realCustom = 'Split: 50/50 publishing between Koast and the artist. Credit "prod. koast" on every platform. Master stays with the artist; Koast keeps the beat. Sync placements need written approval first.'
+const realItem = (type, version = 2) => {
+  const t = lib.DEFAULT_TEMPLATES[type]
+  const terms = lib.fillTemplate(t.body, { customer: realSale.customer_name, beat: 'Midnight Coastline', date: 'May 1, 2026', amount: '$75.00 (Forearm Tattoo)', order: 'KST-480' })
+  return { id: 'i_1', beat_title: 'Midnight Coastline', beat_ref: 'BS-1234567', license_name: t.name, license_type: type, license_version: version, license_terms: terms, custom_terms: realCustom }
+}
+const pdfText = (bytes) => [...Buffer.from(bytes).toString('latin1').matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => m[1].replace(/\\(.)/g, '$1')).join('\n')
+const LABEL = /\b[vV]\d+\b|\bversion\s+\d+\b/i
+
+test('license details: order, date, licensor, licensee, beat, fee, in that order, one field per row', () => {
+  const item = realItem('lease')
+  const keys = lib.licenseTable(realSale, item, [item]).map(([k]) => k)
+  assert.deepEqual(keys, ['Order', 'Date', 'Licensor', 'Licensee', 'Beat', 'Fee', 'License'])
+  const two = { ...item, id: 'i_2', beat_title: 'Harbor Lights' }
+  assert.deepEqual(lib.licenseTable(realSale, item, [item, two]).map(([k]) => k), ['Order', 'Date', 'Licensor', 'Licensee', 'Beat 1 of 2', 'Beat 2 of 2', 'Fee', 'License'])
+  // txt: "Label: value", one per line, no padded columns
+  const txt = lib.licenseText(realSale, item, [item]).split('\n')
+  const at = (k) => txt.findIndex((l) => l.startsWith(`${k}: `))
+  const idx = ['Order', 'Date', 'Licensor', 'Licensee', 'Beat', 'Fee'].map(at)
+  assert.ok(idx.every((n, i) => n > 0 && (i === 0 || n === idx[i - 1] + 1)), `consecutive lines, in order: ${idx}`)
+  assert.equal(txt[at('Order')], 'Order: KST-480')
+  assert.ok(!txt.some((l) => /^(Order|Date|Licensor|Licensee|Beat|Fee)\s{2,}/.test(l)), 'no column padding')
+  // pdf: each label sits above its value at the same left edge (stacked, not side by side)
+  const content = Buffer.from(lib.licensePdf(realSale, item, [item])).toString('latin1')
+  const pos = (s) => content.match(new RegExp(`([\\d.]+) ([\\d.]+) Td \\(${s.replace(/[()]/g, '\\$&')}\\) Tj`))?.slice(1).map(Number)
+  const order = pos('ORDER'), value = pos('KST-480'), date = pos('DATE')
+  assert.ok(order && value && date, 'labels and values drawn')
+  assert.equal(order[0], value[0], 'label and value share the left edge')
+  assert.ok(order[1] > value[1] && value[1] > date[1], 'label, then its value below it, then the next field')
+})
+
+test('every license type renders to exactly one page, with no version label (single and multi-beat)', () => {
+  const types = Object.keys(lib.DEFAULT_TEMPLATES)
+  assert.deepEqual(types.sort(), ['custom', 'exclusive', 'lease', 'sync', 'unlimited'].sort())
+  for (const type of types) {
+    const item = realItem(type, 12)
+    const two = { ...realItem('lease', 12), id: 'i_2', beat_title: 'Harbor Lights' }
+    for (const items of [[item], [item, two]]) {
+      const pdf = Buffer.from(lib.licensePdf(realSale, item, items)).toString('latin1')
+      assert.equal(pdf.match(/\/Count (\d+)/)?.[1], '1', `${type} (${items.length} beat${items.length > 1 ? 's' : ''}) is one page`)
+      const text = pdfText(lib.licensePdf(realSale, item, items))
+      assert.ok(!LABEL.test(text), `${type} pdf has no version label`)
+      assert.ok(!LABEL.test(lib.licenseText(realSale, item, items)), `${type} txt has no version label`)
+      // nothing substantive dropped: every paragraph of the license copy after the facts is in the pdf
+      const body = lib.licenseCopy(realSale, item, items).body
+      for (const para of body.split(/\n\s*\n/)) {
+        const words = para.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+        assert.ok(text.replace(/\s+/g, ' ').includes(words), `${type}: "${words}" kept`)
+      }
+      assert.ok(text.includes('CUSTOM TERMS') && text.replace(/\s+/g, ' ').includes('Split: 50/50 publishing'), `${type}: custom terms kept`)
+    }
+  }
+})
+
+test('the facts paragraph is dropped only when it matches the details exactly', () => {
+  const item = realItem('lease')
+  const c = lib.licenseCopy(realSale, item, [item])
+  assert.equal(c.condensed, true)
+  assert.equal(c.title, 'LEASE LICENSE (NON-EXCLUSIVE)')
+  assert.ok(!c.body.includes('Order KST-480') && c.body.startsWith('Koast grants'))
+  // a different name in the stored copy than on the sale: nothing is dropped
+  const other = lib.licenseCopy({ ...realSale, customer_name: 'Someone Else' }, item, [item])
+  assert.equal(other.condensed, false)
+  assert.ok(other.body.startsWith('Order KST-480'))
+})
+
+test('download page: each license is a collapsed summary with stacked details, download buttons, and the full text only when expanded', () => {
+  const item = realItem('unlimited', 9)
+  const page = lib.downloadPage(realSale, [item], [], 'TOKEN')
+  assert.ok(page.includes('<p class="lic-sum">Unlimited license · non-exclusive, with stems · includes custom terms</p>'), page.slice(page.indexOf('lic-sum') - 20, page.indexOf('lic-sum') + 160))
+  const dl = page.match(/<dl class="lic-facts">([\s\S]*?)<\/dl>/)?.[1]
+  assert.deepEqual([...dl.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]), ['Order', 'Date', 'Licensor', 'Licensee', 'Beat', 'Fee', 'License'])
+  assert.ok(page.includes('<a class="btn" href="/d/TOKEN/license.pdf" download') && page.includes('<a class="btn" href="/d/TOKEN/license.txt" download'))
+  assert.match(page, /<details class="lic-full"><summary class="btn-line">/)
+  assert.ok(!/<details class="lic-full" open/.test(page), 'collapsed by default')
+  const full = page.slice(page.indexOf('<details class="lic-full">'))
+  assert.ok(full.includes('Koast grants') && full.includes('custom terms') && full.includes('Split: 50/50'), 'the full text and custom terms live inside the details')
+  assert.ok(!page.slice(0, page.indexOf('<details class="lic-full">')).includes('Koast grants'), 'not shown outside it')
+  assert.ok(page.indexOf('license.pdf') < page.indexOf('<details class="lic-full">'), 'downloads sit above, visible while collapsed')
+  const visible = page.replace(/<style[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ')
+  assert.ok(!LABEL.test(visible), 'no version label on the page')
+})
+
+test('email button reads "download" and carries the Gmail dark-mode lock (gradient + blend) in the rendered email', () => {
+  const item = realItem('lease')
+  const mail = lib.deliveryEmail({ sale: realSale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 } })
+  const main = mail.html.match(/<a class="btn" href="https:\/\/x\/d\/T" style="([^"]+)">([\s\S]*?)<\/a>/)
+  assert.ok(main, 'main button')
+  assert.ok(main[1].includes('background-image:linear-gradient(#ffffff,#ffffff) !important'), 'gradient-locked white')
+  assert.equal(main[2], '<span class="bm"><span class="bdf"><span class="bt">download</span></span></span>')
+  for (const rule of ['u + .body .bm{background:#ffffff;mix-blend-mode:multiply}', 'u + .body .bdf{background:#000000;mix-blend-mode:difference}', 'u + .body .bt{color:#f9f9f9!important}']) assert.ok(mail.html.includes(rule), rule)
+  assert.ok(mail.html.includes(lib.BUTTON_BLEND_CSS))
+  assert.ok(mail.text.includes('download your files: https://x/d/T'), 'the plain text keeps the longer line')
+})
+
+test('email button stays a white pill with dark "download" text under simulated Gmail dark-mode inversion', async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright')
+  const item = realItem('lease')
+  const mail = lib.deliveryEmail({ sale: realSale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 } })
+  // Gmail-style forced dark: inline colours and bgcolor attributes are inverted, images (gradients) and the <style>
+  // block are not, and the body is wrapped after a <u> (what `u + .body` targets). A control pill with no lock shows
+  // the inversion is real. This is a simulation of Gmail's behaviour, not Gmail itself.
+  const inv = (hex) => {
+    const h = hex.length === 4 ? hex.slice(1).split('').map((c) => c + c).join('') : hex.slice(1)
+    return '#' + [0, 2, 4].map((i) => (255 - parseInt(h.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')
+  }
+  const invertStyle = (st) => st.replace(/(^|;)(\s*(?:color|background-color|background)\s*:\s*)(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\b/g, (_, a, b, c) => a + b + inv(c))
+  const control = '<p><a id="control" style="display:inline-block;background-color:#ffffff;color:#060606;padding:15px 24px;border-radius:999px;font:600 15px sans-serif">control</a></p>'
+  const dark = mail.html
+    .replace(/<link[^>]+>/, '')
+    .replace(/(<body [^>]*>)/, '$1' + control)
+    .replace(/ style="([^"]*)"/g, (_, st) => ` style="${invertStyle(st)}"`)
+    .replace(/ bgcolor="(#[0-9a-fA-F]{6})"/g, (_, c) => ` bgcolor="${inv(c)}"`)
+    .replace(/<body ([^>]*)>/, '<body><u></u><div $1>')
+    .replace('</body>', '</div></body>')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 600, height: 900 } })
+    await page.route(/^https?:/, (r) => r.abort()) // fixture addresses only: nothing leaves the machine
+    const measure = async (html) => {
+      await page.setContent(html)
+      return page.evaluate(async () => {
+        const out = {}
+        for (const [key, sel] of [['btn', 'a.btn[href="https://x/d/T"]'], ['control', '#control']]) {
+          const el = document.querySelector(sel)
+          if (!el) continue
+          const r = el.getBoundingClientRect()
+          out[key] = { x: r.x, y: r.y, w: r.width, h: r.height }
+        }
+        return out
+      })
+    }
+    const shoot = async (box) => {
+      const png = await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } })
+      return page.evaluate(async (b64) => {
+        const img = new Image()
+        img.src = 'data:image/png;base64,' + b64
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.width; c.height = img.height
+        const g = c.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const d = g.getImageData(0, 0, c.width, c.height).data
+        let light = 0, dark = 0, total = 0
+        for (let i = 0; i < d.length; i += 4) {
+          const l = (d[i] + d[i + 1] + d[i + 2]) / 3
+          total++
+          if (l > 235) light++
+          if (l < 90) dark++
+        }
+        // the middle of the pill's left padding: background colour
+        const mid = ((Math.floor(c.height / 2) * c.width) + 6) * 4
+        return { light: light / total, dark: dark / total, bg: [d[mid], d[mid + 1], d[mid + 2]] }
+      }, png.toString('base64'))
+    }
+    // normal render: white pill, dark text
+    const normal = await measure(mail.html.replace(/<link[^>]+>/, ''))
+    const n = await shoot(normal.btn)
+    assert.deepEqual(n.bg, [255, 255, 255])
+    assert.ok(n.light > 0.6 && n.dark > 0.03, `normal: white with dark text ${JSON.stringify(n)}`)
+    // simulated Gmail dark
+    const boxes = await measure(dark)
+    const c = await shoot(boxes.control)
+    assert.ok(c.bg.every((v) => v < 40), `the control pill is inverted to dark ${JSON.stringify(c)}`)
+    const g = await shoot(boxes.btn)
+    assert.deepEqual(g.bg, [255, 255, 255], 'the pill stays white')
+    assert.ok(g.light > 0.6, `mostly white ${JSON.stringify(g)}`)
+    assert.ok(g.dark > 0.03, `with dark text on it ${JSON.stringify(g)}`)
+    // and the text pixels are the dark ones: no light-on-white (the text would vanish)
+    const blend = await page.evaluate(() => getComputedStyle(document.querySelector('a.btn .bdf')).mixBlendMode)
+    assert.equal(blend, 'difference', 'the Gmail-only blend applied in the simulation')
+    if (process.env.SALES_SHOTS) {
+      await page.locator('a.btn[href="https://x/d/T"]').screenshot({ path: join(process.env.SALES_SHOTS, 'email-button-gmail-dark-sim.png') })
+      await page.locator('#control').screenshot({ path: join(process.env.SALES_SHOTS, 'email-button-control-inverted.png') })
+    }
+  } finally {
+    await browser.close()
+  }
 })

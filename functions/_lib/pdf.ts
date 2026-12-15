@@ -8,7 +8,7 @@
 
 export type PdfLine =
   | { text: string; bold?: boolean; size?: number; gap?: number; color?: 'ink' | 'dim'; keep?: number }
-  | { row: [string, string]; size?: number; gap?: number; labelWidth?: number }
+  | { row: [string, string]; size?: number; gap?: number; labelWidth?: number; pad?: number; stack?: boolean }
   | { rule: true; gap?: number }
 
 /** A grayscale image as zlib-compressed PNG scanlines (filter byte per row), drawn at the top of page 1. */
@@ -87,9 +87,9 @@ function wrap(bytes: number[], max: number, size: number, bold: boolean): number
 export function textPdf(content: PdfLine[], opts: { title: string; footer?: string; logo?: PdfImage }): Uint8Array {
   const PW = 612
   const PH = 792
-  const M = 64
+  const M = 48
   const maxW = PW - M * 2
-  const bottom = M + 24
+  const bottom = M + 18
 
   // lay out
   type Placed = { kind: 'text'; bytes: number[]; size: number; bold: boolean; x: number; y: number; dim: boolean } | { kind: 'rule'; y: number }
@@ -115,14 +115,32 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
     }
     if ('row' in item) {
       const size = item.size ?? 9.5
-      const lead = size * 1.45
+      const lead = size * 1.4
+      if (item.stack) {
+        // one field per row, the label small above its value: no side-by-side columns
+        const ls = Math.max(6.5, size - 2)
+        const llead = ls * 1.3
+        const value = item.row[1].split('\n').flatMap((para) => wrap(toWin(para), maxW, size, false))
+        const pad = item.pad ?? 8
+        const h = llead + value.length * lead + pad
+        if (y - h < bottom) newPage() // a field never splits across pages
+        let ly = y - pad / 2 - llead + 1
+        pages[pages.length - 1].push({ kind: 'text', bytes: wrap(toWin(item.row[0].toUpperCase()), maxW, ls, true)[0], size: ls, bold: true, x: M, y: ly, dim: true })
+        for (const v of value) {
+          ly -= lead
+          pages[pages.length - 1].push({ kind: 'text', bytes: v, size, bold: false, x: M, y: ly, dim: false })
+        }
+        y -= h
+        continue
+      }
       const lw = item.labelWidth ?? 110
       const label = wrap(toWin(item.row[0]), lw - 12, size, false)
       const value = item.row[1].split('\n').flatMap((para) => wrap(toWin(para), maxW - lw, size, false))
       const rows = Math.max(label.length, value.length)
-      const h = rows * lead + 10
+      const pad = item.pad ?? 10
+      const h = rows * lead + pad
       if (y - h < bottom) newPage() // a row never splits across pages
-      const top = y - 5
+      const top = y - pad / 2
       for (let r = 0; r < rows; r++) {
         const ly = top - (r + 1) * lead + 2
         if (label[r]?.length) pages[pages.length - 1].push({ kind: 'text', bytes: label[r], size, bold: false, x: M, y: ly, dim: true })
@@ -133,11 +151,16 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
       continue
     }
     const size = item.size ?? 10
-    const lead = size * 1.45
+    const lead = size * 1.38
     // a heading keeps at least `keep` more lines with it on the same page
     if (item.keep && y - lead * (1 + item.keep) < bottom) newPage()
     const paras = item.text.replace(/\r\n/g, '\n').split('\n')
     for (const para of paras) {
+      // a blank line between paragraphs is half a line: the break reads, without the gaps of a typed page
+      if (!para.trim()) {
+        y -= lead * 0.5
+        continue
+      }
       for (const bytes of wrap(toWin(para), maxW, size, !!item.bold)) {
         if (y - lead < bottom) newPage()
         y -= lead
@@ -163,7 +186,7 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
     }
     if (opts.footer) {
       const f = toWin(`${opts.footer}   ·   page ${i + 1} of ${total}`)
-      stream += `BT 0.42 g /F1 8 Tf ${M} ${M - 8} Td ${lit(f)} Tj ET\n`
+      stream += `BT 0.42 g /F1 7.5 Tf ${M} ${M - 12} Td ${lit(f)} Tj ET\n`
     }
     const contentId = 6 + i * 2 + 1
     const pageId = 6 + i * 2

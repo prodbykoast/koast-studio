@@ -42,25 +42,38 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   - Stripe: "create stripe payment link" makes a one-use Stripe Payment Link (limit 1 completed payment). Copy, share sheet,
     or "text it (imessage)" (prefilled `sms:` message). Files unlock only when Stripe's signed webhook says the checkout is paid
     and the amount + currency match the sale. Visiting the success page unlocks nothing.
+  - The Stripe product the customer sees is named for the beat(s) and license(s) only ("Gold Coast · Exclusive license"),
+    **no order number**. The order stays linked internally: `metadata[sale_id]` and `metadata[order]` on the product, price,
+    payment link and payment intent (the webhook reads `sale_id`). Product image: the beat's cover **only if it is already
+    public** on the site (the beat catalog's BeatStars artwork, matched by BeatStars id, else by a title only one catalog beat
+    has). Uploaded artwork is private (its `/cover/...` address works only for a paid sale) and is never sent to Stripe; with no
+    catalog match the product has no image.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
   subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only),
-  black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button (the site's white pill: same values as `.btn-solid`), a one-line next step, then per beat
+  black, receipt-style (order, each beat + tier, amount + method, date), one button reading "download" (the site's white pill: same values as `.btn-solid`; the plain-text part keeps "download your files: <link>"), a one-line next step, then per beat
   a short block: cover, title + license, custom terms (word for word up to 600 characters; longer ones are cut and point to the
   full license) and a pointer to the **full license (.txt / .pdf)**. **The full license text is not in the email** and is not
   attached (attachments hurt deliverability and a copy in the inbox can't be corrected); it lives on the download page and in
-  the .txt / .pdf. License-only sends say "your license is ready" / "download your license". The button opens `/d/<token>`: files grouped by beat, each beat's
-  license and its .txt / .pdf downloads. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
+  the .txt / .pdf. License-only sends say "your license is ready" / "download your license". The button opens `/d/<token>`: files grouped by beat, then each beat's
+  license **collapsed**: a one-line summary (name, its qualifier, "includes custom terms"), the details stacked one per row,
+  the .pdf / .txt download buttons, and "read the full license" (a `<details>`, closed by default) for the full text and custom
+  terms. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
   indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
   request from the stored copy, behind the same token checks. The PDF is a small built-in writer (`functions/_lib/pdf.ts`, no
   dependency).
-- **License documents.** Both open with a details table: Order, Date, Licensor (always exactly "Koast"), Licensee (name and
-  email), Beat (multi-beat: one "Beat i of N" row per beat, "(this license)" on the current one), License (name and version), Fee.
+- **License documents.** One page per license (every default type, single and multi-beat, with custom terms: checked by tests).
+  The heading is the license's own title line ("UNLIMITED LICENSE (NON-EXCLUSIVE, WITH STEMS)"), then the beat, then the
+  details, **one field per row, stacked** (label above value, no side-by-side columns), in this order: Order, Date, Licensor
+  (always exactly "Koast"), Licensee (name and email), Beat (multi-beat: one "Beat i of N" row per beat, "(this license)" on the
+  current one), Fee, then License (name; its template version is stored but never shown). The copy's own "Order … / Licensor …
+  / Beat …" opening is not printed twice: it is dropped only when every fact in it matches the details exactly (otherwise kept);
+  every other word of the license is printed as stored.
   Fee follows the amount rules: a positive amount as currency, an Other label (e.g. "Forearm Tattoo") as the fee, Free for free
   sales; a blank amount with no label has no Fee row (never an invented "$0" or "free"). Then the license copy, then custom terms
   in their own headed section. The PDF draws the real koast logo on page 1 (black on white, generated into
   `functions/_lib/license-logo.ts` by `scripts/make-license-logo.py`; rerun it if the logo changes), keeps text selectable, wraps
-  long values and never splits a table row or orphans a heading across pages. The .txt starts with a "koast" wordmark line, uses
-  the same table as aligned fixed-width columns, wraps at 72 columns and has no HTML entities.
+  long values and never splits a table row or orphans a heading across pages. The .txt starts with a "koast" wordmark line, gives
+  the same details one per line ("Order: KST-480"), wraps at 72 columns and has no HTML entities.
 - **License buttons.** On the download page each beat's license has two real pill buttons, "download license (.pdf)" and
   "download license (.txt)" (44px tall, visible focus ring); in license-only sends they are the page's main actions. The email
   shows the same two links as small pills under "full license (also on your download page)".
@@ -70,6 +83,11 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
   every black ground (inverters leave background images alone), Gmail-only blend layers that undo text inversion, and a logo
   with its black background baked in (`public/assets/email-logo.png`, opaque). If a client inverts anyway, it still reads.
+  The buttons stay a white pill with dark text there too: the white fill is also a `linear-gradient` image (Gmail rewrites
+  colours, not images), and the label is wrapped in `.bm > .bdf > .bt` spans that only Gmail styles (`u + .body`): light text,
+  blended dark by a black `difference` layer, laid on the white by a white `multiply` layer. Checked by a test that renders the
+  email under a simulated Gmail inversion (inline colours and bgcolor inverted, images and the style block left alone) and reads
+  the pixels; it is a simulation, not Gmail itself.
 - **Older sales** (made before `0005`) have no beat rows: they show as one beat, read from the sale itself, and work as before.
   Access, revoke, refund and cancel always apply to the whole order.
 - **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link

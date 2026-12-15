@@ -23,10 +23,12 @@
 // POST   /api/admin/sales/<id>/revoke             stop all downloads for this sale
 // POST   /api/admin/sales/<id>/cancel             close the sale (deactivates a pending Stripe link first)
 import { json, type Env } from '../../../_lib/env'
+import { getCatalog } from '../../../_lib/catalog'
 import { DEFAULT_TEMPLATES, fillTemplate, isLicenseType, readTemplate, readTemplates, restateFee } from '../../../_lib/licenses'
 import {
   accessOf,
   beatKey,
+  publicArtwork,
   canDownload,
   canPreview,
   cleanTerms,
@@ -83,6 +85,9 @@ const MAX_ITEMS = 10
 export const SLOTS: Record<string, string[]> = { mp3: ['mp3'], stems: ['zip'], artwork: ['jpg', 'jpeg', 'png'] }
 
 const bad = (error: string, status = 400, extra: Record<string, unknown> = {}) => json({ error, ...extra }, { status })
+
+/** "Night Drive (Lease v2), Harbor (Unlimited v10)" -> "Night Drive (Lease), Harbor (Unlimited)": the version is internal. */
+export const hideLicenseVersion = (s: string) => s.replace(/(\([^()]*?) [vV]\d+\)/g, '$1)')
 
 async function body(request: Request): Promise<Record<string, unknown> | Response> {
   if (!(request.headers.get('Content-Type') ?? '').includes('application/json')) return bad('expected json', 415)
@@ -141,7 +146,10 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
   const sale = await getSale(db, id)
   if (!sale) return bad('sale not found', 404)
   const files = (await db.prepare('SELECT * FROM sale_files WHERE sale_id = ?1 ORDER BY created_at, id').bind(id).all<FileRow>()).results ?? []
-  const events = (await db.prepare('SELECT at, type, detail FROM sale_events WHERE sale_id = ?1 ORDER BY id DESC LIMIT 200').bind(id).all()).results ?? []
+  const stored = (await db.prepare('SELECT at, type, detail FROM sale_events WHERE sale_id = ?1 ORDER BY id DESC LIMIT 200').bind(id).all<{ at: string; type: string; detail: string }>()).results ?? []
+  // older "created" events named the license with its template version ("Beat (Lease v2)"): shown without it. The
+  // stored row is left as it was (display only)
+  const events = stored.map((e) => (e.type === 'created' && e.detail ? { ...e, detail: hideLicenseVersion(e.detail) } : e))
   const items = await itemsOf(db, sale)
   // preview_url: an admin-only (cookie-checked) thumbnail of image artwork; never the customer's download token
   const pub = files.map(({ r2_key: _k, upload_id: _u, ...f }) => (
@@ -402,7 +410,7 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
   ])
   const shown = paidText(money_)
   const pay = shown === 'Free' ? 'free' : (shown ?? `no amount · ${methodLabel({ payment_method: method })}`)
-  await logEvent(db, id, 'created', `${order} · ${rows.map((r) => `${r.title} (${r.tpl.name} v${r.tpl.version})`).join(', ')} · ${pay}`)
+  await logEvent(db, id, 'created', `${order} · ${rows.map((r) => `${r.title} (${r.tpl.name})`).join(', ')} · ${pay}`)
 
   const warnings: string[] = []
   for (const r of rows) {
@@ -637,7 +645,35 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
   if (empty) return noFiles(empty.replace('send anyway?', 'make the link anyway?'))
   const items = await storedItems(db, sale.id)
 
+  // the product image: the beat's cover only if it is already public (the site's catalog artwork). Delivered artwork
+  // stays private: its address only works for a paid sale, and nothing is made public for Stripe.
+  let images: string[] = []
   try {
+    const { beats } = await getCatalog(env, (p) => void p.catch(() => {}), origin)
+    images = publicArtwork(beats, items.length ? items : [{ beat_title: sale.beat_title, beat_ref: sale.beat_ref }])
+  } catch {
+    images = [] // no catalog: the product just has no image
+  }
+  const order = orderFor(sale)
+
+  try {
+    // what the customer sees on Stripe: the beat(s) and license(s), no order number. The order and sale stay linked
+    // in metadata (product, price, link, payment), which the webhook and reconciliation read.
+    const product = await stripe<{ id: string }>(
+      env,
+      'POST',
+      '/v1/products',
+      {
+        name: (items.length > 1
+          ? `${items.length} beats: ${items.map((i) => `${i.beat_title} (${i.license_name})`).join(', ')}`
+          : `${sale.beat_title} · ${sale.license_name} license`
+        ).slice(0, 250),
+        ...Object.fromEntries(images.map((u, i) => [`images[${i}]`, u])),
+        'metadata[sale_id]': sale.id,
+        'metadata[order]': order,
+      },
+      `koast-sale-${sale.id}-product`,
+    )
     const price = await stripe<{ id: string }>(
       env,
       'POST',
@@ -645,11 +681,9 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
       {
         currency: sale.currency,
         unit_amount: String(sale.amount_cents),
-        'product_data[name]': (items.length > 1
-          ? `${items.length} beats: ${items.map((i) => `${i.beat_title} (${i.license_name})`).join(', ')} · ${orderFor(sale)}`
-          : `${sale.beat_title} · ${sale.license_name} license (${orderFor(sale)})`
-        ).slice(0, 250),
+        product: product.id,
         'metadata[sale_id]': sale.id,
+        'metadata[order]': order,
       },
       `koast-sale-${sale.id}-price`,
     )
@@ -662,7 +696,9 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
         'line_items[0][quantity]': '1',
         'restrictions[completed_sessions][limit]': '1',
         'metadata[sale_id]': sale.id,
+        'metadata[order]': order,
         'payment_intent_data[metadata][sale_id]': sale.id,
+        'payment_intent_data[metadata][order]': order,
         'after_completion[type]': 'hosted_confirmation',
         'after_completion[hosted_confirmation][custom_message]': 'thanks. once the payment clears, your download link is emailed to you.',
       },

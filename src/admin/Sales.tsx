@@ -1223,7 +1223,7 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
       collapse={{ minimized, toggle, summary: beatSummary(it.beat_title, it.license_name.toLowerCase(), files, it.files.some((f) => f.status === 'ready' && f.kind === 'artwork'), !!it.custom_terms.trim()) }}
       aside={
         <span className="t-small text-dim">
-          {it.license_name.toLowerCase()} · v{it.license_version}
+          {it.license_name.toLowerCase()}
         </span>
       }
     >
@@ -1317,8 +1317,8 @@ function LicenseEditor({ t, fail, saved }: { t: LicenseTemplate; fail: Fail; sav
       label={t.type}
       aside={
         <span className="t-small text-dim">
-          v{t.version}
-          {t.builtIn ? ' · default' : ` · ${when(t.updated_at)}`}
+          {/* the template version is internal (it still goes up on each save); show only default / last edited */}
+          {t.builtIn ? 'default' : when(t.updated_at) || 'edited'}
         </span>
       }
     >

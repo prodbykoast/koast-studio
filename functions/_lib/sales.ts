@@ -230,6 +230,29 @@ export function beatKey(title: string, ref: string | null | undefined): string {
   return `title:${title.trim().toLowerCase().replace(/\s+/g, ' ')}`
 }
 
+/**
+ * The public artwork for a sale's beats, for the Stripe product image: only a cover that is already public on the site
+ * (the beat catalog's own https artwork, from BeatStars), never a delivered file. A beat matches its catalog entry by
+ * its BeatStars id (the ref, or the digits in it), else by a title only one catalog beat has. No match, no image.
+ * Up to 8 (Stripe's limit), duplicates dropped.
+ */
+export function publicArtwork(catalog: { id: string; title: string; artwork: string }[], items: { beat_title: string; beat_ref: string | null }[]): string[] {
+  const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, ' ')
+  const out: string[] = []
+  for (const it of items) {
+    const ref = (it.beat_ref ?? '').trim().toLowerCase()
+    const digits = ref.match(/\d{4,}/)?.[0]
+    let hit = ref ? catalog.find((b) => b.id.toLowerCase() === ref || (!!digits && b.id === digits)) : undefined
+    if (!hit) {
+      const same = catalog.filter((b) => norm(b.title) === norm(it.beat_title))
+      if (same.length === 1) hit = same[0]
+    }
+    const url = hit?.artwork ?? ''
+    if (/^https:\/\/[^\s"<>]+$/.test(url) && !out.includes(url)) out.push(url)
+  }
+  return out.slice(0, 8)
+}
+
 /* ---- download links: token = HMAC(DELIVERY_LINK_SECRET, sale id + version); only its SHA-256 is stored ---- */
 
 const enc = new TextEncoder()

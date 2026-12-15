@@ -98,10 +98,49 @@ export function licenseTable(sale: SaleRow, item: ItemRow, items: ItemRow[]): [s
     ...(many
       ? items.map((it, i): [string, string] => [`Beat ${i + 1} of ${items.length}`, `${beat(it)} · ${it.license_name}${it.id === item.id ? ' (this license)' : ''}`])
       : [['Beat', beat(item)] as [string, string]]),
-    ['License', `${item.license_name} (v${item.license_version})`],
     ...(fee ? [['Fee', fee === 'free' ? 'Free' : fee] as [string, string]] : []),
+    // the license by name only: its template version stays internal (stored on the sale, never shown)
+    ['License', item.license_name],
   ]
 }
+
+/**
+ * The license copy for the documents, without the opening the details table already states: the all-caps title line
+ * ("UNLIMITED LICENSE (NON-EXCLUSIVE, WITH STEMS)", returned as `title` and shown as the heading instead) and the
+ * "Order … dated …. / Licensor: …. Licensee: …. / Beat: "…". Fee: …." lines. Those lines are dropped only when every
+ * fact in them matches the table exactly; otherwise they stay. Everything after them is kept word for word.
+ */
+export function licenseCopy(sale: SaleRow, item: ItemRow, items: ItemRow[]): { title: string | null; body: string; condensed: boolean } {
+  const lines = item.license_terms.replace(/\r\n/g, '\n').split('\n')
+  let i = 0
+  while (i < lines.length && !lines[i].trim()) i++
+  const first = (lines[i] ?? '').trim()
+  const title = first && /[A-Z]/.test(first) && !/[a-z]/.test(first) && first.length <= 90 ? first : null
+  if (title) i++
+  let j = i
+  while (j < lines.length && !lines[j].trim()) j++
+  let k = j
+  while (k < lines.length && lines[k].trim()) k++
+  const facts = lines.slice(j, k).map((l) => l.trim())
+  const table = new Map(licenseTable(sale, item, items))
+  const m = [facts[0]?.match(/^Order (\S+), dated (.+)\.$/), facts[1]?.match(/^Licensor: (.+?)\. Licensee: (.+)\.$/), facts[2]?.match(/^Beat: "(.*)"\.(?: Fee: (.+)\.)?$/)]
+  const same = (a: string | undefined, b: string | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase()
+  const matches =
+    facts.length === 3 &&
+    !!m[0] && !!m[1] && !!m[2] &&
+    same(m[0][1], table.get('Order')) &&
+    same(m[0][2], table.get('Date')) &&
+    same(m[1][1], table.get('Licensor')) &&
+    same(m[1][2], sale.customer_name) &&
+    same(m[2][1], item.beat_title) &&
+    same(m[2][2], table.get('Fee'))
+  let start = matches ? k : i
+  while (start < lines.length && !lines[start].trim()) start++
+  return { title, body: lines.slice(start).join('\n').replace(/\s+$/, ''), condensed: matches }
+}
+
+/** "UNLIMITED LICENSE (NON-EXCLUSIVE, WITH STEMS)" -> "non-exclusive, with stems" (the summary's qualifier), or ''. */
+const qualifier = (title: string | null) => (title?.match(/\(([^()]+)\)\s*$/)?.[1] ?? '').toLowerCase()
 
 /** Wrap one paragraph at `width` columns on spaces (a word longer than the line stays whole), keeping its indent. */
 function wrapCols(line: string, width: number): string[] {
@@ -122,21 +161,20 @@ function wrapCols(line: string, width: number): string[] {
 const TXT_WIDTH = 72
 const wrapText = (t: string) => t.replace(/\r\n/g, '\n').split('\n').flatMap((l) => wrapCols(l, TXT_WIDTH)).join('\n')
 
-/** The license as a plain text file: the koast wordmark, the details table (aligned), then the license copy as stored. */
+/** The license as a plain text file: the koast wordmark, the details one field per line (no columns), then the license copy. */
 export function licenseText(sale: SaleRow, item: ItemRow, items: ItemRow[]): string {
-  const table = licenseTable(sale, item, items)
-  const pad = Math.max(...table.map(([k]) => k.length)) + 3
-  const rows = table.flatMap(([k, v]) => wrapCols(v, TXT_WIDTH - pad).map((line, i) => `${(i ? '' : k).padEnd(pad)}${line}`))
+  const rows = licenseTable(sale, item, items).flatMap(([k, v]) => wrapCols(`${k}: ${v}`, TXT_WIDTH))
+  const copy = licenseCopy(sale, item, items)
   return [
     'koast',
     '='.repeat(TXT_WIDTH),
-    `BEAT LICENSE · ${item.license_name.toUpperCase()}`,
+    copy.title ?? `${item.license_name.toUpperCase()} LICENSE`,
     '',
     ...rows,
     '',
     '-'.repeat(TXT_WIDTH),
     '',
-    wrapText(item.license_terms),
+    wrapText(copy.body),
     ...(item.custom_terms.trim() ? ['', '-'.repeat(TXT_WIDTH), '', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, '', wrapText(item.custom_terms)] : []),
     '',
   ].join('\n')
@@ -145,26 +183,29 @@ export function licenseText(sale: SaleRow, item: ItemRow, items: ItemRow[]): str
 let logoBytes: Uint8Array | null = null
 function logo(): PdfImage {
   if (!logoBytes) logoBytes = Uint8Array.from(atob(LOGO.data), (c) => c.charCodeAt(0))
-  return { width: LOGO.width, height: LOGO.height, data: logoBytes, drawWidth: 112 }
+  return { width: LOGO.width, height: LOGO.height, data: logoBytes, drawWidth: 96 }
 }
 
 /** The license as a PDF: the koast logo on top of page 1, the heading, the details table, the license copy, then the custom terms. */
 export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint8Array {
   const table = licenseTable(sale, item, items)
+  // one page: the heading is the license's own title line, the facts live in the table only (licenseCopy), and the
+  // spacing is tight but readable (9pt text, half-height paragraph breaks)
+  const copy = licenseCopy(sale, item, items)
   const lines: PdfLine[] = [
-    { text: 'BEAT LICENSE', bold: true, size: 9, gap: 26, color: 'dim' },
-    { text: item.beat_title, bold: true, size: 20, gap: 6 },
-    { text: `${item.license_name} license`, size: 11, gap: 2, color: 'dim' },
-    { rule: true, gap: 18 },
-    ...table.map(([k, v]): PdfLine => ({ row: [k, v], size: 9.5 })),
-    { text: 'LICENSE', bold: true, size: 9, gap: 24, color: 'dim', keep: 3 },
-    { text: item.license_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 6 },
+    { text: copy.title ?? `${item.license_name.toUpperCase()} LICENSE`, bold: true, size: 8.5, gap: 14, color: 'dim' },
+    { text: item.beat_title, bold: true, size: 18, gap: 4 },
+    { rule: true, gap: 10 },
+    // order, date, licensor, licensee, beat, fee (then the license name): one field per row, stacked, no columns
+    ...table.map(([k, v]): PdfLine => ({ row: [k, v], size: 9, pad: 3, stack: true })),
+    { rule: true, gap: 4 },
+    { text: copy.body, size: 9, gap: 12 },
   ]
   if (item.custom_terms.trim()) {
     lines.push(
-      { text: 'CUSTOM TERMS', bold: true, size: 9, gap: 22, color: 'dim', keep: 3 },
-      { text: CUSTOM_NOTE_DOC, size: 8.5, gap: 2, color: 'dim' },
-      { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 6 },
+      { text: 'CUSTOM TERMS', bold: true, size: 8.5, gap: 14, color: 'dim', keep: 3 },
+      { text: CUSTOM_NOTE_DOC, size: 8, gap: 1, color: 'dim' },
+      { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9, gap: 3 },
     )
   }
   return textPdf(lines, { title: `${item.license_name} license · ${item.beat_title} · ${orderFor(sale)}`, footer: `koast.studio · ${orderFor(sale)}`, logo: logo() })
@@ -185,11 +226,26 @@ ${pillCell(href, text, '15px 24px 16px', 15)}
 </tr></table>`
 }
 
-/** One pill (ring cell + link), shared by the main button and the smaller license buttons. */
+/**
+ * One pill (ring cell + link), shared by the main button and the smaller license buttons. It stays a white pill with
+ * dark text in Gmail's dark mode too:
+ *  - the white fill is a background-image gradient as well as a colour; Gmail's inversion rewrites colours but never
+ *    images, so the pill stays white (the "gradient lock");
+ *  - the label sits in three spans (.bm > .bdf > .bt). Only in Gmail (`u + .body`, see BUTTON_BLEND_CSS) the label is
+ *    set light (#f9f9f9, from the stylesheet, which Gmail leaves alone), then blended: .bdf (black, difference) turns
+ *    the light text dark and its black ground white, and .bm (white, multiply) lays that onto the white pill
+ *    unchanged. Result: dark text on white, inverted or not. Everywhere else the spans carry no style and the label
+ *    is the link's own #060606.
+ */
 function pillCell(href: string, text: string, pad: string, size: number): string {
-  const ring = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
-  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${ring}"><a class="btn" href="${esc(href)}" style="display:inline-block;background-color:${WHITE} !important;border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;">${esc(text)}</a></td>`
+  const white = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
+  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${white}"><a class="btn" href="${esc(href)}" style="display:inline-block;${white}border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a></td>`
 }
+
+/** Gmail-only CSS for the pill labels (see pillCell): light text blended to dark on a white ground. */
+export const BUTTON_BLEND_CSS = `u + .body .bm{background:${WHITE};mix-blend-mode:multiply}
+u + .body .bdf{background:${BLACK};mix-blend-mode:difference}
+u + .body .bt{color:#f9f9f9!important}`
 
 /** The license downloads in the email: two smaller pills side by side (.pdf, .txt), on the black page. */
 export function emailLicenseButtons(pdf: string, txt: string): string {
@@ -309,7 +365,9 @@ ${emailLicenseButtons(`${url}/${licensePath(i, 'pdf')}`, `${url}/${licensePath(i
     .join('\n')
 
   // no files at all (a license-only send): the button opens the page with the license downloads
-  const cta = licOnly ? (many ? 'download your licenses' : 'download your license') : 'download your files'
+  // the button reads exactly "download"; the plain-text part keeps the longer line (what's behind the link)
+  const cta = 'download'
+  const ctaText = licOnly ? (many ? 'download your licenses' : 'download your license') : 'download your files'
   const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
@@ -329,6 +387,7 @@ ${reassert}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 u + .body .gs{background:${BLACK};mix-blend-mode:screen}
 u + .body .gd{background:${BLACK};mix-blend-mode:difference}
+${BUTTON_BLEND_CSS}
 @media (max-width:480px){.pad{padding:32px 20px!important}}
 </style>
 </head>
@@ -362,7 +421,7 @@ ${rule}
     `${ready}.`,
     intro.replace(/[“”]/g, '"'),
     '',
-    `${cta}: ${url}`,
+    `${ctaText}: ${url}`,
     next,
     `${retention} keep this link private.`,
     '',
@@ -424,7 +483,18 @@ li{display:flex;align-items:center;justify-content:space-between;gap:16px;paddin
 .terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
 .custom{margin-top:20px}
 .cnote{margin:6px 0 0;font-size:12px;color:${DIM}}
-.lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:22px}
+.lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px}
+.lic-sum{margin:8px 0 0;font-size:15px;color:${BONE}}
+.lic-facts{margin:14px 0 0;padding:0;display:grid;gap:10px}
+.lic-facts div{display:block}
+.lic-facts dt{font-size:11px;line-height:16px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:${DIM}}
+.lic-facts dd{margin:1px 0 0;font-size:14px;line-height:1.45;color:${MUTE};overflow-wrap:anywhere}
+.lic-full{margin-top:14px}
+.lic-full summary{list-style:none;cursor:pointer;user-select:none}
+.lic-full summary::-webkit-details-marker{display:none}
+.lic-full .when-open,.lic-full[open] .when-closed{display:none}
+.lic-full[open] .when-open{display:inline}
+.lic-full[open] summary{margin-bottom:6px}
 .note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
 footer{margin-top:28px;font-size:13px;color:${DIM}}
 footer a{color:${DIM};text-decoration:none}
@@ -480,13 +550,23 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
         ? `<span class="cover"><img src="${esc(cover)}" width="112" height="112" alt="cover art for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
         : ''
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><p class="cnote">${esc(CUSTOM_NOTE)}</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
+      // the license, collapsed: a short summary and the details (one field per row, stacked: order, date, licensor,
+      // licensee, beat, fee, then the license name), the download buttons, and the full text only when expanded
+      const copy = licenseCopy(sale, it, items)
+      const sum = [`${it.license_name} license`, qualifier(copy.title), it.custom_terms.trim() ? 'includes custom terms' : ''].filter(Boolean).join(' · ')
+      const facts = licenseTable(sale, it, items)
+        .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
+        .join('')
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license (.${ext})">download license (.${ext})</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
 ${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div>`}
 ${list}
-<div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
-<div class="lic-dl">${dl('pdf')}${dl('txt')}</div></div>
+<div class="license"><p class="label">license</p><p class="lic-sum">${esc(sum)}</p>
+<dl class="lic-facts">${facts}</dl>
+<div class="lic-dl">${dl('pdf')}${dl('txt')}</div>
+<details class="lic-full"><summary class="btn-line"><span class="when-closed">read the full license</span><span class="when-open">hide the full license</span></summary>
+<div class="terms">${esc(copy.body)}</div>${custom}</details></div>
 </section>`
     })
     .join('\n')
