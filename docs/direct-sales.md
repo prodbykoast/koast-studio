@@ -138,13 +138,26 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   already saved in the database are not changed; edit them in the admin if they still carry the old line.
 - **Email dark mode**: built to stay black even in Gmail iOS, which inverts colors. Layers (see the comment in
   `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
-  every black ground (inverters leave background images alone), Gmail-only blend layers that undo text inversion, and a logo
-  with its black background baked in (`public/assets/email-logo.png`, opaque). If a client inverts anyway, it still reads.
-  The buttons stay a white pill with dark text there too: the white fill is also a `linear-gradient` image (Gmail rewrites
-  colours, not images), and the label is wrapped in `.bm > .bdf > .bt` spans that only Gmail styles (`u + .body`): light text,
-  blended dark by a black `difference` layer, laid on the white by a white `multiply` layer. Checked by a test that renders the
-  email under a simulated Gmail inversion (inline colours and bgcolor inverted, images and the style block left alone) and reads
-  the pixels; it is a simulation, not Gmail itself.
+  every black ground (inverters leave background images alone), and a logo with its black background baked in
+  (`public/assets/email-logo.png`, opaque).
+- **Cream text in Gmail** (`TEXT_CREAM_CSS`): Gmail inverts inline colours, so inline cream `#efe7d6` came out navy
+  `#101829`, which read as blue (the old black blend layers could not undo that). Every heading and line now sits in a
+  `<div class="tc">`; a Gmail-only rule (`u + .body .tc`) paints the text with a cream `linear-gradient` clipped to the
+  glyphs (`background-clip:text`, transparent fill). Gmail recolours colours, not images, so the cream survives. The rule
+  also sets `color:#efe7d6!important` and cream strike/underline colours. Fallbacks: clients without the rule (Outlook,
+  Apple Mail, anything that drops `<style>`) show the inline cream; the transparent fill never appears inline, so text can't
+  vanish. White was allowed as a last resort but is not used: a white inline fallback would be inverted the same way cream
+  is, so it does not help. Known gap: a Gmail client that strips the whole `<style>` block (Gmail app with a non-Google
+  account) only has the inline cream and may still invert it; nothing CSS-based can run there.
+- **No frame**: the card has no border (`border:0`), outline or shadow in any client; the only lines left are the
+  content dividers (total row, footer). The card is still black on the site's ink-3 page, so a faint tone step shows at
+  its edge; that is the background, not a border.
+- **Buttons** stay a white pill with dark text in Gmail: the white fill is also a `linear-gradient` image, and the label is
+  wrapped in `.bm > .bdf > .bt` spans that only Gmail styles: light text, blended dark by a black `difference` layer, laid on
+  the white by a white `multiply` layer. Outlook gets a VML `roundrect` (no stroke).
+- **Checks**: tests render the email under a simulated Gmail inversion (inline colours and bgcolor inverted, images and the
+  style block left alone) and read the pixels: text cream, no line on the card edge, button white. Previews of that
+  simulation: `docs/previews/email/trade-gmail-sim-600.png` / `-375.png`. It is a simulation, not Gmail itself.
 - **Older sales** (made before `0005`) have no beat rows: they show as one beat, read from the sale itself, and work as before.
   Access, revoke, refund and cancel always apply to the whole order.
 - **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link

@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS, TEXT_CREAM_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -486,7 +486,7 @@ test('email: subject, then logo, order confirmed (date, no order number), lowerc
   ]
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`)
   // payment: only what the sale has (no discount or tax rows), the total last; one order total for two beats
-  const pay = [...h.slice(at('>Payment</p>'), at('>Need help?</p>')).matchAll(/<div class="gd">([^<]+)<\/div>/g)].map((m) => m[1])
+  const pay = [...h.slice(at('>Payment</p>'), at('>Need help?</p>')).matchAll(/<div class="tc">([^<]+)<\/div>/g)].map((m) => m[1])
   assert.deepEqual(pay, ['Subtotal', '$75.00', 'Paid with', 'Forearm Tattoo', 'Total paid', '$75.00'])
   assert.ok(!/discount|tax/i.test(h + mail.text))
   assert.ok(!h.slice(at('>Your order</p>'), at('>Download your files</span>')).includes('$75.00'), 'no per-beat price on a two-beat order')
@@ -583,4 +583,134 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
   assert.ok(!page.includes('$250') && !/trade/.test(page.replace(/<style[\s\S]*?<\/style>/, '')) && !page.includes('<s>'), 'not on the download page')
   // nor the license copy
   assert.ok(!lib.licenseText(trade, a, [a, b]).includes('250.00') && !lib.licenseText(trade, a, [a, b]).includes('trade'))
+})
+
+test('email text: every heading and line sits in the Gmail cream lock (gradient clipped to the text) with an inline cream fallback, and reads cream under a simulated Gmail inversion', async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright')
+  const CREAM = [0xef, 0xe7, 0xd6]
+  const a = { ...realItem('lease'), id: 'i_a', beat_title: 'Traded One', value_cents: 25000 }
+  const b = { ...realItem('lease'), id: 'i_b', beat_title: 'Plain Two', value_cents: null }
+  const sale = { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }
+  const SOC = lib.landingSocials({})
+  const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 2, fileCounts: { i_a: 1, i_b: 1 }, contents: { i_a: ['mp3'], i_b: ['wav'] }, socials: SOC })
+  // markup: the Gmail rule (clip + transparent fill together, one rule), no leftover blend layers, inline cream everywhere
+  assert.ok(mail.html.includes(lib.TEXT_CREAM_CSS))
+  assert.match(lib.TEXT_CREAM_CSS, /^u \+ \.body \.tc\{color:#efe7d6!important;background-image:linear-gradient\(#efe7d6,#efe7d6\)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important\}/)
+  assert.ok(!/class="g[sd]"|\.gs\{|\.gd\{/.test(mail.html), 'the old blend layers are gone')
+  const inline = mail.html.replace(/<style[\s\S]*?<\/style>/, '').replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '')
+  assert.ok(!/-webkit-text-fill-color|background-clip/.test(inline), 'never transparent inline: the fill and clip live only in the Gmail rule')
+
+  const inv = (hex) => '#' + [1, 3, 5].map((i) => (255 - parseInt(hex.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')
+  const invertStyle = (st) => st.replace(/(^|;)(\s*(?:color|background-color|background)\s*:\s*)(#[0-9a-fA-F]{6})\b/g, (_, x, y, c) => x + y + inv(c))
+  const gmail = (html) => html
+    .replace(/<link[^>]+>/, '')
+    .replace(/ style="([^"]*)"/g, (_, st) => ` style="${invertStyle(st)}"`)
+    .replace(/ bgcolor="(#[0-9a-fA-F]{6})"/g, (_, c) => ` bgcolor="${inv(c)}"`)
+    .replace(/<body ([^>]*)>/, '<body><u></u><div $1>')
+    .replace('</body>', '</div></body>')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 600, height: 1200 } })
+    await page.route(/^https?:/, (r) => r.abort())
+    // coverage: every visible text node is inside .tc, except the button label (its own lock) and the hidden preheader
+    await page.setContent(mail.html.replace(/<link[^>]+>/, ''))
+    const loose = await page.evaluate(() => {
+      const out = []
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (!n.textContent.trim()) continue
+        const el = n.parentElement
+        if (el.closest('.tc') || el.closest('a.btn') || el.closest('[style*="display:none"]')) continue
+        out.push(n.textContent.trim())
+      }
+      return out
+    })
+    assert.deepEqual(loose, [], 'text outside the cream lock')
+    const texts = await page.evaluate(() => [...document.querySelectorAll('.tc')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()))
+    for (const t of ['Order confirmed.', 'thanks jordan.', 'Your order', 'Traded One', '$250.00', '$0 / trade', 'Payment', 'Paid with', 'Forearm Tattoo', 'Need help?', 'the link works for 1 year', 'koast.studio']) assert.ok(texts.some((x) => x.includes(t)), t)
+    // every element with text inside .tc keeps an inline cream color (the fallback)
+    const colors = await page.evaluate(() => [...new Set([...document.querySelectorAll('.tc *')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).color))])
+    assert.deepEqual(colors, ['rgb(239, 231, 214)'], 'fallback colour is cream')
+
+    // brightest pixel of an element's text: cream, not blue
+    const ink = async (sel) => {
+      const el = page.locator(sel).first()
+      const png = await el.screenshot()
+      return page.evaluate(async (b64) => {
+        const img = new Image()
+        img.src = 'data:image/png;base64,' + b64
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.width; c.height = img.height
+        const g = c.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const d = g.getImageData(0, 0, c.width, c.height).data
+        let best = [0, 0, 0]
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > best[0] + best[1] + best[2]) best = [d[i], d[i + 1], d[i + 2]]
+        return best
+      }, png.toString('base64'))
+    }
+    const near = (px) => px.every((v, i) => Math.abs(v - CREAM[i]) <= 6)
+    const targets = ['h1', 'p:has-text("thanks jordan")', 'p:has-text("Your order")', 'p:has-text("Traded One")', 's', 'td:has-text("Forearm Tattoo") >> nth=-1', 'p:has-text("reply to this email")', 'a:has-text("koast.studio")']
+    // normal render: inline cream
+    for (const t of targets) assert.ok(near(await ink(t)), `normal ${t}: ${await ink(t)}`)
+    // simulated Gmail: inline colours inverted (cream -> navy), stylesheet left alone, body after <u>
+    await page.setContent(gmail(mail.html))
+    for (const t of targets) {
+      const px = await ink(t)
+      assert.ok(near(px), `gmail ${t}: ${px} is not cream`)
+    }
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.tc')).webkitTextFillColor), 'rgba(0, 0, 0, 0)', 'the clip is what paints it')
+    // the same simulation without the lock shows the bug it fixes: inverted cream is navy-blue
+    await page.setContent(gmail(mail.html.replace(lib.TEXT_CREAM_CSS, '')))
+    const bug = await ink('h1')
+    assert.ok(bug[2] > bug[0] && !near(bug), `control: inverted cream reads blue ${bug}`)
+    // fallback: a client that drops the rule (or can't clip) never gets transparent text, it shows the inline colour
+    await page.setContent(mail.html.replace(/<link[^>]+>/, '').replace(lib.TEXT_CREAM_CSS, ''))
+    assert.ok(near(await ink('h1')) && near(await ink('s')))
+    if (process.env.SALES_SHOTS) {
+      await page.setContent(gmail(mail.html))
+      await page.screenshot({ path: join(process.env.SALES_SHOTS, 'email-text-gmail-sim.png'), fullPage: true })
+    }
+  } finally {
+    await browser.close()
+  }
+})
+
+test('email has no frame: no border, outline or shadow around the card, and its edge shows no line, normal and under simulated Gmail', async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright')
+  const mail = lib.deliveryEmail({ sale: realSale, items: [realItem('lease')], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, socials: lib.landingSocials({}) })
+  const card = mail.html.match(/<table [^>]*class="bg card"[^>]*>/)[0]
+  assert.match(card, /border:0;/)
+  assert.doesNotMatch(card, /border:1px|border-(left|right|top|bottom):/)
+  const inv = (hex) => '#' + [1, 3, 5].map((i) => (255 - parseInt(hex.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')
+  const gmail = (html) => html.replace(/<link[^>]+>/, '')
+    .replace(/ style="([^"]*)"/g, (_, st) => ` style="${st.replace(/(^|;)(\s*(?:color|background-color|background|border)\s*:\s*(?:1px solid )?)(#[0-9a-fA-F]{6})\b/g, (m, x, y, c) => x + y + inv(c))}"`)
+    .replace(/ bgcolor="(#[0-9a-fA-F]{6})"/g, (_, c) => ` bgcolor="${inv(c)}"`)
+    .replace(/<body ([^>]*)>/, '<body><u></u><div $1>').replace('</body>', '</div></body>')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 700, height: 900 } })
+    await page.route(/^https?:/, (r) => r.abort())
+    for (const [name, html] of [['normal', mail.html.replace(/<link[^>]+>/, '')], ['gmail', gmail(mail.html)]]) {
+      await page.setContent(html)
+      const box = await page.locator('table.card').boundingBox()
+      const shot = await page.screenshot()
+      // the card's left edge column and top edge row, 1px in from the corner radius: only black (card) or the page ink
+      const px = await page.evaluate(async ({ b64, box }) => {
+        const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+        const at = (x, y) => [...g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)]
+        const out = []
+        for (let y = box.y + 24; y < Math.min(box.y + box.height - 24, img.height); y += 7) out.push(at(box.x, y), at(box.x + box.width - 1, y))
+        for (let x = box.x + 24; x < box.x + box.width - 24; x += 7) out.push(at(x, box.y))
+        return out
+      }, { b64: shot.toString('base64'), box })
+      const bad = px.filter((p) => Math.max(...p) > 0x0f)
+      assert.deepEqual(bad.slice(0, 3), [], `${name}: a line on the card edge`)
+    }
+  } finally {
+    await browser.close()
+  }
 })

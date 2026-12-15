@@ -1010,7 +1010,12 @@ describe('direct sales', () => {
     assert.match(html, /<body [^>]*bgcolor="#0d0d0e"/)
     const tables = html.match(/<table\b[^>]*>/g)
     assert.deepEqual(tables.filter((x) => !/bgcolor="#(000000|0d0d0e)"/.test(x)).length, 0, 'every table has the page or card bgcolor, the button table too')
-    assert.match(html, /<table [^>]*class="bg card" width="100%" bgcolor="#000000"[^>]*style="max-width:600px;border:1px solid #1f1f22;border-radius:16px;/, 'the dark card')
+    assert.match(html, /<table [^>]*class="bg card" width="100%" bgcolor="#000000"[^>]*style="max-width:600px;border:0;border-radius:16px;/, 'the dark card, no frame')
+    // no frame anywhere: the only border is the 1px divider above the total row; VML shapes have no stroke
+    const borders = (html.replace(/<style[\s\S]*?<\/style>/g, '').match(/border(-[a-z]+)?:[^;"]+/g) || []).filter((b) => !/^border:0$/.test(b) && !/^border-radius:/.test(b))
+    assert.ok(borders.every((b) => b === 'border-top:1px solid #efe7d6'), `only the total divider may draw a line: ${borders.join(', ')}`)
+    assert.doesNotMatch(html, /outline:|box-shadow:/, 'no outline or shadow frame')
+    for (const v of html.match(/<v:[a-z]+[^>]*>/g) || []) assert.match(v, /stroke="f"/, 'VML has no stroke')
     const cells = html.match(/<td\b[^>]*>/g)
     assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
     assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22|0d0d0e)"/.test(x)), [], 'no white or grey cell anywhere (the button sits on a black cell)')
@@ -1023,16 +1028,30 @@ describe('direct sales', () => {
     assert.ok(/<body [^>]*style="[^"]*background-image:linear-gradient\(#0d0d0e,#0d0d0e\) !important/.test(html))
     assert.ok(tables.filter((x) => x.includes(grad)).length >= 2, 'card + inner tables')
     assert.match(html, new RegExp(`<td class="lg1" bgcolor="#000000" style="padding:40px 40px 0 27px;${grad.replace(/[()]/g, '\\$&')}"><a [^>]*><img `), 'logo cell is locked')
-    // layer 5: text sits in the Gmail blend layers
-    assert.ok(html.includes('u + .body .gs{background:#000000;mix-blend-mode:screen}'))
-    assert.ok(html.includes('u + .body .gd{background:#000000;mix-blend-mode:difference}'))
-    assert.ok(html.includes('<div class="gs"><div class="gd">'))
+    // layer 5: all text in the Gmail cream lock (a cream gradient clipped to the text; inline cream as the fallback)
+    assert.ok(html.includes('u + .body .tc{color:#efe7d6!important;background-image:linear-gradient(#efe7d6,#efe7d6)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}'))
+    assert.ok(html.includes('u + .body .tc s,u + .body .tc a{text-decoration-color:#efe7d6!important}'))
+    assert.ok(!/class="g[sd]"|mix-blend-mode:screen/.test(html), 'no old text blend layers')
+    // every heading / text element sits in a .tc lock: strip the locked blocks, the button, the hidden preheader, the
+    // style block and the Outlook VML, and no visible text is left
+    let rest = html.replace(/<style[\s\S]*?<\/style>/, '').replace(/<title>[^<]*<\/title>/, '').replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '').replace(/<div style="display:none;[^"]*">[^<]*<\/div>/, '').replace(/<a class="btn"[\s\S]*?<\/a>/, '')
+    for (let prev; prev !== rest; ) {
+      prev = rest
+      rest = rest.replace(/<div class="tc">(?:(?!<div class="tc">)[\s\S])*?<\/div>/, '')
+    }
+    assert.equal(rest.replace(/<[^>]+>/g, '').replace(/&nbsp;|\s/g, ''), '', 'no heading or body text outside the cream lock')
+    for (const tag of ['h1', 'p', 's', 'td']) {
+      for (const [el] of html.replace(/<style[\s\S]*?<\/style>/, '').matchAll(new RegExp(`<${tag}\\b[^>]*style="[^"]*"[^>]*>`, 'g'))) {
+        const c = el.match(/(?:^|[;"\s])color:\s*(#[0-9a-f]{6})/i)?.[1]
+        if (c) assert.equal(c.toLowerCase(), '#efe7d6', `inline fallback colour on ${el.slice(0, 60)}`)
+      }
+    }
     // the beat's cover art: a scoped image address, fixed size, alt text, outside the blend layers
     const cover = html.match(/<td width="104"[^>]*><img src="([^"]+)" width="104" height="104" alt="cover art: Free Beat"/)
     assert.ok(cover, 'cover art beside the beat')
     assert.match(cover[1], new RegExp(`^${site.base}/cover/f_[0-9a-f]{24}/[A-Za-z0-9_-]{43}$`))
-    const layers = html.match(/<div class="gd">[\s\S]*?<\/div><\/div>/g)
-    assert.ok(layers.some((x) => x.includes('Free Beat')) && layers.every((x) => !x.includes('/cover/')), 'cover is not inside the Gmail blend layers')
+    const layers = html.match(/<div class="tc">[\s\S]*?<\/div>/g)
+    assert.ok(layers.some((x) => x.includes('Free Beat')) && layers.every((x) => !x.includes('/cover/')), 'cover is not inside the text lock')
     assert.ok(text.includes('Free Beat') && !text.includes('/cover/'), 'plain text has no image address')
     // layer 6: the logo (header + footer) is the opaque email logo, never the white-on-transparent site logo
     assert.ok(html.includes(`src="${site.base}/assets/email-logo.png" width="120" height="52"`))

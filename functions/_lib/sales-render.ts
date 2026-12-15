@@ -242,6 +242,14 @@ export function emailButton(href: string, text: string, opt: { keepCase?: boolea
 </tr></table>`
 }
 
+/**
+ * Gmail-only CSS that keeps all email text the site cream (see deliveryEmail, layer 5): .tc paints its text with a
+ * cream gradient clipped to the glyphs. The fill is transparent only here, next to the clip, so a client that drops
+ * this rule shows the inline cream color instead. Lines (strike-through, Gmail's own auto-link underlines) get cream too.
+ */
+export const TEXT_CREAM_CSS = `u + .body .tc{color:${BONE}!important;background-image:linear-gradient(${BONE},${BONE})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}
+u + .body .tc s,u + .body .tc a{text-decoration-color:${BONE}!important}`
+
 /** Gmail-only CSS for the pill labels (see emailButton): light text blended to dark on a white ground. */
 export const BUTTON_BLEND_CSS = `u + .body .bm{background:${WHITE};mix-blend-mode:multiply}
 u + .body .bdf{background:${BLACK};mix-blend-mode:difference}
@@ -323,15 +331,20 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   //  3. inline color / background-color with !important on every element (head styles get stripped in places).
   //  4. a linear-gradient background-image next to each solid ground: inverting clients flip flat colors but leave
   //     background images, so the grounds stay dark. The solid color is the fallback where gradients are dropped.
-  //  5. Gmail inverts text colors too, which would put dark text on that locked black. Text sits in two blend layers
-  //     (Gmail-only selector "u + .body"): when Gmail inverts, "difference" against the inverted (white) layer undoes the
-  //     inversion exactly; with no inversion both layers are black and change nothing. All text sits on the black card.
+  //  5. Gmail rewrites text colors (cream #efe7d6 came out blue: its inversion flips the inline color to navy and leaves
+  //     the stylesheet alone, so the old screen / difference blend layers, black in the stylesheet, changed nothing).
+  //     Every piece of text now sits in a .tc wrapper. In Gmail (selector "u + .body", Gmail only) .tc paints its text
+  //     with a cream linear-gradient clipped to the glyphs (background-clip: text, text-fill transparent, inherited by
+  //     everything inside): an image, which Gmail never recolors, so the text stays the exact cream however Gmail
+  //     treats colors. Underlines and strike-throughs get the cream from the same stylesheet. The inline cream color
+  //     stays on every element as the fallback (no style block, no clip support: plain cream, never transparent, since
+  //     the transparent fill only exists inside the same rule as the clip). All text sits on the black card.
   //  6. the logo and social icons have their black background baked in (opaque PNGs).
   //  7. the button (emailButton) is a gradient-locked white link with Gmail blend spans for its label, on a black cell.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
-  const ink = (s: string) => `<div class="gs"><div class="gd">${s}</div></div>`
+  const ink = (s: string) => `<div class="tc">${s}</div>`
   const table = (inner: string, extra = '') => `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}${extra}">${inner}</table>`
   const rule = (c = LINE) => `<tr><td height="1" bgcolor="${c}" style="height:1px;font-size:1px;line-height:1px;${lock(c)}">&nbsp;</td></tr>`
   const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, BONE, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
@@ -402,8 +415,7 @@ ${reassert}
 [data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${BONE}!important}[data-ogsc] .dm{color:${BONE}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 [data-ogsb] .pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}
-u + .body .gs{background:${BLACK};mix-blend-mode:screen}
-u + .body .gd{background:${BLACK};mix-blend-mode:difference}
+${TEXT_CREAM_CSS}
 ${BUTTON_BLEND_CSS}
 @media (max-width:480px){.outer{padding:16px 10px!important}.cpad{padding-left:22px!important;padding-right:22px!important}.lg1{padding-left:9px!important;padding-right:22px!important}.lg2{padding-left:11px!important;padding-right:22px!important}.h1{font-size:30px!important;line-height:34px!important}}
 </style>
@@ -412,7 +424,7 @@ ${BUTTON_BLEND_CSS}
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order confirmed. ${intro}`)}</div>
 <table role="presentation" class="pg" width="100%" bgcolor="${PAGE}" cellpadding="0" cellspacing="0" border="0" style="${lock(PAGE)}">
 <tr><td align="center" class="pg outer" bgcolor="${PAGE}" style="padding:40px 16px;${lock(PAGE)}">
-<table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:1px solid ${LINE};border-radius:16px;${lock(BLACK)}">
+<table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:0;border-radius:16px;${lock(BLACK)}">
 ${section('40px 40px 0 27px', logoImg(120, 52), 'lg1')}
 ${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, BONE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
 <p class="dm" style="margin:10px 0 0;${t(13, BONE, 'line-height:18px;')}">${esc(date)}</p>
