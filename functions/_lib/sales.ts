@@ -470,6 +470,33 @@ export const FILE_TYPES: Record<string, { kind: string; type: string }> = {
   png: { kind: 'artwork', type: 'image/png' },
 }
 
+/** Artwork shown as a thumbnail (admin + download page): a ready artwork file of an image type the slot takes. */
+export const PREVIEW_TYPES = new Set(['image/jpeg', 'image/png'])
+export const PREVIEW_MAX = 20 * 1024 * 1024
+export const canPreview = (f: Pick<FileRow, 'status' | 'kind' | 'content_type' | 'size'>) =>
+  f.status === 'ready' && f.kind === 'artwork' && PREVIEW_TYPES.has(f.content_type) && f.size > 0 && f.size <= PREVIEW_MAX
+
+/**
+ * Headers for showing a stored image inline: its own (allow-listed) type, never cached, never sniffed, and a CSP
+ * sandbox so the response can only ever render as an image, even if opened on its own.
+ */
+export function inlineImageHeaders(file: Pick<FileRow, 'content_type' | 'filename'>, size: number, etag?: string): Headers {
+  const ascii = file.filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  const h = new Headers({
+    'Content-Type': file.content_type,
+    'Content-Length': String(size),
+    'Content-Disposition': `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  })
+  if (etag) h.set('ETag', etag)
+  return h
+}
+
 export function sniffFile(head: Uint8Array, ext: string): boolean {
   const s = (a: number, b: number) => String.fromCharCode(...head.slice(a, b))
   switch (ext) {

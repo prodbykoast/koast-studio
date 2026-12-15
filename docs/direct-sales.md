@@ -21,6 +21,14 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 - **Files**: mp3, wav, zip (stems), jpg, png. Up to 2 GB each, uploaded in 32 MB parts straight into the private `DELIVERIES_BUCKET`.
   Extension allow-list + the file's first bytes must match its type (a renamed file is rejected and nothing is kept). A slot only
   takes its type (MP3 slot: .mp3, STEMS: .zip, Artwork: .jpg / .png); dropping a new file on a filled slot replaces the old one.
+  **Artwork thumbnails**: a JPG / PNG in the artwork slot shows as a 48px thumbnail in the admin (instantly from the local
+  file while you pick / upload it, then from `GET /api/admin/sales/<id>/files/<fid>/preview`: admin cookie only, inline,
+  `private, no-store`, `nosniff`, CSP `sandbox`, not counted as a download), with "view" to open it full size. The download
+  page shows a 64px thumbnail per beat from `/d/<token>/<fid>?view=1` (same token checks as a download; image artwork only;
+  stops with revoke). A missing or undecodable image leaves an empty tile (no broken icon, nothing moves). Images over 20 MB
+  aren't previewed. **The email has no artwork**: the only image URL a mail client could load would carry the customer's
+  download token, and Gmail / Apple Mail / Outlook fetch images through their own proxies and cache them, so the token would
+  go to third parties on open and a copy of the art would outlive a revoke or the 1-year window.
   No file is required: a sale goes out with any mix (MP3 only, stems only, artwork only...) and no confirm. A beat with **no
   files at all** asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
   `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download your

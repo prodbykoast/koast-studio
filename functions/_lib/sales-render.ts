@@ -3,7 +3,7 @@
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
 import { textPdf, type PdfLine } from './pdf'
 import type { FileRow, ItemRow, SaleRow } from './sales'
-import { longDate, methodLabel, money, orderFor } from './sales'
+import { canPreview, longDate, methodLabel, money, orderFor } from './sales'
 
 const BLACK = '#000000'
 const INK = '#060606'
@@ -279,6 +279,9 @@ h1{margin:14px 0 0;font-size:clamp(2.6rem,9vw,4.5rem);line-height:.95;font-weigh
 .beat-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding-bottom:14px;border-bottom:1px solid ${LINE}}
 h2{margin:0;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
 .tier{font-size:14px;color:${MUTE}}
+.beat-title{display:flex;align-items:center;gap:14px;min-width:0}
+.art{flex:none;display:block;width:64px;height:64px;overflow:hidden;border-radius:6px;background:${LINE}}
+.art img{display:block;width:100%;height:100%;object-fit:cover}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
 .fname{display:block;font-size:15px;overflow-wrap:anywhere}
@@ -338,11 +341,17 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
             )
             .join('')}</ul>`
         : '' // files are optional: a beat with none is delivered as its license only (below)
+      // the beat's artwork as a thumbnail, through the same token checks as its download. A fixed, tinted square:
+      // while loading or if the image fails it stays an empty tile (no broken-image icon, nothing moves)
+      const art = mine.filter((f) => canPreview(f)).at(-1)
+      const thumb = art
+        ? `<span class="art"><img src="/d/${esc(token)}/${esc(art.id)}?view=1" width="64" height="64" alt="artwork for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
+        : ''
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
-<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div>
+<div class="beat-head">${thumb ? `<div class="beat-title">${thumb}<h2>${esc(it.beat_title)}</h2></div>` : `<h2>${esc(it.beat_title)}</h2>`}<span class="tier">${esc(it.license_name)} license</span></div>
 ${list}
 <div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
 <div class="lic-dl"><span>download license</span>${dl('txt')}${dl('pdf')}</div></div>

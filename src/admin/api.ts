@@ -112,6 +112,8 @@ export type SaleFile = {
   created_at: string
   item_id: string | null
   slot: SlotName | null
+  /** admin-only thumbnail URL for image artwork (cookie-checked); null for anything else */
+  preview_url: string | null
 }
 export type SaleItem = {
   id: string

@@ -48,6 +48,42 @@ const day = (iso: string) => {
 const mb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} gb` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} mb` : `${Math.max(1, Math.round(n / 1024))} kb`)
 const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? n
 const extOf = (name: string) => (name.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase()
+/** A local file the artwork slot can show before it is uploaded (the same types the slot takes). */
+const isPreviewable = (f: File | undefined): f is File => !!f && (['image/jpeg', 'image/png'].includes(f.type) || ['jpg', 'jpeg', 'png'].includes(extOf(f.name)))
+
+/** An object URL for a local file, revoked when the file changes or the component goes away. */
+function useObjectUrl(file: File | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!file) return setUrl(null)
+    const u = URL.createObjectURL(file)
+    setUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [file])
+  return url
+}
+
+type ThumbSrc = { src: string; alt: string }
+
+/**
+ * Fixed-size artwork thumbnail. The tile is always there while a thumbnail is wanted, so nothing moves: the image
+ * fades in once loaded; while loading, or if it can't load, the tile stays empty (never a broken-image icon).
+ */
+function Thumb({ src, alt }: ThumbSrc) {
+  // one Thumb per src (callers key it by src), so the state never carries over from another image
+  const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
+  // an image that finished before React saw it (cache, blob:) still counts
+  const seen = useCallback((img: HTMLImageElement | null) => {
+    if (img?.complete) setState(img.naturalWidth > 0 ? 'ok' : 'error')
+  }, [])
+  return (
+    <span className="sale-thumb" data-state={state} aria-hidden={state === 'error' || undefined}>
+      {state !== 'error' && (
+        <img ref={seen} src={src} alt={alt} width={48} height={48} decoding="async" draggable={false} onLoad={() => setState('ok')} onError={() => setState('error')} />
+      )}
+    </span>
+  )
+}
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
 type View = { kind: 'list' } | { kind: 'new' } | { kind: 'sale'; id: string; flash?: string[] } | { kind: 'licenses' }
@@ -196,6 +232,8 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
 
 function Slot({
   label,
+  preview,
+  view,
   accept,
   exts,
   name,
@@ -206,6 +244,10 @@ function Slot({
   onClear,
 }: {
   label: string
+  /** artwork: a thumbnail of the just-picked local file (instant, before upload) or else of the stored image */
+  preview?: { file?: File; src?: string | null; alt: string } | null
+  /** full-size view of the stored image (admin-only URL) */
+  view?: string | null
   accept: string
   exts: string[]
   name?: string
@@ -216,6 +258,9 @@ function Slot({
   onClear?: () => void
 }) {
   const id = useId()
+  const local = useObjectUrl(isPreviewable(preview?.file) ? preview?.file : undefined)
+  const src = local ?? preview?.src ?? null
+  const thumb: ThumbSrc | null = preview && src ? { src, alt: preview.alt } : null
   const [over, setOver] = useState(false)
   const [bad, setBad] = useState('')
   const busy = progress !== undefined && progress !== null
@@ -229,10 +274,10 @@ function Slot({
     onFile(f)
   }
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 flex-col">
       <label
         htmlFor={id}
-        className="sale-slot"
+        className="sale-slot flex-1"
         data-slot={label}
         data-over={over || undefined}
         data-filled={name ? true : undefined}
@@ -254,17 +299,23 @@ function Slot({
         </span>
         <span className="mt-auto block min-w-0">
           {busy ? (
-            <>
-              <span className="t-small block truncate text-bone">{name}</span>
-              <span className="sale-bar" aria-hidden="true">
-                <span style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+            <span className="flex min-w-0 items-center gap-3">
+              {thumb && <Thumb key={thumb.src} {...thumb} />}
+              <span className="block min-w-0 flex-1">
+                <span className="t-small block truncate text-bone">{name}</span>
+                <span className="sale-bar" aria-hidden="true">
+                  <span style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+                </span>
               </span>
-            </>
+            </span>
           ) : name ? (
-            <>
-              <span className="t-small block truncate text-bone">{name}</span>
-              {meta && <span className="t-small block text-dim">{meta}</span>}
-            </>
+            <span className="flex min-w-0 items-center gap-3">
+              {thumb && <Thumb key={thumb.src} {...thumb} />}
+              <span className="block min-w-0">
+                <span className="t-small block truncate text-bone">{name}</span>
+                {meta && <span className="t-small block text-dim">{meta}</span>}
+              </span>
+            </span>
           ) : (
             <span className="t-small block text-dim">drop or browse</span>
           )}
@@ -284,11 +335,18 @@ function Slot({
       </label>
       <div className="flex min-h-7 items-center justify-between gap-2">
         {bad ? <span className="t-small text-bone lowercase">{bad}</span> : busy ? <span className="t-small text-dim tabular-nums">{Math.round((progress ?? 0) * 100)}%</span> : <span />}
-        {name && onClear && !busy && !disabled && (
-          <button type="button" className="sale-x" onClick={onClear} aria-label={`remove ${name}`}>
-            remove
-          </button>
-        )}
+        <span className="flex items-center gap-4">
+          {view && name && !busy && (
+            <a className="sale-x" href={view} target="_blank" rel="noopener noreferrer" aria-label={`view ${name} full size`}>
+              view
+            </a>
+          )}
+          {name && onClear && !busy && !disabled && (
+            <button type="button" className="sale-x" onClick={onClear} aria-label={`remove ${name}`}>
+              remove
+            </button>
+          )}
+        </span>
       </div>
     </div>
   )
@@ -393,6 +451,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
                     <Slot
                       key={s.slot}
                       label={s.label}
+                      preview={s.slot === 'artwork' ? { file: it.files.artwork, alt: `artwork for ${it.beat_title.trim() || `beat ${i + 1}`}` } : null}
                       accept={s.accept}
                       exts={s.exts}
                       name={it.files[s.slot]?.name}
@@ -490,7 +549,7 @@ function LinkBox({ label, url, message }: { label: string; url: string; message:
 }
 
 function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: string; item: SaleItem; editable: boolean; canUpload: boolean; fail: Fail; done: () => void }) {
-  const [prog, setProg] = useState<Partial<Record<SlotName, { name: string; p: number }>>>({})
+  const [prog, setProg] = useState<Partial<Record<SlotName, { name: string; p: number; file: File }>>>({})
   const [err, setErr] = useState('')
   const ready = item.files.filter((f) => f.status === 'ready')
   const loose = item.files.filter((f) => !f.slot || f.status !== 'ready')
@@ -498,9 +557,9 @@ function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: 
 
   const upload = async (slot: SlotName, file: File) => {
     setErr('')
-    setProg((o) => ({ ...o, [slot]: { name: file.name, p: 0 } }))
+    setProg((o) => ({ ...o, [slot]: { name: file.name, p: 0, file } }))
     try {
-      await salesApi.upload(saleId, file, (p) => setProg((o) => ({ ...o, [slot]: { name: file.name, p } })), { item_id: item.id, slot })
+      await salesApi.upload(saleId, file, (p) => setProg((o) => ({ ...o, [slot]: { name: file.name, p, file } })), { item_id: item.id, slot })
     } catch (e) {
       fail(e, (m) => setErr(`${file.name}: ${m}`))
     }
@@ -527,6 +586,8 @@ function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: 
             <Slot
               key={s.slot}
               label={s.label}
+              preview={s.slot === 'artwork' && (p?.file || f?.preview_url) ? { file: p?.file, src: f?.preview_url, alt: `artwork for ${item.beat_title}` } : null}
+              view={s.slot === 'artwork' && !p ? f?.preview_url : null}
               accept={s.accept}
               exts={s.exts}
               name={p?.name ?? f?.filename}

@@ -1,10 +1,11 @@
 // GET/HEAD /d/<token>/<fileId>: streams one purchased file from the private DELIVERIES_BUCKET, as an attachment.
+// GET/HEAD /d/<token>/<fileId>?view=1: image artwork only, inline, for the page's thumbnail (not counted as a download).
 // GET/HEAD /d/<token>/license.txt|pdf (first beat), /d/<token>/license-<n>.txt|pdf (beat n): the license copy
 // stored on the sale, built on request (never stored, never public).
 // Checked on every request: the token must match a paid sale with access not revoked, and the file must belong
 // to that sale. Range requests are supported so big files (stems) can resume.
 import type { Env } from '../../_lib/env'
-import { canDownload, itemsOf, nowIso, saleByToken, type FileRow, type SaleRow } from '../../_lib/sales'
+import { canDownload, canPreview, inlineImageHeaders, itemsOf, nowIso, saleByToken, type FileRow, type SaleRow } from '../../_lib/sales'
 import { licenseFilename, licensePdf, licenseText } from '../../_lib/sales-render'
 
 const LICENSE_RE = /^license(?:-(\d{1,2}))?\.(txt|pdf)$/
@@ -52,6 +53,15 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   if (!/^f_[0-9a-f]{24}$/.test(fileId)) return NOT_FOUND()
   const file = await env.DB.prepare("SELECT * FROM sale_files WHERE id = ?1 AND sale_id = ?2 AND status = 'ready'").bind(fileId, sale.id).first<FileRow>()
   if (!file) return NOT_FOUND()
+
+  // the thumbnail on the download page: same token checks as a download, image artwork only, shown inline
+  if (new URL(request.url).searchParams.has('view')) {
+    if (!canPreview(file)) return NOT_FOUND()
+    const head = request.method === 'HEAD'
+    const img = head ? await env.DELIVERIES_BUCKET.head(file.r2_key) : await env.DELIVERIES_BUCKET.get(file.r2_key)
+    if (!img) return NOT_FOUND()
+    return new Response(head || !('body' in img) ? null : (img as R2ObjectBody).body, { status: 200, headers: inlineImageHeaders(file, img.size, img.httpEtag) })
+  }
 
   const object = await env.DELIVERIES_BUCKET.get(file.r2_key, { range: request.headers })
   if (!object || !('body' in object)) return NOT_FOUND()

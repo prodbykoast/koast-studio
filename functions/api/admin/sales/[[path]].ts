@@ -13,6 +13,7 @@
 // PUT    /api/admin/sales/<id>/files/<fid>/parts/<n>   one part (raw bytes)
 // POST   /api/admin/sales/<id>/files/<fid>/complete    {parts: [{partNumber, etag}]}
 // DELETE /api/admin/sales/<id>/files/<fid>
+// GET    /api/admin/sales/<id>/files/<fid>/preview  artwork thumbnail (inline image, admin cookie only, not a download)
 // POST   /api/admin/sales/<id>/record-payment     manual / free: {method, payment_ref, payment_label} -> paid, link, email
 // POST   /api/admin/sales/<id>/stripe-link        draft -> awaiting_payment with a one-use Stripe payment link
 // POST   /api/admin/sales/<id>/resend             same link, email again
@@ -25,6 +26,8 @@ import {
   accessOf,
   beatKey,
   canDownload,
+  canPreview,
+  inlineImageHeaders,
   cleanFilename,
   deliveryUrl,
   exclusiveConflicts,
@@ -129,7 +132,12 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
   const files = (await db.prepare('SELECT * FROM sale_files WHERE sale_id = ?1 ORDER BY created_at, id').bind(id).all<FileRow>()).results ?? []
   const events = (await db.prepare('SELECT at, type, detail FROM sale_events WHERE sale_id = ?1 ORDER BY id DESC LIMIT 200').bind(id).all()).results ?? []
   const items = await itemsOf(db, sale)
-  const pub = files.map(({ r2_key: _k, upload_id: _u, ...f }) => (void _k, void _u, { ...f, item_id: f.item_id ?? null, slot: f.slot ?? null }))
+  // preview_url: an admin-only (cookie-checked) thumbnail of image artwork; never the customer's download token
+  const pub = files.map(({ r2_key: _k, upload_id: _u, ...f }) => (
+    void _k,
+    void _u,
+    { ...f, item_id: f.item_id ?? null, slot: f.slot ?? null, preview_url: canPreview(f) ? `/api/admin/sales/${id}/files/${f.id}/preview` : null }
+  ))
   return json({
     sale: await view(env, db, sale, items, origin),
     items: groupFiles(items, pub).map(({ item, files }) => ({
@@ -646,6 +654,18 @@ async function completeUpload(env: Env, db: D1Database, request: Request, sale: 
   return json({ ok: true })
 }
 
+/** The artwork image itself, inline, for the admin thumbnail. Same auth as the rest of /api/admin; not counted as a download. */
+async function preview(env: Env, db: D1Database, sale: SaleRow, fid: string, head: boolean) {
+  const none = () => new Response('not found', { status: 404, headers: { 'Cache-Control': 'private, no-store', 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' } })
+  if (!env.DELIVERIES_BUCKET) return bad('file storage not connected (DELIVERIES_BUCKET binding missing).', 503)
+  if (!/^f_[0-9a-f]{24}$/.test(fid)) return none()
+  const file = await db.prepare('SELECT * FROM sale_files WHERE id = ?1 AND sale_id = ?2').bind(fid, sale.id).first<FileRow>()
+  if (!file || !canPreview(file)) return none()
+  const object = head ? await env.DELIVERIES_BUCKET.head(file.r2_key) : await env.DELIVERIES_BUCKET.get(file.r2_key)
+  if (!object) return none()
+  return new Response(head || !('body' in object) ? null : (object as R2ObjectBody).body, { status: 200, headers: inlineImageHeaders(file, object.size, object.httpEtag) })
+}
+
 async function deleteFile(env: Env, db: D1Database, sale: SaleRow, fid: string) {
   if (!env.DELIVERIES_BUCKET) return bad('file storage not connected (DELIVERIES_BUCKET binding missing).', 503)
   const f = await fileOf(db, sale, fid)
@@ -714,6 +734,7 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
       if (fid && sub === 'parts' && n && m === 'PUT') return await putPart(env, db, request, sale, fid, n)
       if (fid && sub === 'complete' && m === 'POST') return await completeUpload(env, db, request, sale, fid)
       if (fid && !sub && m === 'DELETE') return await deleteFile(env, db, sale, fid)
+      if (fid && sub === 'preview' && !n && (m === 'GET' || m === 'HEAD')) return await preview(env, db, sale, fid, m === 'HEAD')
       return bad('not found', 404)
     }
     if (m !== 'POST' || seg.length !== 2) return bad('not found', 404)

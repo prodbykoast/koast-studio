@@ -14,6 +14,7 @@ import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { after, before, describe, test } from 'node:test'
 
 const ROOT = new URL('..', import.meta.url).pathname
@@ -1010,6 +1011,167 @@ describe('direct sales', () => {
     const link = await api(`/api/admin/sales/${st.id}/stripe-link`, { method: 'POST', body: { no_files: true } })
     assert.equal(link.status, 200)
     assert.equal(link.data.sale.status, 'awaiting_payment')
+  })
+
+  test('artwork thumbnails: admin-only preview route, download page thumbnail, never in the email', async () => {
+    const art = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png')) // a real, decodable PNG
+    const title = 'Cover "Art" <&> Beat'
+    const c = await newSale({ customer_name: 'Art Fan', customer_email: 'art@example.com', beat_title: title })
+    const sale = c.data.sale
+    const item = c.data.items[0].id
+    const up = await upload(sale.id, 'cover.png', art, { item_id: item, slot: 'artwork' })
+    assert.equal(up.status, 200)
+    assert.equal((await upload(sale.id, 'track.mp3', mp3(), { item_id: item, slot: 'mp3' })).status, 200)
+    const d = (await api(`/api/admin/sales/${sale.id}`)).data
+    const files = d.items[0].files
+    const png = files.find((f) => f.slot === 'artwork')
+    const audio = files.find((f) => f.slot === 'mp3')
+    // admin detail: image artwork gets an admin-only preview url; other files get none; no download token anywhere
+    assert.equal(png.preview_url, `/api/admin/sales/${sale.id}/files/${png.id}/preview`)
+    assert.equal(audio.preview_url, null)
+    assert.ok(!JSON.stringify(d.items).includes('/d/'), 'no customer download link in the file list')
+
+    // the preview: the exact image, inline, private, sandboxed, and not counted as a download
+    const r = await fetch(site.base + png.preview_url, { headers: { Cookie: cookie } })
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('content-type'), 'image/png')
+    assert.match(r.headers.get('content-disposition'), /^inline; filename="cover\.png"/)
+    assert.equal(r.headers.get('cache-control'), 'private, no-store')
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(r.headers.get('content-security-policy'), "default-src 'none'; sandbox")
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(art))
+    assert.equal((await fetch(site.base + png.preview_url, { method: 'HEAD', headers: { Cookie: cookie } })).status, 200)
+    // auth: no cookie, a forged cookie, the wrong sale, a non-image file, a bad id -> nothing served
+    assert.equal((await fetch(site.base + png.preview_url)).status, 401)
+    assert.equal((await fetch(site.base + png.preview_url, { headers: { Cookie: 'koast_admin=eyJleHAiOjk5OTk5OTk5OTl9.forged' } })).status, 401)
+    assert.equal((await fetch(`${site.base}/api/admin/sales/${freeSale.id}/files/${png.id}/preview`, { headers: { Cookie: cookie } })).status, 404)
+    assert.equal((await fetch(`${site.base}/api/admin/sales/${sale.id}/files/${audio.id}/preview`, { headers: { Cookie: cookie } })).status, 404)
+    assert.equal((await fetch(`${site.base}/api/admin/sales/${sale.id}/files/f_nope/preview`, { headers: { Cookie: cookie } })).status, 404)
+
+    // paid: the download page shows the thumbnail through the customer's own link, escaped, with a quiet fallback
+    assert.equal((await api(`/api/admin/sales/${sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
+    const [m] = emailsTo('art@example.com')
+    const link = linkFrom(m)
+    const token = link.split('/d/')[1]
+    const page = await fetchText(link)
+    const esc = 'Cover &quot;Art&quot; &lt;&amp;&gt; Beat'
+    assert.ok(page.text.includes(`<span class="art"><img src="/d/${token}/${png.id}?view=1" width="64" height="64" alt="artwork for ${esc}" decoding="async" onerror="this.style.visibility='hidden'"></span>`))
+    assert.ok(page.text.includes(`<h2>${esc}</h2>`))
+    assert.equal((page.text.match(/class="art"/g) ?? []).length, 1)
+    const view = await fetch(`${link}/${png.id}?view=1`)
+    assert.equal(view.status, 200)
+    assert.equal(view.headers.get('content-type'), 'image/png')
+    assert.match(view.headers.get('content-disposition'), /^inline;/)
+    assert.equal(view.headers.get('cache-control'), 'private, no-store')
+    assert.equal(view.headers.get('content-security-policy'), "default-src 'none'; sandbox")
+    assert.ok(Buffer.from(await view.arrayBuffer()).equals(art))
+    assert.equal((await fetch(`${link}/${audio.id}?view=1`)).status, 404, 'only image artwork is shown inline')
+    const counts = (await api(`/api/admin/sales/${sale.id}`)).data.files
+    assert.deepEqual(counts.map((f) => f.downloads), [0, 0], 'previews are not downloads')
+    // the normal download is unchanged (an attachment, counted)
+    const dl = await fetch(`${link}/${png.id}`)
+    assert.match(dl.headers.get('content-disposition'), /^attachment;/)
+    await dl.arrayBuffer()
+
+    // the email carries no artwork: only the logo image, and no file or ?view= url
+    const imgs = m.body.html.match(/<img\b[^>]*>/g)
+    assert.equal(imgs.length, 1)
+    assert.ok(imgs[0].includes('email-logo.png'))
+    assert.ok(!m.body.html.includes(png.id) && !m.body.html.includes('?view='))
+
+    // revoked: the thumbnail goes with the downloads
+    assert.equal((await api(`/api/admin/sales/${sale.id}/revoke`, { method: 'POST', body: {} })).status, 200)
+    assert.equal((await fetch(`${link}/${png.id}?view=1`)).status, 404)
+    assert.equal((await fetch(site.base + png.preview_url, { headers: { Cookie: cookie } })).status, 200, 'the admin still sees it')
+  })
+
+  test('artwork fallbacks: no artwork, an image that will not load, an object missing from storage', async () => {
+    // no artwork: no thumbnail on the page (and the license-only flow is untouched)
+    const plain = (await newSale({ customer_name: 'No Art', customer_email: 'noart@example.com', beat_title: 'Plain' })).data
+    assert.equal((await upload(plain.sale.id, 'p.mp3', mp3(), { item_id: plain.items[0].id, slot: 'mp3' })).status, 200)
+    assert.equal((await api(`/api/admin/sales/${plain.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
+    const page = await fetchText(linkFrom(emailsTo('noart@example.com')[0]))
+    assert.ok(!page.text.includes('class="art"') && !page.text.includes('?view='))
+    assert.ok(page.text.includes('<h2>Plain</h2>'))
+    // stored object gone: the preview answers 404 (the UI then shows an empty tile), never a 500
+    const gone = (await newSale({ customer_name: 'Gone Art', customer_email: 'gone@example.com', beat_title: 'Gone' })).data
+    const g = await upload(gone.sale.id, 'gone.png', png(), { item_id: gone.items[0].id, slot: 'artwork' })
+    d1(`UPDATE sale_files SET r2_key = 'sales/missing/object.png' WHERE id = '${g.file.id}'`)
+    const url = (await api(`/api/admin/sales/${gone.sale.id}`)).data.items[0].files[0].preview_url
+    assert.equal((await fetch(site.base + url, { headers: { Cookie: cookie } })).status, 404)
+  })
+
+  test('admin sales screen shows the artwork thumbnail (real browser), with a clean fallback', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const art = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png'))
+    const ok = (await newSale({ customer_name: 'Thumb Ok', customer_email: 'thumbok@example.com', beat_title: 'Thumb Beat' })).data
+    await upload(ok.sale.id, 'thumb.png', art, { item_id: ok.items[0].id, slot: 'artwork' })
+    await upload(ok.sale.id, 'thumb.mp3', mp3(), { item_id: ok.items[0].id, slot: 'mp3' })
+    // a .png whose bytes pass the type check but don't decode: the browser can't draw it
+    const broken = (await newSale({ customer_name: 'Thumb Broken', customer_email: 'thumbbad@example.com', beat_title: 'Broken Beat' })).data
+    await upload(broken.sale.id, 'bad.png', png(), { item_id: broken.items[0].id, slot: 'artwork' })
+
+    const browser = await chromium.launch()
+    try {
+      const name = cookie.slice(0, cookie.indexOf('='))
+      const value = cookie.slice(cookie.indexOf('=') + 1)
+      const shotDir = process.env.SALES_SHOTS
+      for (const [w, h, label] of [[1280, 900, 'desktop'], [390, 844, 'phone']]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: shotDir ? 2 : 1 })
+        await ctx.addCookies([{ name, value, url: site.base }])
+        const pg = await ctx.newPage()
+        const openSale = async (s) => {
+          await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+          await pg.getByRole('button', { name: new RegExp(`open ${s.order}, `) }).click()
+        }
+        await openSale(ok.sale)
+        const thumb = pg.locator('.sale-thumb').first()
+        await thumb.locator('img').waitFor()
+        await pg.waitForSelector('.sale-thumb[data-state="ok"]')
+        const info = await thumb.evaluate((el) => {
+          const img = el.querySelector('img')
+          const r = el.getBoundingClientRect()
+          return { w: r.width, h: r.height, natural: img.naturalWidth, alt: img.alt, src: img.getAttribute('src'), fit: getComputedStyle(img).objectFit }
+        })
+        assert.deepEqual([info.w, info.h], [48, 48], label)
+        assert.ok(info.natural > 0, 'the image decoded')
+        assert.equal(info.alt, 'artwork for Thumb Beat')
+        assert.match(info.src, /^\/api\/admin\/sales\/s_[0-9a-f]{24}\/files\/f_[0-9a-f]{24}\/preview$/)
+        assert.equal(info.fit, 'cover')
+        assert.equal(await pg.locator('.sale-thumb').count(), 1, 'only the artwork slot has a thumbnail')
+        assert.ok(await pg.getByText('thumb.png', { exact: true }).isVisible(), 'filename still shown')
+        assert.ok(await pg.getByRole('link', { name: 'view thumb.png full size' }).isVisible())
+        assert.ok(await pg.getByRole('button', { name: 'remove thumb.png' }).isVisible())
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `admin-artwork-${label}.png`), fullPage: true })
+
+        // broken image: the tile stays, empty; no <img> left to show a broken icon
+        await openSale(broken.sale)
+        await pg.waitForSelector('.sale-thumb[data-state="error"]')
+        assert.equal(await pg.locator('.sale-thumb img').count(), 0)
+        const box = await pg.locator('.sale-thumb').boundingBox()
+        assert.deepEqual([box.width, box.height], [48, 48], 'same size: nothing moves')
+        assert.ok(await pg.getByText('bad.png', { exact: true }).isVisible())
+
+        // new sale: picking artwork shows it at once from the local file (blob: url), before any upload
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.getByRole('button', { name: 'new sale' }).click()
+        await pg.locator('[data-slot="artwork"] input[type=file]').first().setInputFiles({ name: 'local.png', mimeType: 'image/png', buffer: art })
+        await pg.waitForSelector('.sale-thumb[data-state="ok"]')
+        assert.match(await pg.locator('.sale-thumb img').getAttribute('src'), /^blob:/)
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `admin-new-artwork-${label}.png`), fullPage: false })
+        // clearing it revokes the url and the thumbnail goes away
+        await pg.getByRole('button', { name: 'remove local.png' }).click()
+        assert.equal(await pg.locator('.sale-thumb').count(), 0)
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
   })
 
   test('admin UI marks no slot as required', async () => {
