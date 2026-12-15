@@ -57,6 +57,7 @@ import {
   PART_BYTES,
   PAYMENT_LABEL_MAX,
   readyFiles,
+  isDeliverable,
   salesConfig,
   sendDelivery,
   sha256Hex,
@@ -401,7 +402,7 @@ async function saveCustomTerms(db: D1Database, sale: SaleRow, raw: unknown): Pro
 }
 
 /**
- * No file slot is required: a sale can go out with any mix of mp3 / stems / artwork, or with none (the customer
+ * No file slot is required: a sale can go out with any mix of mp3 / stems, or with none (artwork is a cover, never a file) (the customer
  * still gets the download page with their license as .txt and .pdf). A beat with no files at all is the one case
  * that needs the admin to say so (`no_files: true`), so an empty send is never an accident. Returns the
  * question to ask, or null when every beat has at least one file or the admin already confirmed.
@@ -409,7 +410,8 @@ async function saveCustomTerms(db: D1Database, sale: SaleRow, raw: unknown): Pro
 async function unconfirmedEmpty(db: D1Database, sale: SaleRow, confirmed: unknown): Promise<string | null> {
   if (confirmed === true) return null
   const items = await itemsOf(db, sale)
-  const empty = groupFiles(items, await readyFiles(db, sale.id)).filter((g) => !g.files.length).map((g) => g.item.beat_title)
+  // cover art doesn't count: a beat with only artwork goes out as its license (with the cover shown)
+  const empty = groupFiles(items, (await readyFiles(db, sale.id)).filter(isDeliverable)).filter((g) => !g.files.length).map((g) => g.item.beat_title)
   if (!empty.length) return null
   return items.length > 1 && empty.length < items.length
     ? `no files on ${empty.map((t) => `"${t}"`).join(', ')}: those beats go out as license only. send anyway?`

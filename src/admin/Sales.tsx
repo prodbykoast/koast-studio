@@ -32,7 +32,7 @@ const STATUS: Record<string, string> = {
 const SLOTS: { slot: SlotName; label: string; accept: string; exts: string[] }[] = [
   { slot: 'mp3', label: 'mp3', accept: '.mp3,audio/mpeg', exts: ['mp3'] },
   { slot: 'stems', label: 'stems', accept: '.zip,application/zip', exts: ['zip'] },
-  { slot: 'artwork', label: 'artwork', accept: '.jpg,.jpeg,.png,image/jpeg,image/png', exts: ['jpg', 'jpeg', 'png'] },
+  { slot: 'artwork', label: 'cover art', accept: '.jpg,.jpeg,.png,image/jpeg,image/png', exts: ['jpg', 'jpeg', 'png'] },
 ]
 const LABEL_MAX = 40
 
@@ -270,12 +270,17 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
   )
 }
 
+/** One-line beat summary for a minimized card. Cover art is shown, not counted as a file. */
+function beatSummary(title: string, license: string, files: number, cover: boolean, terms = false): string {
+  return [title, license, files ? `${files} file${files > 1 ? 's' : ''}` : '', cover ? 'cover' : '', terms ? 'custom terms' : ''].filter(Boolean).join(' · ')
+}
+
 /* ---- drop slots: drag a file in, or click to browse ---- */
 
 function Slot({
+  slot,
   label,
   preview,
-  view,
   accept,
   exts,
   name,
@@ -285,11 +290,10 @@ function Slot({
   onFile,
   onClear,
 }: {
+  slot: SlotName
   label: string
   /** artwork: a thumbnail of the just-picked local file (instant, before upload) or else of the stored image */
   preview?: { file?: File; src?: string | null; alt: string } | null
-  /** full-size view of the stored image (admin-only URL) */
-  view?: string | null
   accept: string
   exts: string[]
   name?: string
@@ -320,7 +324,7 @@ function Slot({
       <label
         htmlFor={id}
         className="sale-slot flex-1"
-        data-slot={label}
+        data-slot={slot}
         data-over={over || undefined}
         data-filled={name ? true : undefined}
         data-disabled={disabled || busy || undefined}
@@ -337,7 +341,7 @@ function Slot({
       >
         <span className="flex items-baseline justify-between gap-2">
           <span className="t-label text-mute">{label}</span>
-          {!name && <span className="t-small text-dim">optional</span>}
+          {!name && <span className="t-small text-dim">{slot === 'artwork' ? 'display only' : 'optional'}</span>}
         </span>
         <span className="mt-auto block min-w-0">
           {busy ? (
@@ -378,11 +382,6 @@ function Slot({
       <div className="flex min-h-7 items-center justify-between gap-2">
         {bad ? <span className="t-small text-bone lowercase">{bad}</span> : busy ? <span className="t-small text-dim tabular-nums">{Math.round((progress ?? 0) * 100)}%</span> : <span />}
         <span className="flex items-center gap-4">
-          {view && name && !busy && (
-            <a className="sale-x" href={view} target="_blank" rel="noopener noreferrer" aria-label={`view ${name} full size`}>
-              view
-            </a>
-          )}
           {name && onClear && !busy && !disabled && (
             <button type="button" className="sale-x" onClick={onClear} aria-label={`remove ${name}`}>
               remove
@@ -480,7 +479,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
               collapse={{
                 minimized: mins.has(it.key),
                 toggle: () => toggleMin(it.key),
-                summary: `${it.beat_title.trim() || 'untitled'} · ${it.license_type}${Object.values(it.files).filter(Boolean).length ? ` · ${Object.values(it.files).filter(Boolean).length} file${Object.values(it.files).filter(Boolean).length > 1 ? 's' : ''}` : ''}`,
+                summary: beatSummary(it.beat_title.trim() || 'untitled', it.license_type, (['mp3', 'stems'] as const).filter((k) => it.files[k]).length, !!it.files.artwork),
               }}
               aside={
                 items.length > 1 ? (
@@ -500,8 +499,9 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
                   {SLOTS.map((s) => (
                     <Slot
                       key={s.slot}
+                      slot={s.slot}
                       label={s.label}
-                      preview={s.slot === 'artwork' ? { file: it.files.artwork, alt: `artwork for ${it.beat_title.trim() || `beat ${i + 1}`}` } : null}
+                      preview={s.slot === 'artwork' ? { file: it.files.artwork, alt: `cover art for ${it.beat_title.trim() || `beat ${i + 1}`}` } : null}
                       accept={s.accept}
                       exts={s.exts}
                       name={it.files[s.slot]?.name}
@@ -635,9 +635,9 @@ function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: 
           return (
             <Slot
               key={s.slot}
-              label={s.label}
-              preview={s.slot === 'artwork' && (p?.file || f?.preview_url) ? { file: p?.file, src: f?.preview_url, alt: `artwork for ${item.beat_title}` } : null}
-              view={s.slot === 'artwork' && !p ? f?.preview_url : null}
+              slot={s.slot}
+                      label={s.label}
+              preview={s.slot === 'artwork' && (p?.file || f?.preview_url) ? { file: p?.file, src: f?.preview_url, alt: `cover art for ${item.beat_title}` } : null}
               accept={s.accept}
               exts={s.exts}
               name={p?.name ?? f?.filename}
@@ -712,7 +712,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const first = firstName(sale.customer_name)
   const open = sale.status === 'draft' || sale.status === 'awaiting_payment'
   // beats with no files yet. files are optional: sending without them asks first and goes out license-only
-  const bare = items.filter((it) => !it.files.some((f) => f.status === 'ready')).map((it) => it.beat_title)
+  const bare = items.filter((it) => !it.files.some((f) => f.status === 'ready' && f.kind !== 'artwork')).map((it) => it.beat_title)
   const emptyNote = bare.length === 0 ? '' : items.length > 1 && bare.length < items.length ? `no files on ${bare.map((t) => `“${t}”`).join(', ')}: those beats go out as license only.` : 'no files uploaded: the customer gets the license only.'
   const what = items.length > 1 ? `${items.length} beats` : `“${items[0]?.beat_title ?? sale.beat_title}”`
   const paidWith = sale.payment_method === 'free' ? 'free' : `${sale.amount} · ${sale.method_label.toLowerCase()}`
@@ -920,7 +920,8 @@ type Act = (label: string, run: () => Promise<SaleDetail>, confirm?: string) => 
 function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act, fail, load }: { sale: SaleDetail['sale']; item: SaleItem; index: number; count: number; open: boolean; canUpload: boolean; busy: string; act: Act; fail: Fail; load: () => void }) {
   const [minimized, toggle] = useMinimized(`${sale.id}:${it.id}`)
   const [terms, setTerms] = useState<string | null>(null)
-  const files = it.files.filter((f) => f.status === 'ready').length
+  // artwork is the cover, not a file the customer gets
+  const files = it.files.filter((f) => f.status === 'ready' && f.kind !== 'artwork').length
   const label = count > 1 ? `beat ${pad2(i + 1)}` : 'beat'
   const needsTerms = it.license_type === 'custom' || it.license_type === 'sync'
   const saveTerms = (text: string) =>
@@ -932,7 +933,7 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
   return (
     <Block
       label={label}
-      collapse={{ minimized, toggle, summary: `${it.beat_title} · ${it.license_name.toLowerCase()}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}${it.custom_terms.trim() ? ' · custom terms' : ''}` }}
+      collapse={{ minimized, toggle, summary: beatSummary(it.beat_title, it.license_name.toLowerCase(), files, it.files.some((f) => f.status === 'ready' && f.kind === 'artwork'), !!it.custom_terms.trim()) }}
       aside={
         <span className="t-small text-dim">
           {it.license_name.toLowerCase()} · v{it.license_version}

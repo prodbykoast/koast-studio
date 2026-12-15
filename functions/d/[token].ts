@@ -2,7 +2,7 @@
 // and its access isn't revoked; any other state gets the same "link not active" page (404), so an unpaid
 // or replaced link reveals nothing.
 import type { Env } from '../_lib/env'
-import { canDownload, itemsOf, readyFiles, saleByToken } from '../_lib/sales'
+import { canDownload, coversFor, isDeliverable, itemsOf, readyFiles, saleByToken } from '../_lib/sales'
 import { downloadPage, inactivePage, unavailablePage } from '../_lib/sales-render'
 
 const PRIVATE_HEADERS = {
@@ -26,7 +26,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, params }) => {
   if (!canDownload(sale)) return new Response(inactivePage(), { status: 404, headers: PRIVATE_HEADERS })
   try {
     const [items, files] = await Promise.all([itemsOf(env.DB, sale), readyFiles(env.DB, sale.id)])
-    return new Response(downloadPage(sale, items, files, token), { status: 200, headers: PRIVATE_HEADERS })
+    // artwork is the beat's cover (shown by its scoped image address), not one of the files
+    const covers = await coversFor(env.DELIVERY_LINK_SECRET, sale, items, files)
+    return new Response(downloadPage(sale, items, files.filter(isDeliverable), token, covers), { status: 200, headers: PRIVATE_HEADERS })
   } catch {
     return new Response(unavailablePage(), { status: 503, headers: PRIVATE_HEADERS })
   }

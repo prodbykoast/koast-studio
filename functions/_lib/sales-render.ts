@@ -3,7 +3,7 @@
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
 import { textPdf, type PdfLine } from './pdf'
 import type { FileRow, ItemRow, SaleRow } from './sales'
-import { canPreview, longDate, methodLabel, money, orderFor } from './sales'
+import { longDate, methodLabel, money, orderFor } from './sales'
 
 const BLACK = '#000000'
 const INK = '#060606'
@@ -125,11 +125,15 @@ export function emailButton(href: string, text: string): string {
 </tr></table>`
 }
 
-export function deliveryEmail({ sale, items, url, origin, fileCount }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number }) {
+/** fileCount: deliverable files (artwork excluded). covers: beat id -> absolute cover image address (scoped, image only). */
+export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {} }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; covers?: Record<string, string> }) {
   const order = orderFor(sale)
   const many = items.length > 1
   // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
-  const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · your files are ready`
+  // license only (no files; cover art doesn't count): say what they actually get
+  const licOnly = fileCount === 0
+  const ready = licOnly ? (many ? 'your licenses are ready' : 'your license is ready') : 'your files are ready'
+  const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · ${ready}`
   const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
   const date = longDate(sale.paid_at ?? sale.created_at)
   const intro = many
@@ -174,6 +178,20 @@ export function deliveryEmail({ sale, items, url, origin, fileCount }: { sale: S
     )
     .join('')
 
+  // the beat title + license, with its cover art beside it when there is one. The image has a fixed size and alt text,
+  // so with images blocked the row keeps its shape and still reads (the title is real text, not part of the image).
+  // The image sits outside the Gmail blend layers (ink), which would otherwise invert the picture.
+  const titleText = (it: ItemRow) => `<p class="tx" style="margin:0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
+<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>`
+  const heading = (it: ItemRow) => {
+    const cover = covers[it.id]
+    if (!cover) return `<div style="margin:10px 0 0;">${ink(titleText(it))}</div>`
+    return `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 0;${lock(BLACK)}"><tr>
+<td width="72" valign="middle" bgcolor="${LINE}" style="width:72px;height:72px;padding:0;border-radius:6px;${lock(LINE)}"><img src="${esc(cover)}" width="72" height="72" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:72px;height:72px;border:0;border-radius:6px;object-fit:cover;${t(10, DIM, 'line-height:14px;')}"></td>
+<td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 16px;${lock(BLACK)}">${ink(titleText(it))}</td>
+</tr></table>`
+  }
+
   const licenses = items
     .map((it, i) => {
       const custom = it.custom_terms.trim()
@@ -182,17 +200,16 @@ export function deliveryEmail({ sale, items, url, origin, fileCount }: { sale: S
 <p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</p>`
         : ''
       return `${rule}
-<tr><td ${cell('32px 0')}>${ink(`${label(many ? `license ${i + 1} of ${items.length}` : 'license')}
-<p class="tx" style="margin:10px 0 0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
-<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>
-<p class="mu" style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</p>
+<tr><td ${cell('32px 0')}>${ink(label(many ? `license ${i + 1} of ${items.length}` : 'license'))}
+${heading(it)}
+${ink(`<p class="mu" style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</p>
 ${custom}
 <p class="dm" style="margin:22px 0 0;${t(12, DIM, 'line-height:18px;')}">download license&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'txt')}`, '.txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'pdf')}`, '.pdf')}</p>`)}</td></tr>`
     })
     .join('\n')
 
   // no files at all (a license-only send): the button opens the page with the license downloads
-  const cta = fileCount === 0 ? (many ? 'download your licenses' : 'download your license') : 'download your files'
+  const cta = licOnly ? (many ? 'download your licenses' : 'download your license') : 'download your files'
   const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
@@ -222,7 +239,7 @@ u + .body .gd{background:${BLACK};mix-blend-mode:difference}
 <table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;${lock(BLACK)}">
 <tr><td ${cell('0 0 40px')}><a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="120" height="52" alt="koast" style="display:block;width:120px;height:52px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a></td></tr>
 <tr><td ${cell('0 0 32px')}>${ink(`${label(`receipt · ${order}`)}
-<h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">your files are ready.</h1>
+<h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">${ready}.</h1>
 <p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
 ${emailButton(url, cta)}
 ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
@@ -241,7 +258,7 @@ ${rule}
   const text = [
     `RECEIPT · ${order}`,
     '',
-    'your files are ready.',
+    `${ready}.`,
     intro.replace(/[“”]/g, '"'),
     '',
     `${cta}: ${url}`,
@@ -289,9 +306,11 @@ h1{margin:14px 0 0;font-size:clamp(2.6rem,9vw,4.5rem);line-height:.95;font-weigh
 .beat-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding-bottom:14px;border-bottom:1px solid ${LINE}}
 h2{margin:0;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
 .tier{font-size:14px;color:${MUTE}}
-.beat-title{display:flex;align-items:center;gap:14px;min-width:0}
-.art{flex:none;display:block;width:64px;height:64px;overflow:hidden;border-radius:6px;background:${LINE}}
-.art img{display:block;width:100%;height:100%;object-fit:cover}
+.beat-head.has-cover{flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:18px;padding-bottom:18px}
+.beat-name{display:grid;gap:4px;min-width:0}
+.cover{flex:none;display:block;width:88px;height:88px;overflow:hidden;border-radius:8px;background:${LINE}}
+.cover img{display:block;width:100%;height:100%;object-fit:cover}
+@media (min-width:560px){.cover{width:112px;height:112px}.beat-head.has-cover{gap:22px}}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
 .fname{display:block;font-size:15px;overflow-wrap:anywhere}
@@ -338,7 +357,8 @@ ${body}
 </html>`
 }
 
-export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], token: string): string {
+/** files: the deliverable files only (artwork excluded). covers: beat id -> its scoped /cover/... image address. */
+export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], token: string, covers: Record<string, string> = {}): string {
   const order = orderFor(sale)
   const ids = new Set(items.map((i) => i.id))
   const beats = items
@@ -352,17 +372,17 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
             )
             .join('')}</ul>`
         : '' // files are optional: a beat with none is delivered as its license only (below)
-      // the beat's artwork as a thumbnail, through the same token checks as its download. A fixed, tinted square:
-      // while loading or if the image fails it stays an empty tile (no broken-image icon, nothing moves)
-      const art = mine.filter((f) => canPreview(f)).at(-1)
-      const thumb = art
-        ? `<span class="art"><img src="/d/${esc(token)}/${esc(art.id)}?view=1" width="64" height="64" alt="artwork for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
+      // the beat's cover art: display only, through its scoped image address. A fixed, tinted square: while loading
+      // or if the image fails it stays a tidy empty tile (no broken-image icon, nothing moves)
+      const cover = covers[it.id]
+      const thumb = cover
+        ? `<span class="cover"><img src="${esc(cover)}" width="112" height="112" alt="cover art for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
         : ''
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><p class="cnote">${esc(CUSTOM_NOTE)}</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
-<div class="beat-head">${thumb ? `<div class="beat-title">${thumb}<h2>${esc(it.beat_title)}</h2></div>` : `<h2>${esc(it.beat_title)}</h2>`}<span class="tier">${esc(it.license_name)} license</span></div>
+${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div>`}
 ${list}
 <div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
 <div class="lic-dl"><span>download license</span>${dl('txt')}${dl('pdf')}</div></div>

@@ -5,6 +5,7 @@
     "/media/*",
     "/beats/*",
     "/d/*",
+    "/cover/*",
     "/sitemap.xml"
   ],
   "exclude": []

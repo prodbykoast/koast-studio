@@ -7,7 +7,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 
 - **New sale**: customer name + email, then **one or more beats** (add / remove). Each beat has a title, optional BeatStars id,
   its own license (lease / unlimited / exclusive / sync / custom), optional custom terms (shown word for word) and three drop
-  slots: **MP3**, **STEMS** (zip), **Artwork** (jpg / png). **Every slot is optional.** Drag a file onto a slot or tap it to browse. Then the order
+  slots: **MP3**, **STEMS** (zip), **Cover art** (jpg / png, display only). **Every slot is optional.** Drag a file onto a slot or tap it to browse. Then the order
   total, payment method (Stripe, Apple Pay, Zelle, Venmo, Other, Free; **Other needs a short label**, e.g. "Service", max 40
   characters, shown wherever the method is) and private notes. Each beat's license text is filled in and **copied into the
   sale** at this moment. Editing a template later never changes a past sale. On a multi-beat order `{{amount}}` reads
@@ -20,17 +20,21 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   collide with `KST-`. Search finds `KST-123` (also `kst 123`), `K-` / `KS-` forms, or the bare 8-character code. No data is migrated.
 - **Files**: mp3, wav, zip (stems), jpg, png. Up to 2 GB each, uploaded in 32 MB parts straight into the private `DELIVERIES_BUCKET`.
   Extension allow-list + the file's first bytes must match its type (a renamed file is rejected and nothing is kept). A slot only
-  takes its type (MP3 slot: .mp3, STEMS: .zip, Artwork: .jpg / .png); dropping a new file on a filled slot replaces the old one.
-  **Artwork thumbnails**: a JPG / PNG in the artwork slot shows as a 48px thumbnail in the admin (instantly from the local
-  file while you pick / upload it, then from `GET /api/admin/sales/<id>/files/<fid>/preview`: admin cookie only, inline,
-  `private, no-store`, `nosniff`, CSP `sandbox`, not counted as a download), with "view" to open it full size. The download
-  page shows a 64px thumbnail per beat from `/d/<token>/<fid>?view=1` (same token checks as a download; image artwork only;
-  stops with revoke). A missing or undecodable image leaves an empty tile (no broken icon, nothing moves). Images over 20 MB
-  aren't previewed. **The email has no artwork**: the only image URL a mail client could load would carry the customer's
-  download token, and Gmail / Apple Mail / Outlook fetch images through their own proxies and cache them, so the token would
-  go to third parties on open and a copy of the art would outlive a revoke or the 1-year window.
-  No file is required: a sale goes out with any mix (MP3 only, stems only, artwork only...) and no confirm. A beat with **no
-  files at all** asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
+  takes its type (MP3 slot: .mp3, STEMS: .zip, Cover art: .jpg / .png); dropping a new file on a filled slot replaces the old one.
+  **Cover art is display only.** The artwork slot ("cover art", JPG / PNG) is the beat's cover: shown, never delivered.
+  It is not in the download page's file list, not counted as a file, and `/d/<token>/<fid>` refuses it (404). Admin: a 48px
+  thumbnail (instantly from the local file, then `GET /api/admin/sales/<id>/files/<fid>/preview`: admin cookie only, inline,
+  `private, no-store`, `nosniff`, CSP `sandbox`), with replace / remove; no view or download link. Download page: the cover
+  beside each beat title (88px phone, 112px desktop). Email: a 72px cover beside the beat title, fixed size with alt text
+  ("cover art: <beat>"), so it reads the same with images blocked. Both load it from a **scoped cover address**
+  `/cover/<fid>/<sig>`, sig = HMAC(`DELIVERY_LINK_SECRET`, sale + file + link version): it serves that one image only, inline
+  (CORP cross-origin so mail clients can show it), never counted as a download; it isn't a download token and can't name
+  another file or sale; it dies on revoke, on a new link, or when the artwork is removed or replaced. **Not resized**: Pages
+  Functions here have no image transform, so the stored file (max 20 MB) is served as is. Mail clients' image proxies
+  (Gmail, Apple Mail privacy) may fetch and cache the cover when the email is opened, so a cached copy of the cover (only
+  the cover) can outlive a revoke. A missing or broken image leaves an empty tile; no artwork means no cover.
+  No file is required: a sale goes out with any mix (MP3 only, stems only...) and no confirm. A beat with **no
+  files at all** (cover art alone counts as none) asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
   `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download your
   license" and opens the page, which shows that beat's license and its .txt / .pdf downloads, with no empty file list.
 - **Get paid**

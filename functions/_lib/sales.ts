@@ -380,7 +380,11 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
     .bind(nowIso(), sale.id)
     .first<{ email_attempts: number }>()
   const n = attempt?.email_attempts ?? sale.email_attempts + 1
-  const mail = deliveryEmail({ sale, items: await itemsOf(db, sale), url, origin, fileCount: (await readyFiles(db, sale.id)).length })
+  const [items, files] = await Promise.all([itemsOf(db, sale), readyFiles(db, sale.id)])
+  // re-read: currentToken may have just made the link (new version), and the cover address is tied to it
+  const live = (await getSale(db, sale.id)) ?? sale
+  const covers = Object.fromEntries(Object.entries(await coversFor(env.DELIVERY_LINK_SECRET, live, items, files)).map(([k, v]) => [k, origin + v]))
+  const mail = deliveryEmail({ sale, items, url, origin, fileCount: files.filter(isDeliverable).length, covers })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {
@@ -483,6 +487,39 @@ export function cleanTerms(v: unknown): string {
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
     .replace(/[ \t]+$/gm, '')
     .replace(/^\n+|\n+$/g, '')
+}
+
+/**
+ * Artwork is a cover: shown next to the beat (admin, download page, email), never delivered as a file. Only the
+ * other slots (mp3 / stems / older loose files) count as files, are listed for download or can be downloaded.
+ */
+export const isDeliverable = (f: Pick<FileRow, 'kind'>) => f.kind !== 'artwork'
+
+/* ---- cover images: a scoped, image-only address per artwork file ----
+ * /cover/<fileId>/<sig>, sig = HMAC(DELIVERY_LINK_SECRET, "koast-cover:" + sale id + file id + link version).
+ * It only ever serves that one artwork file, inline. It isn't a download token (different route, different
+ * HMAC input, and /d only takes a token whose hash is on the sale), it can't name another file or sale, and it
+ * stops working when the sale's access is revoked, its link is replaced (new version) or the artwork is removed. */
+export const COVER_RE = /^[A-Za-z0-9_-]{43}$/
+export async function coverSig(secret: string, sale: Pick<SaleRow, 'id' | 'token_version'>, fileId: string): Promise<string> {
+  return b64url(await hmacBytes(secret, `koast-cover:${sale.id}:${fileId}:${sale.token_version}`))
+}
+/** Constant-time string compare (both are base64url of the same length when valid). */
+export function sameString(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let d = 0
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return d === 0
+}
+/** Each beat's cover (its latest ready image artwork), as a site-relative /cover/... path. Empty without a secret. */
+export async function coversFor(secret: string | undefined, sale: SaleRow, items: ItemRow[], files: FileRow[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (!secret || !canDownload(sale)) return out
+  for (const { item, files: mine } of groupFiles(items, files)) {
+    const art = mine.filter((f) => canPreview(f)).at(-1)
+    if (art) out[item.id] = `/cover/${art.id}/${await coverSig(secret, sale, art.id)}`
+  }
+  return out
 }
 
 /** Artwork shown as a thumbnail (admin + download page): a ready artwork file of an image type the slot takes. */

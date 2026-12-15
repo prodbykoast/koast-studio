@@ -295,7 +295,11 @@ describe('direct sales', () => {
     assert.equal(page.headers.get('cache-control'), 'private, no-store')
     assert.match(page.headers.get('x-robots-tag'), /noindex/)
     const html = await page.text()
-    for (const s of ['Free Beat.mp3', 'Free Beat.wav', 'cover.png', 'LEASE LICENSE']) assert.ok(html.includes(s), s)
+    for (const s of ['Free Beat.mp3', 'Free Beat.wav', 'LEASE LICENSE']) assert.ok(html.includes(s), s)
+    // the png is the beat's cover: shown, never listed or downloadable
+    assert.ok(!html.includes('cover.png'), 'artwork is not in the file list')
+    assert.match(html, /<span class="cover"><img src="\/cover\/f_[0-9a-f]{24}\/[A-Za-z0-9_-]{43}"/)
+    assert.equal((await fetch(`${freeLink}/${paid.data.files.find((f) => f.filename === 'cover.png').id}`)).status, 404, 'artwork download refused')
 
     const fileId = html.match(/href="\/d\/[^/]+\/(f_[0-9a-f]{24})"/)[1]
     const files = paid.data.files
@@ -723,6 +727,13 @@ describe('direct sales', () => {
     assert.ok(html.includes('u + .body .gs{background:#000000;mix-blend-mode:screen}'))
     assert.ok(html.includes('u + .body .gd{background:#000000;mix-blend-mode:difference}'))
     assert.ok(html.includes('<div class="gs"><div class="gd">'))
+    // the beat's cover art: a scoped image address, fixed size, alt text, outside the blend layers
+    const cover = html.match(/<td width="72"[^>]*><img src="([^"]+)" width="72" height="72" alt="cover art: Free Beat"/)
+    assert.ok(cover, 'cover art beside the beat')
+    assert.match(cover[1], new RegExp(`^${site.base}/cover/f_[0-9a-f]{24}/[A-Za-z0-9_-]{43}$`))
+    const layers = html.match(/<div class="gd">[\s\S]*?<\/div><\/div>/g)
+    assert.ok(layers.some((x) => x.includes('Free Beat')) && layers.every((x) => !x.includes('/cover/')), 'cover is not inside the Gmail blend layers')
+    assert.ok(text.includes('Free Beat') && !text.includes('/cover/'), 'plain text has no image address')
     // layer 6: the logo is the opaque email logo, never the white-on-transparent site logo
     assert.ok(html.includes(`src="${site.base}/assets/email-logo.png" width="120" height="52"`))
     assert.ok(!html.includes('koast.studio-logo.png'))
@@ -760,7 +771,8 @@ describe('direct sales', () => {
   test('download page states: ready, unpaid, revoked / refunded, invalid', async () => {
     const ready = await fetchText(freeLink)
     assert.equal(ready.status, 200)
-    for (const s of ['your files.', 'Free Beat.mp3', 'Free Beat.wav', 'cover.png', 'MP3 · 4 KB', 'download license', '/license.txt"', '/license.pdf"', 'Lease license']) assert.ok(ready.text.includes(s), s)
+    assert.ok(!ready.text.includes('cover.png'), 'artwork is the cover, not a listed file')
+    for (const s of ['your files.', 'Free Beat.mp3', 'Free Beat.wav', 'MP3 · 4 KB', 'download license', '/license.txt"', '/license.pdf"', 'Lease license']) assert.ok(ready.text.includes(s), s)
     assert.ok(!ready.text.includes('<table'), 'no admin-style tables')
     // the file list, then the license, then its downloads
     const i = (s) => ready.text.indexOf(s)
@@ -969,11 +981,23 @@ describe('direct sales', () => {
     assert.equal((mp3Only.page.text.match(/class="fname"/g) ?? []).length, 1)
     assert.ok(mp3Only.mail.body.html.includes('download your files</a>'))
     // each slot works alone
-    for (const [slot, file, buf] of [['stems', 'only stems.zip', zip(1500)], ['artwork', 'only art.png', png()]]) {
-      const r = await send(`${slot}only`, [[slot, file, buf]])
-      assert.ok(r.page.text.includes(file), file)
-      assert.equal((r.page.text.match(/class="fname"/g) ?? []).length, 1)
-    }
+    const stemsOnly = await send('stemsonly', [['stems', 'only stems.zip', zip(1500)]])
+    assert.ok(stemsOnly.page.text.includes('only stems.zip'))
+    assert.equal((stemsOnly.page.text.match(/class="fname"/g) ?? []).length, 1)
+    // artwork alone is not a file: it asks like an empty send, then goes out license-only with the cover shown
+    const artOnly = (await newSale({ customer_name: 'artonly', customer_email: 'artonly@example.com', beat_title: 'Art Only' })).data
+    assert.equal((await upload(artOnly.sale.id, 'only art.png', png(), { item_id: artOnly.items[0].id, slot: 'artwork' })).status, 200)
+    const artAsk = await api(`/api/admin/sales/${artOnly.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
+    assert.equal(artAsk.status, 409)
+    assert.equal(artAsk.data.code, 'no_files')
+    assert.equal((await api(`/api/admin/sales/${artOnly.sale.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })).status, 200)
+    const [artMail] = emailsTo('artonly@example.com')
+    assert.equal(artMail.body.subject, '"Art Only" · your license is ready')
+    assert.ok(artMail.body.html.includes('>download your license</a>') && artMail.body.html.includes('>your license is ready.</h1>'))
+    assert.ok(artMail.body.html.includes('alt="cover art: Art Only"'), 'cover still shown in the email')
+    const artPage = await fetchText(linkFrom(artMail))
+    assert.ok(!artPage.text.includes('class="fname"') && !artPage.text.includes('only art.png'), 'no file rows')
+    assert.ok(artPage.text.includes('<h1>your license.</h1>') && artPage.text.includes('alt="cover art for Art Only"'))
     // none: a 409 asks first (nothing sent, nothing changed); confirmed, it goes out license-only with working links
     const bare = (await newSale({ customer_name: 'nofiles', customer_email: 'nofiles@example.com', beat_title: 'Bare Beat' })).data.sale
     const ask = await api(`/api/admin/sales/${bare.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
@@ -1013,7 +1037,7 @@ describe('direct sales', () => {
     assert.equal(link.data.sale.status, 'awaiting_payment')
   })
 
-  test('artwork thumbnails: admin-only preview route, download page thumbnail, never in the email', async () => {
+  test('artwork is a display-only cover: admin preview, scoped cover address on the page and in the email, never a download', async () => {
     const art = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png')) // a real, decodable PNG
     const title = 'Cover "Art" <&> Beat'
     const c = await newSale({ customer_name: 'Art Fan', customer_email: 'art@example.com', beat_title: title })
@@ -1048,40 +1072,63 @@ describe('direct sales', () => {
     assert.equal((await fetch(`${site.base}/api/admin/sales/${sale.id}/files/${audio.id}/preview`, { headers: { Cookie: cookie } })).status, 404)
     assert.equal((await fetch(`${site.base}/api/admin/sales/${sale.id}/files/f_nope/preview`, { headers: { Cookie: cookie } })).status, 404)
 
-    // paid: the download page shows the thumbnail through the customer's own link, escaped, with a quiet fallback
+    // paid: artwork is the beat's cover, shown through a scoped image-only address; never a listed or downloadable file
     assert.equal((await api(`/api/admin/sales/${sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
     const [m] = emailsTo('art@example.com')
     const link = linkFrom(m)
     const token = link.split('/d/')[1]
     const page = await fetchText(link)
     const esc = 'Cover &quot;Art&quot; &lt;&amp;&gt; Beat'
-    assert.ok(page.text.includes(`<span class="art"><img src="/d/${token}/${png.id}?view=1" width="64" height="64" alt="artwork for ${esc}" decoding="async" onerror="this.style.visibility='hidden'"></span>`))
+    const cov = page.text.match(/<span class="cover"><img src="(\/cover\/(f_[0-9a-f]{24})\/([A-Za-z0-9_-]{43}))" width="112" height="112" alt="cover art for ([^"]*)" decoding="async" onerror="this.style.visibility='hidden'"><\/span>/)
+    assert.ok(cov, 'cover on the page')
+    const [, coverPath, coverFile, sig, alt] = cov
+    assert.equal(coverFile, png.id)
+    assert.equal(alt, esc, 'alt is escaped')
     assert.ok(page.text.includes(`<h2>${esc}</h2>`))
-    assert.equal((page.text.match(/class="art"/g) ?? []).length, 1)
-    const view = await fetch(`${link}/${png.id}?view=1`)
+    assert.ok(!page.text.includes('cover.png') && !page.text.includes(`/d/${token}/${png.id}`), 'not in the file list')
+    assert.equal((page.text.match(/class="fname"/g) ?? []).length, 1, 'only the mp3 is a file')
+    assert.ok(page.text.includes('<h1>your files.</h1>'))
+    // the email shows the same cover (absolute), with alt text, and counts one file
+    assert.ok(m.body.html.includes(`<img src="${site.base}${coverPath}" width="72" height="72" alt="cover art: ${esc}"`))
+    assert.equal(m.body.subject, `"${title}" · your files are ready`)
+    // the cover: the exact image, inline, private, sandboxed, embeddable by mail clients, not counted as a download
+    const view = await fetch(site.base + coverPath)
     assert.equal(view.status, 200)
     assert.equal(view.headers.get('content-type'), 'image/png')
     assert.match(view.headers.get('content-disposition'), /^inline;/)
     assert.equal(view.headers.get('cache-control'), 'private, no-store')
     assert.equal(view.headers.get('content-security-policy'), "default-src 'none'; sandbox")
+    assert.equal(view.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(view.headers.get('cross-origin-resource-policy'), 'cross-origin')
     assert.ok(Buffer.from(await view.arrayBuffer()).equals(art))
-    assert.equal((await fetch(`${link}/${audio.id}?view=1`)).status, 404, 'only image artwork is shown inline')
+    assert.equal((await fetch(site.base + coverPath, { method: 'HEAD' })).status, 200)
+    // artwork can't be downloaded with the customer's link, inline or as an attachment
+    assert.equal((await fetch(`${link}/${png.id}`)).status, 404, 'artwork download refused')
+    assert.equal((await fetch(`${link}/${png.id}?view=1`)).status, 404, 'old inline route gone')
+    // the cover address is scoped: not another file, not another sale, not a download token, not tampered
+    assert.equal((await fetch(`${site.base}/cover/${audio.id}/${sig}`)).status, 404, 'same sig, the mp3')
+    const freeFiles = (await api(`/api/admin/sales/${freeSale.id}`)).data.files
+    for (const f of freeFiles) assert.equal((await fetch(`${site.base}/cover/${f.id}/${sig}`)).status, 404, `another sale's ${f.filename}`)
+    assert.equal((await fetch(`${site.base}/d/${sig}`)).status, 404, 'not a download token')
+    assert.equal((await fetch(`${site.base}/d/${sig}/${audio.id}`)).status, 404)
+    assert.equal((await fetch(`${site.base}/d/${sig}/license.txt`)).status, 404)
+    assert.equal((await fetch(`${site.base}/cover/${png.id}/${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`)).status, 404, 'tampered')
+    assert.equal((await fetch(`${site.base}/cover/${png.id}/${token}`)).status, 404, 'the download token is not a cover sig')
+    assert.equal((await fetch(`${site.base}/cover/${png.id}/${sig}`, { method: 'POST' })).status, 405)
     const counts = (await api(`/api/admin/sales/${sale.id}`)).data.files
-    assert.deepEqual(counts.map((f) => f.downloads), [0, 0], 'previews are not downloads')
-    // the normal download is unchanged (an attachment, counted)
-    const dl = await fetch(`${link}/${png.id}`)
-    assert.match(dl.headers.get('content-disposition'), /^attachment;/)
-    await dl.arrayBuffer()
+    assert.deepEqual(counts.map((f) => f.downloads), [0, 0], 'covers and refusals are not downloads')
 
-    // the email carries no artwork: only the logo image, and no file or ?view= url
-    const imgs = m.body.html.match(/<img\b[^>]*>/g)
-    assert.equal(imgs.length, 1)
-    assert.ok(imgs[0].includes('email-logo.png'))
-    assert.ok(!m.body.html.includes(png.id) && !m.body.html.includes('?view='))
-
-    // revoked: the thumbnail goes with the downloads
+    // a new link (replaced) retires the old cover address; the new page carries a new one that works
+    const nl = await api(`/api/admin/sales/${sale.id}/new-link`, { method: 'POST', body: {} })
+    assert.equal(nl.status, 200)
+    assert.equal((await fetch(site.base + coverPath)).status, 404, 'old cover address dead after a new link')
+    const page2 = await fetchText(nl.data.sale.download_url)
+    const coverPath2 = page2.text.match(/<span class="cover"><img src="([^"]+)"/)[1]
+    assert.notEqual(coverPath2, coverPath)
+    assert.equal((await fetch(site.base + coverPath2)).status, 200)
+    // revoked: the cover goes with the downloads; the admin preview stays (admin cookie)
     assert.equal((await api(`/api/admin/sales/${sale.id}/revoke`, { method: 'POST', body: {} })).status, 200)
-    assert.equal((await fetch(`${link}/${png.id}?view=1`)).status, 404)
+    assert.equal((await fetch(site.base + coverPath2)).status, 404)
     assert.equal((await fetch(site.base + png.preview_url, { headers: { Cookie: cookie } })).status, 200, 'the admin still sees it')
   })
 
@@ -1091,8 +1138,9 @@ describe('direct sales', () => {
     assert.equal((await upload(plain.sale.id, 'p.mp3', mp3(), { item_id: plain.items[0].id, slot: 'mp3' })).status, 200)
     assert.equal((await api(`/api/admin/sales/${plain.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
     const page = await fetchText(linkFrom(emailsTo('noart@example.com')[0]))
-    assert.ok(!page.text.includes('class="art"') && !page.text.includes('?view='))
+    assert.ok(!page.text.includes('class="cover"') && !page.text.includes('/cover/'))
     assert.ok(page.text.includes('<h2>Plain</h2>'))
+    assert.ok(!emailsTo('noart@example.com')[0].body.html.includes('cover art'), 'no cover in the email either')
     // stored object gone: the preview answers 404 (the UI then shows an empty tile), never a 500
     const gone = (await newSale({ customer_name: 'Gone Art', customer_email: 'gone@example.com', beat_title: 'Gone' })).data
     const g = await upload(gone.sale.id, 'gone.png', png(), { item_id: gone.items[0].id, slot: 'artwork' })
@@ -1101,7 +1149,7 @@ describe('direct sales', () => {
     assert.equal((await fetch(site.base + url, { headers: { Cookie: cookie } })).status, 404)
   })
 
-  test('admin sales screen shows the artwork thumbnail (real browser), with a clean fallback', async (t) => {
+  test('admin sales screen shows the cover art thumbnail (real browser), with a clean fallback', async (t) => {
     let chromium
     try {
       chromium = createRequire(import.meta.url)('playwright').chromium
@@ -1114,6 +1162,7 @@ describe('direct sales', () => {
     await upload(ok.sale.id, 'thumb.mp3', mp3(), { item_id: ok.items[0].id, slot: 'mp3' })
     // a .png whose bytes pass the type check but don't decode: the browser can't draw it
     const broken = (await newSale({ customer_name: 'Thumb Broken', customer_email: 'thumbbad@example.com', beat_title: 'Broken Beat' })).data
+    let paidCover = null
     await upload(broken.sale.id, 'bad.png', png(), { item_id: broken.items[0].id, slot: 'artwork' })
 
     const browser = await chromium.launch()
@@ -1140,12 +1189,13 @@ describe('direct sales', () => {
         })
         assert.deepEqual([info.w, info.h], [48, 48], label)
         assert.ok(info.natural > 0, 'the image decoded')
-        assert.equal(info.alt, 'artwork for Thumb Beat')
+        assert.equal(info.alt, 'cover art for Thumb Beat')
         assert.match(info.src, /^\/api\/admin\/sales\/s_[0-9a-f]{24}\/files\/f_[0-9a-f]{24}\/preview$/)
         assert.equal(info.fit, 'cover')
         assert.equal(await pg.locator('.sale-thumb').count(), 1, 'only the artwork slot has a thumbnail')
         assert.ok(await pg.getByText('thumb.png', { exact: true }).isVisible(), 'filename still shown')
-        assert.ok(await pg.getByRole('link', { name: 'view thumb.png full size' }).isVisible())
+        assert.equal(await pg.getByRole('link', { name: /view .* full size/ }).count(), 0, 'no view / download treatment for the cover')
+        assert.ok(await pg.getByText('cover art', { exact: true }).first().isVisible(), 'the slot is labelled cover art')
         assert.ok(await pg.getByRole('button', { name: 'remove thumb.png' }).isVisible())
         if (shotDir) await pg.screenshot({ path: join(shotDir, `admin-artwork-${label}.png`), fullPage: true })
 
@@ -1167,6 +1217,38 @@ describe('direct sales', () => {
         // clearing it revokes the url and the thumbnail goes away
         await pg.getByRole('button', { name: 'remove local.png' }).click()
         assert.equal(await pg.locator('.sale-thumb').count(), 0)
+
+        // the customer's side: cover beside the title on the download page, and in the receipt email
+        if (!paidCover) {
+          paidCover = (await newSale({ customer_name: 'Cover Fan', customer_email: 'coverfan@example.com', beat_title: 'Cover Beat' })).data
+          await upload(paidCover.sale.id, 'cover.png', art, { item_id: paidCover.items[0].id, slot: 'artwork' })
+          await upload(paidCover.sale.id, 'Cover Beat.mp3', mp3(), { item_id: paidCover.items[0].id, slot: 'mp3' })
+          await upload(paidCover.sale.id, 'Cover Beat stems.zip', zip(3000), { item_id: paidCover.items[0].id, slot: 'stems' })
+          assert.equal((await api(`/api/admin/sales/${paidCover.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
+        }
+        const mail = emailsTo('coverfan@example.com')[0]
+        await pg.goto(linkFrom(mail))
+        const img = pg.locator('.cover img')
+        await img.waitFor()
+        await pg.waitForFunction(() => document.querySelector('.cover img')?.complete)
+        const cv = await img.evaluate((el) => ({ natural: el.naturalWidth, w: el.getBoundingClientRect().width, alt: el.alt }))
+        assert.ok(cv.natural > 0, 'cover decoded on the page')
+        assert.equal(cv.w, label === 'phone' ? 88 : 112)
+        assert.equal(cv.alt, 'cover art for Cover Beat')
+        assert.equal(await pg.locator('a[download]', { hasText: 'download' }).count(), 2, 'mp3 + stems only; the cover is not a download')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `download-cover-${label}.png`), fullPage: true })
+        await pg.setContent(mail.body.html, { waitUntil: 'load' })
+        const em = await pg.locator('img[alt="cover art: Cover Beat"]').evaluate((el) => el.naturalWidth)
+        assert.ok(em > 0, 'cover decoded in the email')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `email-cover-${label}.png`), fullPage: true })
+        // images blocked: alt text, the fixed 72px tile, and the title as real text keep the row readable
+        await pg.route('**/*.png', (r) => r.abort())
+        await pg.route('**/cover/**', (r) => r.abort())
+        await pg.setContent(mail.body.html, { waitUntil: 'load' })
+        const blocked = await pg.locator('img[alt="cover art: Cover Beat"]').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height, el.naturalWidth] })
+        assert.deepEqual(blocked, [72, 72, 0])
+        assert.ok(await pg.getByText('Cover Beat', { exact: true }).first().isVisible())
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `email-cover-blocked-${label}.png`), fullPage: true })
         await ctx.close()
       }
     } finally {
@@ -1327,7 +1409,7 @@ describe('direct sales', () => {
   test('admin UI marks no slot as required', async () => {
     const src = readFileSync(join(ROOT, 'src', 'admin', 'Sales.tsx'), 'utf8')
     assert.ok(!/optional:\s*true/.test(src), 'no slot is singled out as the optional one')
-    assert.ok(src.includes(`{!name && <span className="t-small text-dim">optional</span>}`), 'every empty slot reads "optional"')
+    assert.ok(src.includes(`{!name && <span className="t-small text-dim">{slot === 'artwork' ? 'display only' : 'optional'}</span>}`), 'every empty file slot reads "optional", the cover "display only"')
     assert.ok(!src.includes('add files to every beat first'))
     assert.ok(!/disabled=\{!!busy \|\| !(allReady|ready)\}/.test(src), 'send buttons are not blocked on files')
   })
@@ -1382,7 +1464,8 @@ describe('direct sales', () => {
     assert.ok(m.body.text.includes(`RECEIPT · KS-${code}`))
     const page = await fetchText(linkFrom(m))
     assert.equal(page.status, 200)
-    for (const t of [`order KS-${code}`, 'vintage.mp3', 'vintage.png', '<h2>Vintage</h2>']) assert.ok(page.text.includes(t), t)
+    for (const t of [`order KS-${code}`, 'vintage.mp3', '<h2>Vintage</h2>', 'alt="cover art for Vintage"']) assert.ok(page.text.includes(t), t)
+    assert.ok(!page.text.includes('vintage.png'), 'the older sale shows its artwork as the cover, not a file')
     const lic = await fetch(`${linkFrom(m)}/license.txt`)
     assert.match(lic.headers.get('content-disposition'), new RegExp(`koast-license-KS-${code}-vintage\\.txt`))
     assert.deepEqual((await api(`/api/admin/sales?q=KS-${code}`)).data.sales.map((x) => x.id), [s.id])
