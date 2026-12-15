@@ -1,6 +1,7 @@
 // Direct sales / beat delivery: shared server logic (admin API, Stripe webhook, download pages).
 // Docs: docs/direct-sales.md
 import { destination } from './contact'
+import { siteSocials } from './socials'
 import { localBase, sendResend } from './email'
 import type { Env } from './env'
 import { deliveryEmail } from './sales-render'
@@ -440,7 +441,8 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
   const covers = Object.fromEntries(Object.entries(await coversFor(env.DELIVERY_LINK_SECRET, live, items, files)).map(([k, v]) => [k, origin + v]))
   const deliverable = files.filter(isDeliverable)
   const fileCounts = Object.fromEntries(groupFiles(items, deliverable).map((g) => [g.item.id, g.files.length]))
-  const mail = deliveryEmail({ sale, items, url, origin, fileCount: deliverable.length, fileCounts, covers })
+  const socials = await siteSocials(db)
+  const mail = deliveryEmail({ sale, items, url, origin, fileCount: deliverable.length, fileCounts, covers, socials })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {

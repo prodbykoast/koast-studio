@@ -35,8 +35,8 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   the cover) can outlive a revoke. A missing or broken image leaves an empty tile; no artwork means no cover.
   No file is required: a sale goes out with any mix (MP3 only, stems only...) and no confirm. A beat with **no
   files at all** (cover art alone counts as none) asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
-  `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download your
-  license" and opens the page, which shows that beat's license and its .txt / .pdf downloads, with no empty file list.
+  `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download" and
+  opens the page, which shows that beat's terms and its pdf / txt buttons, with no empty file list.
 - **Get paid**
   - Manual / free: "mark paid · send files" (optional payment reference, e.g. the Zelle confirmation). Releases at once.
   - Stripe: "create stripe payment link" makes a one-use Stripe Payment Link (limit 1 completed payment). Copy, share sheet,
@@ -49,18 +49,46 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     has). Uploaded artwork is private (its `/cover/...` address works only for a paid sale) and is never sent to Stripe; with no
     catalog match the product has no image.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
-  subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only),
-  black, receipt-style (order, each beat + tier, amount + method, date), one button reading "download" (the site's white pill: same values as `.btn-solid`; the plain-text part keeps "download your files: <link>"), a one-line next step, then per beat
-  a short block: cover, title + license, custom terms (word for word up to 600 characters; longer ones are cut and point to the
-  full license) and a pointer to the **full license (.txt / .pdf)**. **The full license text is not in the email** and is not
-  attached (attachments hurt deliverability and a copy in the inbox can't be corrected); it lives on the download page and in
-  the .txt / .pdf. License-only sends say "your license is ready" / "download your license". The button opens `/d/<token>`: files grouped by beat, then each beat's
-  license **collapsed**: a one-line summary (name, its qualifier, "includes custom terms"), the details stacked one per row,
-  the .pdf / .txt download buttons, and "read the full license" (a `<details>`, closed by default) for the full text and custom
-  terms. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
-  indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
-  request from the stored copy, behind the same token checks. The PDF is a small built-in writer (`functions/_lib/pdf.ts`, no
-  dependency).
+  subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only).
+  Black, top to bottom, same order in the HTML and the plain text:
+  1. headline ("your files are ready." / "your license is ready."; no receipt / order header) and one line ("thanks Ann.
+     "Gold Coast" is ready to download." / "thanks Ann. it covers "Gold Coast".");
+  2. one primary button reading "download" (the site's white pill, same values as `.btn-solid`; plain text: `download: <link>`),
+     and one retention line ("the link works for 1 year from purchase. after that, reply and we'll re-send it. keep it private.");
+  3. the details: the item(s) first (each beat + tier; " · no files" only on a bare beat in a mixed sale), the order number on
+     the very next line, then amount + method, then date;
+  4. the license block: per beat a cover, title + tier, custom terms (word for word up to 600 characters; longer ones are cut
+     with "(continued in the full terms)"), and two small pills reading just **pdf** and **txt**;
+  5. footer: "questions? reply to this email.", the landing page's social icons, "koast · koast.studio".
+  **"license" appears at most twice** in each part (HTML visible text plus alt / aria / title, and the plain text, counted
+  case-insensitively, button labels included; licensee / licensor are different words): files sales use it once (the block
+  label), license-only sales twice (headline + label). Checked by tests in every sale shape.
+  **The full license text is not in the email** and is not attached (attachments hurt deliverability and a copy in the inbox
+  can't be corrected); it lives on the download page and in the pdf / txt.
+- **Download page** (`/d/<token>`), same simplification: headline ("your files." / "your license." / "your licenses."), then
+  the item(s) (cover, title · tier) with the order on the very next line, then amount + method and date, no header. Then per
+  beat (a title only when the order has several): the file rows, then the terms **collapsed**: a one-line summary (name ·
+  qualifier · "custom terms"), Licensor and Licensee (order, date, beat and fee are already above, not repeated), **pdf** and
+  **txt** buttons, and "read the full terms" (a `<details>`, closed by default) for the full text and custom terms. Then the
+  retention line and the footer (the landing socials, "koast · koast.studio"). Same "license" rule: at most twice (the license
+  document inside "read the full terms" is the license itself, not page copy, so it is not counted).
+- **Downloads.** Files: `/d/<token>/<fileId>` (attachments, resumable, never cached, not indexed). Licenses: `/d/<token>/pdf`
+  and `/d/<token>/txt` (beat 1), `/d/<token>/pdf-<n>` / `txt-<n>` (beat n). These are short names for the existing
+  `/d/<token>/license.pdf|txt` and `license-<n>.pdf|txt` (still served, so older emails keep working): same handler, same
+  token checks, same file name, same bytes. The txt is generated from the same stored license copy as the pdf (one source, no
+  second copy that could drift). The PDF is a small built-in writer (`functions/_lib/pdf.ts`, no dependency).
+- **Footer socials.** Both footers copy the landing page exactly: `functions/_lib/socials.ts` reads `contact.socials` the way
+  Home does (admin-saved content over the defaults, only entries with an address, in order), so an admin edit changes all three.
+  The page draws the same SVG marks as the site (`src/components/social-marks.ts`, now the one source for
+  `src/components/SocialIcons.tsx` too; Home's markup is byte-identical to before). The email uses hosted PNGs
+  (`public/assets/email-{instagram,tiktok,youtube}.png`, bone on opaque black so dark-mode inversion can't flip them, 48px
+  drawn at 24px, alt text = the network name), generated from the same marks by `scripts/make-email-icons.mjs` (rerun if a
+  mark changes); the plain text lists `instagram: <url>` etc.
+- **Tap / selection highlight (fixed).** The download page is standalone HTML, not the React site, and never set
+  `-webkit-tap-highlight-color`: on phones every button and "read the full terms" flashed the default blue rectangle
+  (computed `rgba(51,181,229,0.4)`), and selecting text showed default blue, including across the white pills. Now: transparent
+  tap highlight, `user-select:none` on the pills, bone `::selection`, a cream pressed state (`:active`, scale .97, off under
+  reduced motion), and the focus ring unchanged (2px bone outline on `:focus-visible`).
 - **License documents.** One page per license (every default type, single and multi-beat, with custom terms: checked by tests).
   The heading is the license's own title line ("UNLIMITED LICENSE (NON-EXCLUSIVE, WITH STEMS)"), then the beat, then the
   details, **one field per row, stacked** (label above value, no side-by-side columns), in this order: Order, Date, Licensor
@@ -74,9 +102,8 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   `functions/_lib/license-logo.ts` by `scripts/make-license-logo.py`; rerun it if the logo changes), keeps text selectable, wraps
   long values and never splits a table row or orphans a heading across pages. The .txt starts with a "koast" wordmark line, gives
   the same details one per line ("Order: KST-480"), wraps at 72 columns and has no HTML entities.
-- **License buttons.** On the download page each beat's license has two real pill buttons, "download license (.pdf)" and
-  "download license (.txt)" (44px tall, visible focus ring); in license-only sends they are the page's main actions. The email
-  shows the same two links as small pills under "full license (also on your download page)".
+- **License buttons.** pdf / txt pills on the page (44px tall, visible focus ring, `aria-label` "pdf: <beat>") and in the
+  email; in license-only sends they are the page's main actions.
 - **Licensor wording.** The default templates now say "Licensor: Koast." (was "Licensor: Koast (koast.studio)."). Templates
   already saved in the database are not changed; edit them in the admin if they still carry the old line.
 - **Email dark mode**: built to stay black even in Gmail iOS, which inverts colors. Layers (see the comment in
@@ -95,6 +122,41 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 - **History**: search by customer name, email, any beat title on the order, or order number (KST-, K-, KS- or the bare code).
 - **Exclusive**: a second live exclusive of the same beat (same BeatStars id, or same title) is flagged on creation and on the sale.
   After an exclusive is paid, the sale reminds you to take the beat down from BeatStars (not automatic).
+- **Shared Stripe account (Koast + MAKE WAVS)**: both sites use one Stripe account, so every account webhook event is
+  delivered to **both** endpoints: a MAKE WAVS purchase reaches `koast.studio/api/stripe/webhook`, and a Koast purchase
+  reaches the MAKE WAVS endpoint. Each side must ignore the other's events.
+  - **What marks a Koast object.** Everything Koast creates carries this metadata (`functions/_lib/stripe-owner.ts`):
+    - product, price, payment link: `app=koast`, `sale_id=s_<24 hex>`, `order=KST-###`
+    - payment intent (via `payment_intent_data[metadata]`): `app=koast`, `sale_id`, `order`
+    - checkout session: Stripe copies the payment link's metadata onto it, so `app=koast`, `sale_id`, `order`, and its
+      `payment_link` is a Koast link (`plink_...` stored on the sale)
+    - links made before the `app` tag carry `sale_id` + `order` only (no `app`); they are still Koast's.
+    - charges, refunds and disputes carry no checkout metadata of their own; they are Koast's when their `payment_intent`
+      is a Koast payment intent (it has `app=koast` / `sale_id` metadata, and Koast stores it on the sale when paid).
+  - **Koast's rule** (`owner()` in `functions/api/stripe/webhook.ts`), always after the signature check, before anything else:
+    - any event whose object's metadata names another app (`app` / `source` / `site` / `store` / `brand` / `platform` /
+      `shop` set to anything but `koast`): ignored.
+    - `checkout.session.completed` / `.async_payment_succeeded` / `.async_payment_failed`: Koast's only if its
+      `payment_link` is a stored Koast link, or its `metadata.sale_id` is a Koast sale (and, when it has a payment link,
+      that sale's link). Otherwise (no Koast identifiers): ignored.
+    - `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`: Koast's only if `payment_intent` is the one
+      stored on a Koast sale (or, for a refund, the charge's own `metadata.sale_id` is a Koast sale with no other payment
+      intent). Otherwise: ignored.
+    - any other event type: ignored.
+    - **Ignored** = HTTP 200 `{"received":true,"ignored":true}` (Stripe stops retrying), the event id recorded in
+      `stripe_events` with `outcome = "ignored: <why>"` (migration `0008_stripe_event_outcome.sql`, additive), one log
+      line, and nothing else: no sale change, no email, no error, no retry.
+  - **Required on the MAKE WAVS side (not done: this repo can't change it).** The MAKE WAVS webhook must, after its own
+    signature check, acknowledge with **200 and do nothing** for any Koast event:
+    - a checkout session or payment intent whose `metadata.app` is `koast`, or that has `metadata.sale_id` starting with
+      `s_` with `metadata.order` starting with `KST-` / `K-` / `KS-` (Koast links made before the `app` tag);
+    - a checkout session whose `payment_link` isn't one MAKE WAVS made;
+    - a charge / refund / dispute whose `payment_intent` isn't a MAKE WAVS payment intent (or whose payment intent has
+      `metadata.app = koast`).
+    No order changes, no fulfilment, no emails, no 4xx/5xx (an error makes Stripe retry and eventually disable the
+    endpoint). MAKE WAVS should also tag its own objects, e.g. `metadata.app = makewavs`, so Koast's foreign check
+    catches them by tag, not just by "no Koast sale". Until that change ships in the MAKE WAVS codebase, MAKE WAVS may
+    still act on Koast events.
 - **Stripe after the fact**: full refund -> `refunded`, chargeback opened -> `disputed` (downloads stop either way); chargeback won
   -> `paid` again. Partial refunds are logged and keep access.
 - **Admin login** is now rate limited: 5 wrong passwords per IP per 15 minutes (table `admin_login_failures`).
@@ -143,9 +205,14 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 | `migrations/0005_sale_items.sql` | `sale_items` (one row per beat), `sale_files.item_id` + `slot`, `sales.payment_label` (new table + new columns only) |
 | `functions/_lib/pdf.ts` | dependency-free PDF writer for the license download |
 | `functions/api/admin/sales/[[path]].ts` | admin API (behind the existing admin login: `functions/api/admin/_middleware.ts`) |
-| `functions/api/stripe/webhook.ts` | Stripe webhook (signature check, idempotency, conditional status changes) |
+| `functions/api/stripe/webhook.ts` | Stripe webhook (signature check, idempotency, ownership check for the shared account, conditional status changes) |
+| `functions/_lib/stripe-owner.ts` | the Koast metadata tag (`app=koast`) and the foreign-app check |
+| `migrations/0008_stripe_event_outcome.sql` | `stripe_events.outcome` (why an event was ignored; new nullable column only) |
 | `functions/d/[token].ts`, `functions/d/[token]/[file].ts` | customer download page + file downloads |
 | `functions/_lib/sales.ts`, `sales-render.ts`, `licenses.ts`, `email.ts` | shared logic, email + page HTML, license templates, Resend sender |
+| `functions/_lib/socials.ts` | the landing page's socials for the email + download page footers |
+| `src/components/social-marks.ts` | the social SVG marks, shared by `SocialIcons.tsx` and the download page |
+| `scripts/make-email-icons.mjs`, `public/assets/email-*.png` | the email footer icons (opaque PNGs rendered from the marks) |
 | `src/admin/Sales.tsx` | the sales tab |
 | `tests/sales.e2e.test.mjs` | end-to-end tests (local runtime, mocked Stripe / Resend) |
 
@@ -213,7 +280,7 @@ the account that owns the `koast-studio` Pages project.
    Any address on a verified domain can send, so `deliveries@koast.studio` needs nothing new. If it is **not** verified, Resend's
    DNS records must be added to koast.studio first: that's a DNS change and needs Cory's OK.
 
-6. **Stripe** (a Koast-only account, separate from MAKE WAVS):
+6. **Stripe** (the account is shared with MAKE WAVS: see "Shared Stripe account" above; the MAKE WAVS webhook must ignore Koast events):
    - Settings > Business: public business name "Koast", statement descriptor (e.g. `KOAST`), support email.
    - Settings > Branding: black / cream, Koast logo (shows on the payment page).
    - Settings > Payment methods: cards on; Apple Pay / Google Pay on (Payment Links show Apple Pay on Apple devices
@@ -223,6 +290,7 @@ the account that owns the `koast-studio` Pages project.
    - Developers > Webhooks > **Add endpoint**: URL `https://koast.studio/api/stripe/webhook`, events:
      `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
      `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`. Its signing secret -> `STRIPE_WEBHOOK_SECRET`.
+     MAKE WAVS events reach this endpoint too; Koast acks and ignores them (see "Shared Stripe account").
    - Do steps 4 + 6 in **test mode** first (test keys, test endpoint), run the smoke test, then repeat with live keys.
 
 7. **Deploy** (production branch, per `docs/admin-setup.md`), then smoke test:

@@ -1,6 +1,7 @@
 // GET/HEAD /d/<token>/<fileId>: streams one purchased file from the private DELIVERIES_BUCKET, as an attachment.
 // Artwork is never served here: it's a cover, shown through its own image-only address (/cover/..., see functions/cover).
-// GET/HEAD /d/<token>/license.txt|pdf (first beat), /d/<token>/license-<n>.txt|pdf (beat n): the license copy
+// GET/HEAD /d/<token>/license.txt|pdf (first beat), /d/<token>/license-<n>.txt|pdf (beat n), and the short forms
+// /d/<token>/pdf|txt, /d/<token>/pdf-<n>|txt-<n>: the license copy
 // stored on the sale, built on request (never stored, never public).
 // Checked on every request: the token must match a paid sale with access not revoked, and the file must belong
 // to that sale. Range requests are supported so big files (stems) can resume.
@@ -9,6 +10,9 @@ import { canDownload, isDeliverable, itemsOf, nowIso, saleByToken, type FileRow,
 import { licenseFilename, licensePdf, licenseText } from '../../_lib/sales-render'
 
 const LICENSE_RE = /^license(?:-(\d{1,2}))?\.(txt|pdf)$/
+// the short format addresses the email and the download page link to: /d/<token>/pdf, /txt (beat 1), /pdf-<n>, /txt-<n>.
+// Same file, same checks, same generator as license[-n].pdf|txt (formatPath in sales-render)
+const FORMAT_RE = /^(pdf|txt)(?:-(\d{1,2}))?$/
 
 async function license(db: D1Database, sale: SaleRow, m: RegExpMatchArray, head: boolean): Promise<Response> {
   const n = m[1] ? Number(m[1]) : 1
@@ -50,6 +54,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   const fileId = String(params.file ?? '')
   const lic = fileId.match(LICENSE_RE)
   if (lic) return license(env.DB, sale, lic, request.method === 'HEAD')
+  const fmt = fileId.match(FORMAT_RE)
+  if (fmt) return license(env.DB, sale, ['', fmt[2], fmt[1]] as unknown as RegExpMatchArray, request.method === 'HEAD')
   if (!/^f_[0-9a-f]{24}$/.test(fileId)) return NOT_FOUND()
   const file = await env.DB.prepare("SELECT * FROM sale_files WHERE id = ?1 AND sale_id = ?2 AND status = 'ready'").bind(fileId, sale.id).first<FileRow>()
   if (!file) return NOT_FOUND()

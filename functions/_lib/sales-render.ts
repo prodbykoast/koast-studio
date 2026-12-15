@@ -3,6 +3,7 @@
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
 import { textPdf, type PdfImage, type PdfLine } from './pdf'
 import { LOGO } from './license-logo'
+import { markSvg } from '../../src/components/social-marks'
 import type { FileRow, ItemRow, SaleRow } from './sales'
 import { feeText, hasAmount, longDate, orderFor, paidText } from './sales'
 
@@ -19,20 +20,20 @@ const SITE_FONT = `'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helv
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap'
 
 /** How custom terms relate to the license (matches the license copy: "If the custom terms below differ from this license, the custom terms win.") */
-export const CUSTOM_NOTE = 'these add to the license above. where they differ, these apply.'
+export const CUSTOM_NOTE = 'these add to the terms above. where they differ, these apply.'
 /** The same, sentence case, for the license documents. */
 export const CUSTOM_NOTE_DOC = 'These add to the license above. Where they differ, these apply.'
 
-export const RETENTION_NOTE = 'your files stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
-/** The retention note for what was actually sent: files, or (license-only) the license(s). */
-export function retentionNote(licOnly: boolean, many: boolean): string {
-  if (!licOnly) return RETENTION_NOTE
-  return many
-    ? 'your licenses stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
-    : 'your license stays available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send it.'
+/** How long the link works, for the email and the page (the same words whatever was sent). */
+export const RETENTION_NOTE = 'the link works for 1 year from purchase. after that, reply and we’ll re-send it. keep it private.'
+/** @deprecated kept for callers: the note no longer depends on what was sent. */
+export function retentionNote(_licOnly?: boolean, _many?: boolean): string {
+  void _licOnly
+  void _many
+  return RETENTION_NOTE
 }
-/** Marks a beat that went out with no files (cover art doesn't count): the same words on the page and in the email. */
-export const LICENSE_ONLY = 'license only'
+/** Marks a beat that went out with no files in a sale where other beats have files: the same words on the page and in the email. */
+export const NO_FILES = 'no files'
 
 export function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -54,6 +55,8 @@ export const paidLine = (s: SaleRow): string | null => paidText(s)
 
 /** Path of an item's license file, relative to the download link: license.txt, license-2.pdf, ... */
 export const licensePath = (index: number, ext: 'txt' | 'pdf') => `license${index === 0 ? '' : `-${index + 1}`}.${ext}`
+/** The short address of the same file (/d/<token>/pdf, /txt, /pdf-2 ...): what the email and the download page link to. */
+export const formatPath = (index: number, ext: 'txt' | 'pdf') => `${ext}${index === 0 ? '' : `-${index + 1}`}`
 
 /* ---------------- license files ---------------- */
 
@@ -247,13 +250,13 @@ export const BUTTON_BLEND_CSS = `u + .body .bm{background:${WHITE};mix-blend-mod
 u + .body .bdf{background:${BLACK};mix-blend-mode:difference}
 u + .body .bt{color:#f9f9f9!important}`
 
-/** The license downloads in the email: two smaller pills side by side (.pdf, .txt), on the black page. */
+/** The license downloads in the email: two smaller pills side by side, "pdf" and "txt", on the black page. */
 export function emailLicenseButtons(pdf: string, txt: string): string {
   const lock = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
   return `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0;${lock}"><tr>
-${pillCell(pdf, 'license (.pdf)', '11px 16px 12px', 13)}
+${pillCell(pdf, 'pdf', '11px 20px 12px', 13)}
 <td width="8" bgcolor="${BLACK}" style="width:8px;font-size:1px;line-height:1px;${lock}">&nbsp;</td>
-${pillCell(txt, 'license (.txt)', '11px 16px 12px', 13)}
+${pillCell(txt, 'txt', '11px 20px 12px', 13)}
 </tr></table>`
 }
 
@@ -263,12 +266,13 @@ function shortTerms(raw: string): string {
   const t = raw.trim()
   if (t.length <= EMAIL_TERMS_MAX) return t
   const cut = t.slice(0, EMAIL_TERMS_MAX).replace(/\s+\S*$/, '')
-  return `${cut}… (continued in your full license)`
+  return `${cut}… (continued in the full terms)`
 }
 
 /** fileCount: deliverable files (artwork excluded). covers: beat id -> absolute cover image address (scoped, image only). */
 /** fileCounts: beat id -> its deliverable file count (marks the beats that go out as their license only). */
-export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, covers = {} }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; covers?: Record<string, string> }) {
+/** socials: the landing page's social links (functions/_lib/socials.ts), drawn as hosted icons in the footer. */
+export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, covers = {}, socials = [] }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; covers?: Record<string, string>; socials?: { label: string; href: string }[] }) {
   const order = orderFor(sale)
   const many = items.length > 1
   // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
@@ -278,26 +282,22 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   const licOnly = fileCount === 0
   // a beat with no files of its own (license-only sale, or one beat of a mixed sale) says so wherever it is listed
   const bare = (it: ItemRow) => licOnly || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
-  const tag = (it: ItemRow) => (bare(it) ? ` · ${LICENSE_ONLY}` : '')
-  const retention = retentionNote(licOnly, many)
+  // a whole license-only send says so in the headline; in a mixed sale the beats without files are marked
+  const tag = (it: ItemRow) => (!licOnly && bare(it) ? ` · ${NO_FILES}` : '')
+  const retention = RETENTION_NOTE
   const ready = licOnly ? (many ? 'your licenses are ready' : 'your license is ready') : 'your files are ready'
   const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · ${ready}`
-  // short and scannable: what they got, the button, the next step. The full license lives on the download page
-  // (.txt / .pdf), not in the email body (and isn't attached: attachments hurt deliverability and go stale)
-  const intro = many
-    ? licOnly
-      ? `thanks ${first}. your licenses for ${items.length} beats are ready.`
-      : `thanks ${first}. your ${items.length} beats are ready to download, with their licenses.`
-    : licOnly
-      ? `thanks ${first}. your license for “${items[0].beat_title}” is ready.`
-      : `thanks ${first}. “${items[0].beat_title}” is ready to download, with your license.`
-  const next = licOnly
-    ? `next: open the page and save your license${many ? 's' : ''} (.txt or .pdf).`
-    : `next: open the page, download your files and save your license${many ? 's' : ''} (.txt or .pdf).`
+  // short and scannable: headline, one line, the button, the details, then the terms as pdf / txt. The word
+  // "license" appears at most twice in the whole email (the headline of a license-only send, and the terms label);
+  // the full text lives in the pdf / txt and on the download page, never in the body or as an attachment
+  const intro = licOnly
+    ? `thanks ${first}. it covers ${many ? `${items.length} beats` : `“${items[0].beat_title}”`}.`
+    : `thanks ${first}. ${many ? `your ${items.length} beats are` : `“${items[0].beat_title}” is`} ready to download.`
 
+  // the item(s) first, the order number on the very next line, then how it was paid and when (no receipt header)
   const summary: [string, string][] = [
-    ['Order', order],
     ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}${tag(it)}`]),
+    ['Order', order],
     ...paidRow(sale, 1),
     ['Date', date],
   ]
@@ -337,7 +337,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   // so with images blocked the row keeps its shape and still reads (the title is real text, not part of the image).
   // The image sits outside the Gmail blend layers (ink), which would otherwise invert the picture.
   const titleText = (it: ItemRow) => `<p class="tx" style="margin:0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
-<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license${esc(tag(it))}</p>`
+<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)}${esc(tag(it))}</p>`
   const heading = (it: ItemRow) => {
     const cover = covers[it.id]
     if (!cover) return `<div style="margin:10px 0 0;">${ink(titleText(it))}</div>`
@@ -347,7 +347,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
 </tr></table>`
   }
 
-  const licenses = items
+  const blocks = items
     .map((it, i) => {
       const terms = shortTerms(it.custom_terms)
       const custom = terms
@@ -355,19 +355,28 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
 <p class="dm" style="margin:0 0 6px;${t(11, DIM, 'line-height:16px;')}">${esc(CUSTOM_NOTE)}</p>
 <p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(terms)}</p>`
         : ''
-      return `${rule}
-<tr><td ${cell('32px 0')}>${ink(label(many ? `license ${i + 1} of ${items.length}` : 'license'))}
-${heading(it)}
-${ink(`${custom}
-<p class="dm" style="margin:${custom ? 22 : 16}px 0 0;${t(12, DIM, 'line-height:18px;')}">full license (also on your download page)</p>`)}
-${emailLicenseButtons(`${url}/${licensePath(i, 'pdf')}`, `${url}/${licensePath(i, 'txt')}`)}</td></tr>`
+      return `<div style="margin:${i ? 28 : 0}px 0 0;">${heading(it)}
+${custom ? ink(custom) : ''}
+${emailLicenseButtons(`${url}/${formatPath(i, 'pdf')}`, `${url}/${formatPath(i, 'txt')}`)}</div>`
     })
     .join('\n')
+  const licenses = `${rule}
+<tr><td ${cell('32px 0')}>${ink(label(many ? 'licenses' : 'license'))}
+${blocks}</td></tr>`
 
-  // no files at all (a license-only send): the button opens the page with the license downloads
-  // the button reads exactly "download"; the plain-text part keeps the longer line (what's behind the link)
+  // footer: the landing page's socials (same set, order and links) as hosted icons. Opaque bone-on-black PNGs
+  // (public/assets/email-<label>.png, scripts/make-email-icons.mjs): no inverting client can wash them out
+  const icons = socials.length
+    ? `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0 0;${lock(BLACK)}"><tr>${socials
+        .map(
+          (sc, i) =>
+            `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, DIM, 'line-height:24px;')}"></a></td>`,
+        )
+        .join('')}</tr></table>`
+    : ''
+
+  // the button reads exactly "download" (and so does its plain-text line)
   const cta = 'download'
-  const ctaText = licOnly ? (many ? 'download your licenses' : 'download your license') : 'download your files'
   const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
@@ -376,7 +385,7 @@ ${emailLicenseButtons(`${url}/${licensePath(i, 'pdf')}`, `${url}/${licensePath(i
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark only">
 <meta name="supported-color-schemes" content="dark only">
-<title>${esc(subject)}</title>
+<title>koast</title>
 <link href="${FONT_CSS}" rel="stylesheet">
 <style>
 :root{color-scheme:dark only;supported-color-schemes:dark only}
@@ -397,51 +406,50 @@ ${BUTTON_BLEND_CSS}
 <tr><td align="center" class="bg pad" ${cell('48px 24px')}>
 <table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;${lock(BLACK)}">
 <tr><td ${cell('0 0 40px')}><a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="120" height="52" alt="koast" style="display:block;width:120px;height:52px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a></td></tr>
-<tr><td ${cell('0 0 32px')}>${ink(`${label(`receipt · ${order}`)}
-<h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">${ready}.</h1>
+<tr><td ${cell('0 0 32px')}>${ink(`<h1 class="tx" style="margin:0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">${ready}.</h1>
 <p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
 ${emailButton(url, cta)}
-${ink(`<p class="mu" style="margin:16px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(next)}</p>
-<p class="dm" style="margin:8px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)} keep this link private.</p>`)}</td></tr>
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)}</p>`)}</td></tr>
 ${rule}
 <tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
 ${licenses}
 ${rule}
-<tr><td ${cell('28px 0 0')}>${ink(`<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions or trouble downloading? reply to this email.</p>
-<p class="dm" style="margin:12px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · ${link(origin, 'koast.studio').replace(`color:${BONE}`, `color:${DIM}`).replace('underline', 'none').replace('class="tx"', 'class="dm"')}</p>`)}</td></tr>
+<tr><td ${cell('28px 0 0')}>${ink(`<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions? reply to this email.</p>`)}
+${icons}
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · ${link(origin, 'koast.studio').replace(`color:${BONE}`, `color:${DIM}`).replace('underline', 'none').replace('class="tx"', 'class="dm"')}</p>`)}</td></tr>
 </table>
 </td></tr>
 </table>
 </body>
 </html>`
 
+  // plain text: the same parts, in the same order
   const text = [
-    `RECEIPT · ${order}`,
-    '',
     `${ready}.`,
     intro.replace(/[“”]/g, '"'),
     '',
-    `${ctaText}: ${url}`,
-    next,
-    `${retention} keep this link private.`,
+    `${cta}: ${url}`,
+    retention,
     '',
     '---',
     '',
     ...summary.map(([k, v]) => `${k}: ${v}`),
+    '',
+    '---',
+    '',
+    many ? 'LICENSES' : 'LICENSE',
     ...items.flatMap((it, i) => [
-      '',
-      '---',
-      '',
-      many ? `LICENSE ${i + 1} OF ${items.length}` : 'LICENSE',
-      `${it.beat_title} · ${it.license_name} license${tag(it)}`,
-      ...(shortTerms(it.custom_terms) ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, shortTerms(it.custom_terms)] : []),
-      '',
-      `full license: ${url}/${licensePath(i, 'txt')} (.txt) · ${url}/${licensePath(i, 'pdf')} (.pdf) (also on your download page)`,
+      ...(i ? [''] : []),
+      `${it.beat_title} · ${it.license_name}${tag(it)}`,
+      ...(shortTerms(it.custom_terms) ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC.replace('the license above', 'the terms above')})`, shortTerms(it.custom_terms)] : []),
+      `pdf: ${url}/${formatPath(i, 'pdf')}`,
+      `txt: ${url}/${formatPath(i, 'txt')}`,
     ]),
     '',
     '---',
     '',
-    'questions or trouble downloading? reply to this email.',
+    'questions? reply to this email.',
+    ...socials.map((sc) => `${sc.label}: ${sc.href}`),
     'koast · koast.studio',
   ].join('\n')
 
@@ -453,7 +461,10 @@ ${rule}
 const PAGE_CSS = `
 :root{color-scheme:dark}
 *{box-sizing:border-box}
-html{background:${INK}}
+html{background:${INK};-webkit-tap-highlight-color:transparent}
+::selection{background:${BONE};color:${INK}}
+.btn,.btn-line{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.btn::selection,.btn *::selection,.btn-line::selection,.btn-line *::selection{background:transparent}
 body{margin:0;background:${INK};color:${BONE};font-family:${FONT};-webkit-font-smoothing:antialiased;line-height:1.5;font-size:16px}
 main{max-width:680px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 20px max(56px,env(safe-area-inset-bottom))}
 .logo{display:inline-block;margin-bottom:56px}
@@ -461,29 +472,34 @@ main{max-width:680px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 20
 .label{margin:0;font-size:11px;line-height:16px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:${DIM}}
 h1{margin:14px 0 0;font-size:clamp(2.6rem,9vw,4.5rem);line-height:.95;font-weight:800;letter-spacing:-.05em;text-transform:lowercase;overflow-wrap:anywhere}
 .meta{margin:18px 0 0;color:${MUTE};font-size:15px}
-.beat{margin-top:56px}
-.beat-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding-bottom:14px;border-bottom:1px solid ${LINE}}
-h2{margin:0;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
-.tier{font-size:14px;color:${MUTE}}
-.beat-head.has-cover{flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:18px;padding-bottom:18px}
-.beat-name{display:grid;gap:4px;min-width:0}
-.cover{flex:none;display:block;width:88px;height:88px;overflow:hidden;border-radius:8px;background:${LINE}}
+.order{margin-top:28px}
+.item{display:flex;align-items:center;gap:16px;margin:0 0 12px}
+.item-line{margin:0;min-width:0;font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.item-title{font-weight:700;color:${BONE}}
+.tier{color:${MUTE};font-weight:400}
+.meta-line{margin:0;color:${MUTE};font-size:15px;line-height:1.55}
+.beat{margin-top:44px}
+h2{margin:0;padding-bottom:14px;font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
+.beat ul{border-top:1px solid ${LINE}}
+.cover{flex:none;display:block;width:72px;height:72px;overflow:hidden;border-radius:8px;background:${LINE}}
 .cover img{display:block;width:100%;height:100%;object-fit:cover}
-@media (min-width:560px){.cover{width:112px;height:112px}.beat-head.has-cover{gap:22px}}
+@media (min-width:560px){.cover{width:88px;height:88px}}
 ul{list-style:none;margin:0;padding:0}
-li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
+.beat li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
 .fname{display:block;font-size:15px;overflow-wrap:anywhere}
 .fmeta{display:block;font-size:13px;color:${DIM};margin-top:2px}
 .btn{flex:none;display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 20px;border-radius:999px;background:#fff;color:${INK};text-decoration:none;font-size:14px;font-weight:600;text-transform:lowercase;transition:transform .15s ease,background-color .15s ease}
-.btn-line{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid ${LINE};color:${BONE};text-decoration:none;font-size:14px;font-weight:500;transition:border-color .15s ease}
+.btn-line{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid ${LINE};color:${BONE};text-decoration:none;font-size:14px;font-weight:500;transition:transform .15s ease,border-color .15s ease}
 @media (hover:hover) and (pointer:fine){.btn:hover{background:${BONE}}.btn-line:hover{border-color:${MUTE}}}
-.btn:active{transform:scale(.97)}
+.btn:active{transform:scale(.97);background:${BONE}}
+.btn-line:active{transform:scale(.97);border-color:${MUTE}}
 .btn:focus-visible,.btn-line:focus-visible,.logo:focus-visible{outline:2px solid ${BONE};outline-offset:3px}
 .license{margin-top:28px}
 .terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
 .custom{margin-top:20px}
 .cnote{margin:6px 0 0;font-size:12px;color:${DIM}}
 .lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px}
+.lic-dl .btn{min-width:80px}
 .lic-sum{margin:8px 0 0;font-size:15px;color:${BONE}}
 .lic-facts{margin:14px 0 0;padding:0;display:grid;gap:10px}
 .lic-facts div{display:block}
@@ -497,12 +513,25 @@ li{display:flex;align-items:center;justify-content:space-between;gap:16px;paddin
 .lic-full[open] summary{margin-bottom:6px}
 .note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
 footer{margin-top:28px;font-size:13px;color:${DIM}}
+footer p{margin:0}
+.socials{display:flex;align-items:center;gap:8px;list-style:none;margin:0 0 10px -12px;padding:0}
+.socials li{display:block;padding:0;border:0}
+.socials a{display:grid;place-items:center;width:48px;height:48px;border-radius:999px;color:${BONE};opacity:.85;touch-action:manipulation;transition:opacity .15s ease,transform .15s ease}
+@media (hover:hover) and (pointer:fine){.socials a:hover{opacity:1;color:${BONE}}}
+.socials a:active{transform:scale(.92)}
+.socials a:focus-visible{opacity:1;outline:2px solid ${BONE};outline-offset:2px}
 footer a{color:${DIM};text-decoration:none}
 footer a:hover{color:${BONE}}
-@media (prefers-reduced-motion:reduce){.btn,.btn-line{transition:none}.btn:active{transform:none}}
+@media (prefers-reduced-motion:reduce){.btn,.btn-line{transition:none}.btn:active,.btn-line:active{transform:none}}
 `
 
-function page(title: string, body: string): string {
+function page(title: string, body: string, socials: { label: string; href: string }[] = []): string {
+  // the landing page's socials (same set, order and links), drawn with the landing marks (src/components/social-marks.ts)
+  const icons = socials.length
+    ? `<ul class="socials" aria-label="follow koast">${socials
+        .map((sc) => `<li><a href="${esc(sc.href)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(sc.label)}">${markSvg(sc.label)}</a></li>`)
+        .join('')}</ul>`
+    : ''
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -521,20 +550,39 @@ function page(title: string, body: string): string {
 <body><main>
 <a class="logo" href="/" aria-label="koast.studio home"><img src="/assets/koast.studio-logo.png" width="84" alt="koast"></a>
 ${body}
-<footer>koast · <a href="/">koast.studio</a></footer>
+<footer>${icons}<p>koast · <a href="/">koast.studio</a></p></footer>
 </main></body>
 </html>`
 }
 
 /** files: the deliverable files only (artwork excluded). covers: beat id -> its scoped /cover/... image address. */
-export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], token: string, covers: Record<string, string> = {}): string {
+/**
+ * socials: the landing page's social links (functions/_lib/socials.ts), drawn in the footer with the landing marks.
+ * The page: headline, the item(s) with the order on the very next line (then paid, date), then per beat its files
+ * and its terms (pdf / txt, the full text collapsed). No receipt / order header; "license" (as a word) at most twice
+ * in the page's own copy (the license text itself, inside "read the full terms", is the document, not page copy).
+ */
+export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], token: string, covers: Record<string, string> = {}, socials: { label: string; href: string }[] = []): string {
   const order = orderFor(sale)
   const ids = new Set(items.map((i) => i.id))
+  const many = items.length > 1
+  const mineOf = (it: ItemRow, i: number) => files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === it.id : i === 0))
+  // in a sale where other beats have files, a beat without any says so (same words as the email)
+  const tag = (it: ItemRow, i: number) => (files.length && !mineOf(it, i).length ? ` · ${NO_FILES}` : '')
+  // the item(s), each with its cover (display only, scoped image address; a tidy tile while loading or if it fails)
+  const itemRows = items
+    .map((it, i) => {
+      const cover = covers[it.id]
+      const thumb = cover
+        ? `<span class="cover"><img src="${esc(cover)}" width="112" height="112" alt="cover art for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
+        : ''
+      return `<div class="item${thumb ? ' has-cover' : ''}">${thumb}<p class="item-line"><span class="item-title">${esc(it.beat_title)}</span> <span class="tier">· ${esc(it.license_name)}${esc(tag(it, i))}</span></p></div>`
+    })
+    .join('')
+  const meta = [`order ${order}`, paidLine(sale), longDate(sale.paid_at ?? sale.created_at)].filter(Boolean) as string[]
   const beats = items
     .map((it, i) => {
-      const mine = files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === it.id : i === 0))
-      // no files for this beat: its license is what they get, and the heading says so (same words as the email)
-      const tier = `${esc(it.license_name)} license${mine.length ? '' : ` · ${LICENSE_ONLY}`}`
+      const mine = mineOf(it, i)
       const list = mine.length
         ? `<ul>${mine
             .map(
@@ -542,41 +590,35 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
                 `<li><span><span class="fname">${esc(f.filename)}</span><span class="fmeta">${esc(kindLabel(f.kind))} · ${esc(size(f.size))}</span></span><a class="btn" href="/d/${token}/${esc(f.id)}" download aria-label="download ${esc(f.filename)}">download</a></li>`,
             )
             .join('')}</ul>`
-        : '' // files are optional: a beat with none is delivered as its license only (below)
-      // the beat's cover art: display only, through its scoped image address. A fixed, tinted square: while loading
-      // or if the image fails it stays a tidy empty tile (no broken-image icon, nothing moves)
-      const cover = covers[it.id]
-      const thumb = cover
-        ? `<span class="cover"><img src="${esc(cover)}" width="112" height="112" alt="cover art for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
         : ''
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><p class="cnote">${esc(CUSTOM_NOTE)}</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
-      // the license, collapsed: a short summary and the details (one field per row, stacked: order, date, licensor,
-      // licensee, beat, fee, then the license name), the download buttons, and the full text only when expanded
+      // the terms, collapsed: the kind (and custom terms, if any), who it's between, pdf / txt, and the full text only
+      // when expanded. Built from the same stored copy as the pdf and txt files
       const copy = licenseCopy(sale, it, items)
-      const sum = [`${it.license_name} license`, qualifier(copy.title), it.custom_terms.trim() ? 'includes custom terms' : ''].filter(Boolean).join(' · ')
+      const sum = [it.license_name, qualifier(copy.title), it.custom_terms.trim() ? 'custom terms' : ''].filter(Boolean).join(' · ')
       const facts = licenseTable(sale, it, items)
+        .filter(([k]) => k === 'Licensor' || k === 'Licensee')
         .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
         .join('')
-      const dl = (ext: 'txt' | 'pdf') =>
-        `<a class="btn" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license (.${ext})">download license (.${ext})</a>`
+      const dl = (ext: 'txt' | 'pdf') => `<a class="btn" href="/d/${token}/${formatPath(i, ext)}" download aria-label="${ext}: ${esc(it.beat_title)}">${ext}</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
-${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div>`}
+${many ? `<h2>${esc(it.beat_title)}</h2>` : ''}
 ${list}
-<div class="license"><p class="label">license</p><p class="lic-sum">${esc(sum)}</p>
+<div class="license"><p class="label">${many ? 'terms' : 'license'}</p><p class="lic-sum">${esc(sum)}</p>
 <dl class="lic-facts">${facts}</dl>
 <div class="lic-dl">${dl('pdf')}${dl('txt')}</div>
-<details class="lic-full"><summary class="btn-line"><span class="when-closed">read the full license</span><span class="when-open">hide the full license</span></summary>
+<details class="lic-full"><summary class="btn-line"><span class="when-closed">read the full terms</span><span class="when-open">hide the full terms</span></summary>
 <div class="terms">${esc(copy.body)}</div>${custom}</details></div>
 </section>`
     })
     .join('\n')
   return page(
-    `${items.length > 1 ? `${items.length} beats` : items[0].beat_title} · ${order}`,
-    `<p class="label">order ${esc(order)}</p>
-<h1>${files.length ? 'your files.' : items.length > 1 ? 'your licenses.' : 'your license.'}</h1>
-<p class="meta">${[paidLine(sale), longDate(sale.paid_at ?? sale.created_at)].filter(Boolean).map((x) => esc(x as string)).join(' · ')}</p>
+    `${many ? `${items.length} beats` : items[0].beat_title} · ${order}`,
+    `<h1>${files.length ? 'your files.' : many ? 'your licenses.' : 'your license.'}</h1>
+<div class="order">${itemRows}${meta.map((m) => `<p class="meta-line">${esc(m)}</p>`).join('')}</div>
 ${beats}
-<p class="note">${esc(retentionNote(!files.length, items.length > 1).replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,
+<p class="note">${esc(RETENTION_NOTE.replace('reply and', 'reply to your email from koast and'))}</p>`,
+    socials,
   )
 }
 

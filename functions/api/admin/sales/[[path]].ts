@@ -24,6 +24,7 @@
 // POST   /api/admin/sales/<id>/cancel             close the sale (deactivates a pending Stripe link first)
 import { json, type Env } from '../../../_lib/env'
 import { getCatalog } from '../../../_lib/catalog'
+import { koastParams } from '../../../_lib/stripe-owner'
 import { DEFAULT_TEMPLATES, fillTemplate, isLicenseType, readTemplate, readTemplates, restateFee } from '../../../_lib/licenses'
 import {
   accessOf,
@@ -671,6 +672,7 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
         ...Object.fromEntries(images.map((u, i) => [`images[${i}]`, u])),
         'metadata[sale_id]': sale.id,
         'metadata[order]': order,
+        ...koastParams('metadata'),
       },
       `koast-sale-${sale.id}-product`,
     )
@@ -684,6 +686,7 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
         product: product.id,
         'metadata[sale_id]': sale.id,
         'metadata[order]': order,
+        ...koastParams('metadata'),
       },
       `koast-sale-${sale.id}-price`,
     )
@@ -697,8 +700,10 @@ async function stripeLink(env: Env, db: D1Database, request: Request, sale: Sale
         'restrictions[completed_sessions][limit]': '1',
         'metadata[sale_id]': sale.id,
         'metadata[order]': order,
+        ...koastParams('metadata'),
         'payment_intent_data[metadata][sale_id]': sale.id,
         'payment_intent_data[metadata][order]': order,
+        ...koastParams('payment_intent_data[metadata]'),
         'after_completion[type]': 'hosted_confirmation',
         'after_completion[hosted_confirmation][custom_message]': 'thanks. once the payment clears, your download link is emailed to you.',
       },
