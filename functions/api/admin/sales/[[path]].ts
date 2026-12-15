@@ -7,7 +7,8 @@
 // GET    /api/admin/sales/licenses                license templates
 // PUT    /api/admin/sales/licenses/<type>         save a template (version + 1; past sales keep their copy)
 // GET    /api/admin/sales/<id>                    sale + files + timeline + links
-// PATCH  /api/admin/sales/<id>                    customer email / notes
+// PATCH  /api/admin/sales/<id>                    customer email / notes / a beat's custom terms {custom_terms: {<item id>: text}}
+//                                                  (custom terms: draft or awaiting payment only; empty = the standard license alone)
 // POST   /api/admin/sales/<id>/files              start an upload {filename, size, item_id?, slot?} -> {file, partSize, parts}
 //                                                  slot: mp3 | stems (zip) | artwork (jpg/png); a new file replaces the slot's old one
 // PUT    /api/admin/sales/<id>/files/<fid>/parts/<n>   one part (raw bytes)
@@ -27,6 +28,8 @@ import {
   beatKey,
   canDownload,
   canPreview,
+  cleanTerms,
+  CUSTOM_TERMS_MAX,
   inlineImageHeaders,
   cleanFilename,
   deliveryUrl,
@@ -238,11 +241,11 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
     const title = str(r.beat_title, 160).replace(/[\r\n]+/g, ' ')
     const ref = str(r.beat_ref, 80)
     const type = r.license_type
-    const custom = typeof r.custom_terms === 'string' ? r.custom_terms.replace(/\r\n/g, '\n') : ''
+    const custom = cleanTerms(r.custom_terms)
     if (!title || title.length > 160) errors[at('beat_title')] = 'beat title is required (max 160).'
     if (ref.length > 80) errors[at('beat_ref')] = 'max 80 characters.'
     if (!isLicenseType(type)) errors[at('license_type')] = 'pick a license.'
-    if (custom.length > 20000) errors[at('custom_terms')] = 'max 20,000 characters.'
+    if (custom.length > CUSTOM_TERMS_MAX) errors[at('custom_terms')] = 'max 20,000 characters.'
     else if ((type === 'custom' || type === 'sync') && !custom.trim()) errors[at('custom_terms')] = `a ${type} license needs custom terms (the deal, in words).`
     return { title, ref, type: String(type), custom }
   })
@@ -354,12 +357,47 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
     sets.push('notes = ?')
     vals.push(notes)
   }
+  if ('custom_terms' in b) {
+    const err = await saveCustomTerms(db, sale, b.custom_terms)
+    if (err) return err
+  }
   if (sets.length) {
     sets.push('updated_at = ?')
     vals.push(nowIso(), sale.id)
     await db.prepare(`UPDATE sales SET ${sets.join(', ')} WHERE id = ?`).bind(...vals).run()
   }
   return detail(env, db, sale.id, origin)
+}
+
+/**
+ * Edit or clear a beat's custom terms: {<item id>: text}. Only before the customer has the license (draft or
+ * awaiting payment); after that the delivered license must not change under them. Empty = the standard license alone.
+ * A custom or sync license can't be emptied: those licenses point at the custom terms for the deal itself.
+ */
+async function saveCustomTerms(db: D1Database, sale: SaleRow, raw: unknown): Promise<Response | null> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('invalid', 422, { fields: { custom_terms: 'expected {item id: text}.' } })
+  if (sale.status !== 'draft' && sale.status !== 'awaiting_payment')
+    return bad(`custom terms are locked once the license is delivered (this sale is ${sale.status.replace('_', ' ')}).`, 409)
+  const items = await itemsOf(db, sale)
+  const changes: { item: ItemRow; text: string }[] = []
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const item = items.find((i) => i.id === id)
+    if (!item) return bad('invalid', 422, { fields: { custom_terms: 'unknown beat.' } })
+    if (typeof v !== 'string') return bad('invalid', 422, { fields: { [`custom_terms.${id}`]: 'text expected.' } })
+    const text = cleanTerms(v)
+    if (text.length > CUSTOM_TERMS_MAX) return bad('invalid', 422, { fields: { [`custom_terms.${id}`]: 'max 20,000 characters.' } })
+    if ((item.license_type === 'custom' || item.license_type === 'sync') && !text.trim())
+      return bad('invalid', 422, { fields: { [`custom_terms.${id}`]: `a ${item.license_type} license needs custom terms (the deal, in words).` } })
+    if (text !== item.custom_terms) changes.push({ item, text })
+  }
+  const first = items[0]
+  for (const { item, text } of changes) {
+    // a beat row (migration 0005), and the sale row too when it is the first beat (the sale row mirrors beat 1)
+    if (item.id !== 'main') await db.prepare('UPDATE sale_items SET custom_terms = ?1 WHERE id = ?2 AND sale_id = ?3').bind(text, item.id, sale.id).run()
+    if (item.id === 'main' || item.id === first?.id) await db.prepare('UPDATE sales SET custom_terms = ?1, updated_at = ?2 WHERE id = ?3').bind(text, nowIso(), sale.id).run()
+    await logEvent(db, sale.id, 'custom_terms', `${item.beat_title}: ${text ? `custom terms ${item.custom_terms ? 'edited' : 'added'} (${text.length} chars)` : 'custom terms cleared'}`)
+  }
+  return null
 }
 
 /**

@@ -17,6 +17,11 @@ const WHITE = '#ffffff'
 const SITE_FONT = `'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif`
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap'
 
+/** How custom terms relate to the license (matches the license copy: "If the custom terms below differ from this license, the custom terms win.") */
+export const CUSTOM_NOTE = 'these add to the license above. where they differ, these apply.'
+/** The same, sentence case, for the license documents. */
+export const CUSTOM_NOTE_DOC = 'These add to the license above. Where they differ, these apply.'
+
 export const RETENTION_NOTE = 'your files stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
 
 export function esc(s: string): string {
@@ -81,7 +86,7 @@ export function licenseText(sale: SaleRow, item: ItemRow, count: number): string
     '-'.repeat(60),
     '',
     item.license_terms.replace(/\r\n/g, '\n'),
-    ...(item.custom_terms.trim() ? ['', 'CUSTOM TERMS', '', item.custom_terms.replace(/\r\n/g, '\n')] : []),
+    ...(item.custom_terms.trim() ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, '', item.custom_terms.replace(/\r\n/g, '\n')] : []),
     '',
   ].join('\n')
 }
@@ -95,7 +100,11 @@ export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Ar
     { text: item.license_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 18 },
   ]
   if (item.custom_terms.trim()) {
-    lines.push({ text: 'CUSTOM TERMS', bold: true, size: 9, gap: 16, color: 'dim' }, { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 4 })
+    lines.push(
+      { text: 'CUSTOM TERMS', bold: true, size: 9, gap: 16, color: 'dim' },
+      { text: CUSTOM_NOTE_DOC, size: 8.5, gap: 2, color: 'dim' },
+      { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 6 },
+    )
   }
   return textPdf(lines, { title: `${item.license_name} license · ${item.beat_title} · ${orderFor(sale)}`, footer: `koast.studio · ${orderFor(sale)}` })
 }
@@ -169,6 +178,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount }: { sale: S
     .map((it, i) => {
       const custom = it.custom_terms.trim()
         ? `<p class="dm" style="margin:20px 0 6px;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
+<p class="dm" style="margin:0 0 6px;${t(11, DIM, 'line-height:16px;')}">${esc(CUSTOM_NOTE)}</p>
 <p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</p>`
         : ''
       return `${rule}
@@ -294,6 +304,7 @@ li{display:flex;align-items:center;justify-content:space-between;gap:16px;paddin
 .license{margin-top:28px}
 .terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
 .custom{margin-top:20px}
+.cnote{margin:6px 0 0;font-size:12px;color:${DIM}}
 .lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:20px}
 .lic-dl span{font-size:13px;color:${DIM};margin-right:4px}
 .note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
@@ -347,7 +358,7 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
       const thumb = art
         ? `<span class="art"><img src="/d/${esc(token)}/${esc(art.id)}?view=1" width="64" height="64" alt="artwork for ${esc(it.beat_title)}" decoding="async" onerror="this.style.visibility='hidden'"></span>`
         : ''
-      const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
+      const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><p class="cnote">${esc(CUSTOM_NOTE)}</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">

@@ -133,14 +133,56 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
 
 /* ---- building blocks: a hairline, a small label, then the content ---- */
 
-function Block({ label, aside, children }: { label: string; aside?: ReactNode; children: ReactNode }) {
+/** A minimize / expand state kept for this browser session (sessionStorage), keyed per card. */
+function useMinimized(key: string | null): [boolean, () => void] {
+  const read = () => {
+    try {
+      return key ? sessionStorage.getItem(`koast-sales-min:${key}`) === '1' : false
+    } catch {
+      return false
+    }
+  }
+  const [min, setMin] = useState(read)
+  const toggle = () =>
+    setMin((m) => {
+      try {
+        if (key) {
+          if (m) sessionStorage.removeItem(`koast-sales-min:${key}`)
+          else sessionStorage.setItem(`koast-sales-min:${key}`, '1')
+        }
+      } catch {
+        /* storage off: still toggles for this view */
+      }
+      return !m
+    })
+  return [min, toggle]
+}
+
+type Collapse = { minimized: boolean; toggle: () => void; summary?: ReactNode }
+
+function Block({ label, aside, collapse, children }: { label: string; aside?: ReactNode; collapse?: Collapse; children: ReactNode }) {
+  const id = useId()
+  const min = !!collapse?.minimized
   return (
-    <div className="sale-block">
-      <div className="mb-5 flex items-baseline justify-between gap-4">
-        <h3 className="t-label">{label}</h3>
-        {aside}
+    <div className="sale-block" data-minimized={min || undefined}>
+      <div className={`${min ? '' : 'mb-5 '}flex items-center justify-between gap-4`}>
+        <h3 className="t-label flex min-w-0 items-baseline gap-3">
+          <span className="flex-none">{label}</span>
+          {min && collapse?.summary && <span className="t-small min-w-0 truncate tracking-normal normal-case text-mute">{collapse.summary}</span>}
+        </h3>
+        <span className="flex flex-none items-center gap-4">
+          {!min && aside}
+          {collapse && (
+            <button type="button" className="sale-x" aria-expanded={!min} aria-controls={id} aria-label={`${min ? 'expand' : 'minimize'} ${label}`} onClick={collapse.toggle}>
+              {min ? 'expand' : 'minimize'}
+            </button>
+          )}
+        </span>
       </div>
-      {children}
+      {/* minimized content stays mounted (hidden), so nothing typed into it is lost */}
+      <div id={id} hidden={min}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -361,6 +403,9 @@ const blankItem = (): Draft => ({ key: ++draftKey, beat_title: '', beat_ref: '',
 function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flash: string[]) => void }) {
   const [v, setV] = useState({ customer_name: '', customer_email: '', amount: '', payment_method: 'stripe', payment_label: '', notes: '' })
   const [items, setItems] = useState<Draft[]>(() => [blankItem()])
+  // beats minimized in this form (the inputs stay mounted while minimized, so nothing is lost)
+  const [mins, setMins] = useState<Set<number>>(() => new Set())
+  const toggleMin = (k: number) => setMins((m) => (m.has(k) ? new Set([...m].filter((x) => x !== k)) : new Set([...m, k])))
   const [fields, setFields] = useState<Record<string, string>>({})
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
@@ -432,6 +477,11 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
             <Block
               key={it.key}
               label={`beat ${pad2(i + 1)}`}
+              collapse={{
+                minimized: mins.has(it.key),
+                toggle: () => toggleMin(it.key),
+                summary: `${it.beat_title.trim() || 'untitled'} · ${it.license_type}${Object.values(it.files).filter(Boolean).length ? ` · ${Object.values(it.files).filter(Boolean).length} file${Object.values(it.files).filter(Boolean).length > 1 ? 's' : ''}` : ''}`,
+              }}
               aside={
                 items.length > 1 ? (
                   <button type="button" className="sale-x" disabled={!!busy} onClick={() => setItems((l) => l.filter((x) => x.key !== it.key))} aria-label={`remove beat ${i + 1}`}>
@@ -758,36 +808,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
       )}
 
       {items.map((it, i) => (
-        <Block
-          key={it.id}
-          label={items.length > 1 ? `beat ${pad2(i + 1)}` : 'beat'}
-          aside={
-            <span className="t-small text-dim">
-              {it.license_name.toLowerCase()} · v{it.license_version}
-            </span>
-          }
-        >
-          <p className="sale-beat">{it.beat_title}</p>
-          {it.beat_ref && <p className="t-small mt-1 text-dim">beatstars {it.beat_ref}</p>}
-          <div className="mt-6">
-            <BeatFiles saleId={sale.id} item={it} editable={open} canUpload={config.bucket && (open || sale.status === 'paid')} fail={fail} done={load} />
-          </div>
-          <details className="sale-more mt-4">
-            <summary>license text</summary>
-            <pre className="t-small mt-4 font-sans break-words whitespace-pre-wrap text-mute">{it.license_terms}</pre>
-            {it.custom_terms.trim() && (
-              <>
-                <p className="t-label mt-6">custom terms</p>
-                <pre className="t-small mt-2 font-sans break-words whitespace-pre-wrap text-mute">{it.custom_terms}</pre>
-              </>
-            )}
-          </details>
-          {sale.status === 'paid' && it.license_type === 'exclusive' && (
-            <div className="mt-3">
-              <Note>exclusive: take it down from beatstars.</Note>
-            </div>
-          )}
-        </Block>
+        <SaleBeat key={it.id} sale={sale} item={it} index={i} count={items.length} open={open} canUpload={config.bucket && (open || sale.status === 'paid')} busy={busy} act={act} fail={fail} load={load} />
       ))}
 
       <Block label="customer">
@@ -890,6 +911,88 @@ function RecordPayment({ sale, busy, emptyNote, act }: { sale: SaleDetail['sale'
         {busy === 'pay' ? 'sending…' : free ? 'send files' : 'paid · send files'}
       </button>
     </div>
+  )
+}
+
+type Act = (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void>
+
+/** One beat on a sale: files, custom terms (editable until the license is delivered), license text. Minimizable. */
+function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act, fail, load }: { sale: SaleDetail['sale']; item: SaleItem; index: number; count: number; open: boolean; canUpload: boolean; busy: string; act: Act; fail: Fail; load: () => void }) {
+  const [minimized, toggle] = useMinimized(`${sale.id}:${it.id}`)
+  const [terms, setTerms] = useState<string | null>(null)
+  const files = it.files.filter((f) => f.status === 'ready').length
+  const label = count > 1 ? `beat ${pad2(i + 1)}` : 'beat'
+  const needsTerms = it.license_type === 'custom' || it.license_type === 'sync'
+  const saveTerms = (text: string) =>
+    act('terms', async () => {
+      const x = await salesApi.patch(sale.id, { custom_terms: { [it.id]: text } })
+      setTerms(null)
+      return x
+    })
+  return (
+    <Block
+      label={label}
+      collapse={{ minimized, toggle, summary: `${it.beat_title} · ${it.license_name.toLowerCase()}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}${it.custom_terms.trim() ? ' · custom terms' : ''}` }}
+      aside={
+        <span className="t-small text-dim">
+          {it.license_name.toLowerCase()} · v{it.license_version}
+        </span>
+      }
+    >
+      <p className="sale-beat">{it.beat_title}</p>
+      {it.beat_ref && <p className="t-small mt-1 text-dim">beatstars {it.beat_ref}</p>}
+      <div className="mt-6">
+        <BeatFiles saleId={sale.id} item={it} editable={open} canUpload={canUpload} fail={fail} done={load} />
+      </div>
+
+      <div className="mt-6 grid gap-3" data-terms={it.id}>
+        {terms === null && <p className="t-label">custom terms</p>}
+        {terms !== null ? (
+          <>
+            <Field label={`custom terms for ${it.beat_title}`} textarea rows={5} value={terms} onChange={setTerms} placeholder="the deal, in words. these add to the license; where they differ, these apply." />
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn-solid admin-mini" disabled={!!busy || (needsTerms && !terms.trim())} onClick={() => saveTerms(terms)}>
+                {busy === 'terms' ? 'saving…' : 'save terms'}
+              </button>
+              <button type="button" className="btn-line admin-mini" disabled={!!busy} onClick={() => setTerms(null)}>
+                cancel
+              </button>
+              {!needsTerms && it.custom_terms.trim() && (
+                <button type="button" className="sale-x" disabled={!!busy} onClick={() => act('terms', () => salesApi.patch(sale.id, { custom_terms: { [it.id]: '' } }).then((x) => (setTerms(null), x)), 'clear the custom terms? the standard license applies on its own.')}>
+                  clear terms
+                </button>
+              )}
+            </div>
+            {needsTerms && <Note>a {it.license_type} license needs custom terms.</Note>}
+          </>
+        ) : (
+          <>
+            {it.custom_terms.trim() ? (
+              <pre className="t-small font-sans break-words whitespace-pre-wrap text-mute">{it.custom_terms}</pre>
+            ) : (
+              <Note>none. the standard license applies.</Note>
+            )}
+            {open ? (
+              <button type="button" className="sale-link justify-self-start" disabled={!!busy} onClick={() => setTerms(it.custom_terms)}>
+                {it.custom_terms.trim() ? 'edit custom terms' : 'add custom terms'}
+              </button>
+            ) : (
+              it.custom_terms.trim() && <Note>locked: the license has been delivered.</Note>
+            )}
+          </>
+        )}
+      </div>
+
+      <details className="sale-more mt-4">
+        <summary>license text</summary>
+        <pre className="t-small mt-4 font-sans break-words whitespace-pre-wrap text-mute">{it.license_terms}</pre>
+      </details>
+      {sale.status === 'paid' && it.license_type === 'exclusive' && (
+        <div className="mt-3">
+          <Note>exclusive: take it down from beatstars.</Note>
+        </div>
+      )}
+    </Block>
   )
 }
 

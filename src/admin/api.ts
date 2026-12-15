@@ -148,7 +148,7 @@ export const salesApi = {
   list: (q: string) => call<{ config: SalesConfig; sales: SaleSummary[] }>(`${S}${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   create: (v: NewSale) => call<SaleDetail>(S, jsonInit('POST', v)),
   get: (id: string) => call<SaleDetail>(`${S}/${id}`),
-  patch: (id: string, v: { customer_email?: string; notes?: string }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
+  patch: (id: string, v: { customer_email?: string; notes?: string; custom_terms?: Record<string, string> }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
   action: (id: string, action: 'record-payment' | 'stripe-link' | 'resend' | 'new-link' | 'revoke' | 'cancel', data: unknown = {}) =>
     call<SaleDetail>(`${S}/${id}/${action}`, jsonInit('POST', data)),
   licenses: () => call<{ templates: LicenseTemplate[] }>(`${S}/licenses`),

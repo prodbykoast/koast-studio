@@ -470,6 +470,21 @@ export const FILE_TYPES: Record<string, { kind: string; type: string }> = {
   png: { kind: 'artwork', type: 'image/png' },
 }
 
+export const CUSTOM_TERMS_MAX = 20000
+
+/**
+ * Custom terms as stored: plain text only. Windows line ends become \n, control characters other than newline and
+ * tab are dropped, trailing space is trimmed. Never HTML: every place that shows them escapes them.
+ */
+export function cleanTerms(v: unknown): string {
+  if (typeof v !== 'string') return ''
+  return v
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/^\n+|\n+$/g, '')
+}
+
 /** Artwork shown as a thumbnail (admin + download page): a ready artwork file of an image type the slot takes. */
 export const PREVIEW_TYPES = new Set(['image/jpeg', 'image/png'])
 export const PREVIEW_MAX = 20 * 1024 * 1024

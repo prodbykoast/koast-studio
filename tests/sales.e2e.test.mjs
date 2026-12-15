@@ -922,7 +922,7 @@ describe('direct sales', () => {
     const l2 = await fetch(`${url}/license-2.txt`)
     assert.match(l2.headers.get('content-disposition'), new RegExp(`filename="koast-license-${multi.order}-harbor-lights\\.txt"`))
     const t2 = await l2.text()
-    assert.ok(t2.includes('Product:   Beat: "Harbor Lights" (BS-42)') && t2.includes('License:   Unlimited (v1)') && t2.includes(b.license_terms) && t2.includes(`CUSTOM TERMS\n\n${custom}`))
+    assert.ok(t2.includes('Product:   Beat: "Harbor Lights" (BS-42)') && t2.includes('License:   Unlimited (v1)') && t2.includes(b.license_terms) && t2.includes(`CUSTOM TERMS\n(These add to the license above. Where they differ, these apply.)\n\n${custom}`))
     const p2 = await fetch(`${url}/license-2.pdf`)
     assert.equal(p2.headers.get('content-type'), 'application/pdf')
     assert.match(p2.headers.get('content-disposition'), /harbor-lights\.pdf"/)
@@ -1172,6 +1172,156 @@ describe('direct sales', () => {
     } finally {
       await browser.close()
     }
+  })
+
+  test('custom terms: add, edit, clear on an open sale; escaped everywhere; empty = the standard license; locked once delivered', async () => {
+    const c = await newSale({ customer_name: 'Terms Person', customer_email: 'terms@example.com', beat_title: 'Terms Beat' })
+    const sale = c.data.sale
+    const item = c.data.items[0].id
+    const standard = c.data.items[0].license_terms
+    assert.equal(c.data.items[0].custom_terms, '')
+    // add: control characters dropped, \r\n normalised, html kept as text
+    const evil = 'Split: 50/50.\r\n<script>alert("x")</script> & <b>bold</b>\u0000\u0007 end  '
+    const add = await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { [item]: evil } } })
+    assert.equal(add.status, 200)
+    const stored = 'Split: 50/50.\n<script>alert("x")</script> & <b>bold</b> end'
+    assert.equal(add.data.items[0].custom_terms, stored)
+    assert.equal(add.data.items[0].license_terms, standard, 'the standard license copy is untouched')
+    assert.ok(add.data.events.some((e) => e.type === 'custom_terms' && /added/.test(e.detail)))
+    // edit
+    const edit = await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { [item]: 'Split: 60/40.\n<i>x</i>' } } })
+    assert.equal(edit.data.items[0].custom_terms, 'Split: 60/40.\n<i>x</i>')
+    // validation
+    assert.equal((await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { i_nope: 'x' } } })).status, 422)
+    assert.equal((await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { [item]: 'x'.repeat(20001) } } })).status, 422)
+    assert.equal((await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: 'nope' } })).status, 422)
+
+    // delivered with custom terms: escaped on the page and in the email, plain in .txt, present in .pdf
+    await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { [item]: evil } } })
+    assert.equal((await api(`/api/admin/sales/${sale.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })).status, 200)
+    const [m] = emailsTo('terms@example.com')
+    const link = linkFrom(m)
+    const page = await fetchText(link)
+    const escaped = 'Split: 50/50.\n&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt; end'
+    assert.ok(page.text.includes(escaped), 'page escapes custom terms')
+    assert.ok(!page.text.includes('<script>alert'), 'no raw html on the page')
+    assert.ok(page.text.includes('these add to the license above. where they differ, these apply.'))
+    assert.ok(m.body.html.includes(escaped.replace('\n', '<br>')), 'email escapes custom terms')
+    assert.ok(!m.body.html.includes('<script>alert') && !m.body.html.includes('<b>bold'))
+    const txt = await fetchText(`${link}/license.txt`)
+    assert.ok(txt.text.includes(`CUSTOM TERMS\n(These add to the license above. Where they differ, these apply.)\n\n${stored}`), txt.text)
+    assert.ok(!txt.text.includes('&lt;'), 'no html entities in the .txt')
+    const pdf = Buffer.from(await (await fetch(`${link}/license.pdf`)).arrayBuffer()).toString('latin1')
+    assert.ok(pdf.includes('(CUSTOM TERMS)') && pdf.includes('Split: 50/50.'))
+    // locked after delivery
+    const late = await api(`/api/admin/sales/${sale.id}`, { method: 'PATCH', body: { custom_terms: { [item]: '' } } })
+    assert.equal(late.status, 409)
+    assert.match(late.data.error, /locked once the license is delivered/)
+
+    // cleared before delivery: exactly the standard license, no custom section anywhere
+    const p2 = (await newSale({ customer_name: 'Clear Terms', customer_email: 'clear@example.com', beat_title: 'Clear Beat', custom_terms: 'temporary' })).data
+    assert.equal(p2.items[0].custom_terms, 'temporary')
+    const cleared = await api(`/api/admin/sales/${p2.sale.id}`, { method: 'PATCH', body: { custom_terms: { [p2.items[0].id]: '   \n ' } } })
+    assert.equal(cleared.data.items[0].custom_terms, '')
+    assert.ok(cleared.data.events.some((e) => e.type === 'custom_terms' && /cleared/.test(e.detail)))
+    await api(`/api/admin/sales/${p2.sale.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })
+    const m2 = emailsTo('clear@example.com')[0]
+    const l2 = linkFrom(m2)
+    const p2page = (await fetchText(l2)).text
+    const p2txt = (await fetchText(`${l2}/license.txt`)).text
+    const p2pdf = Buffer.from(await (await fetch(`${l2}/license.pdf`)).arrayBuffer()).toString('latin1')
+    for (const [where, x] of [['page', p2page], ['email', m2.body.html], ['email text', m2.body.text], ['txt', p2txt], ['pdf', p2pdf]]) {
+      // the standard license body itself mentions "the custom terms below", so look for the section, not the phrase
+      assert.ok(!/these add to the license above/i.test(x), where)
+      assert.ok(!/CUSTOM TERMS|>custom terms</.test(x), where)
+    }
+
+    // a custom / sync license can't lose its terms; unknown / stale edits are refused
+    const cu = (await newSale({ customer_name: 'Cust', customer_email: 'cust@example.com', beat_title: 'Cu', license_type: 'custom', custom_terms: 'the deal' })).data
+    const empty = await api(`/api/admin/sales/${cu.sale.id}`, { method: 'PATCH', body: { custom_terms: { [cu.items[0].id]: '' } } })
+    assert.equal(empty.status, 422)
+    // multi-beat: each beat keeps its own terms
+    const mb = await api('/api/admin/sales', {
+      method: 'POST',
+      body: { customer_name: 'Two Terms', customer_email: 'two@example.com', amount: '0', payment_method: 'free', notes: '', items: [{ beat_title: 'One', license_type: 'lease' }, { beat_title: 'Two', license_type: 'lease' }] },
+    })
+    const [a, b] = mb.data.items
+    const both = await api(`/api/admin/sales/${mb.data.sale.id}`, { method: 'PATCH', body: { custom_terms: { [b.id]: 'only beat two' } } })
+    assert.deepEqual(both.data.items.map((x) => x.custom_terms), ['', 'only beat two'])
+    assert.equal(a.custom_terms, '')
+  })
+
+  test('older sale (no beat rows): custom terms edit the sale itself', async () => {
+    const s = (await newSale({ customer_name: 'Old Terms', customer_email: 'oldterms@example.com', beat_title: 'Old' })).data.sale
+    d1(`DELETE FROM sale_items WHERE sale_id = '${s.id}'`)
+    const r = await api(`/api/admin/sales/${s.id}`, { method: 'PATCH', body: { custom_terms: { main: 'legacy deal' } } })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.items[0].id, 'main')
+    assert.equal(r.data.items[0].custom_terms, 'legacy deal')
+  })
+
+  test('beat cards minimize and expand (real browser): accessible toggle, input kept, remembered for the session', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const s = (await newSale({ customer_name: 'Toggle Person', customer_email: 'toggle@example.com', beat_title: 'Toggle Beat', custom_terms: 'keep me' })).data
+    const browser = await chromium.launch()
+    try {
+      const shotDir = process.env.SALES_SHOTS
+      for (const [w, h, label] of [[1280, 900, 'desktop'], [390, 844, 'phone']]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: shotDir ? 2 : 1 })
+        await ctx.addCookies([{ name: cookie.slice(0, cookie.indexOf('=')), value: cookie.slice(cookie.indexOf('=') + 1), url: site.base }])
+        const pg = await ctx.newPage()
+
+        // new sale form: type, minimize, expand: everything typed is still there
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.getByRole('button', { name: 'new sale' }).click()
+        const sec = pg.locator('#admin-sales')
+        await sec.getByLabel('title', { exact: true }).fill('Half Typed')
+        const min = pg.getByRole('button', { name: 'minimize beat 01' })
+        assert.equal(await min.getAttribute('aria-expanded'), 'true')
+        const panel = await min.getAttribute('aria-controls')
+        await min.focus()
+        await pg.keyboard.press('Enter') // keyboard works
+        const exp = pg.getByRole('button', { name: 'expand beat 01' })
+        assert.equal(await exp.getAttribute('aria-expanded'), 'false')
+        assert.equal(await exp.getAttribute('aria-controls'), panel)
+        assert.ok(await pg.locator(`[id="${panel}"]`).isHidden())
+        assert.ok(await pg.getByText('Half Typed · lease').isVisible(), 'minimized summary')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `toggle-new-min-${label}.png`) })
+        await exp.click()
+        assert.equal(await sec.getByLabel('title', { exact: true }).inputValue(), 'Half Typed')
+
+        // sale view: minimize, reload: still minimized this session; expand shows files + custom terms intact
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.getByRole('button', { name: new RegExp(`open ${s.sale.order}, `) }).click()
+        await pg.getByRole('button', { name: 'add custom terms' }).or(pg.getByRole('button', { name: 'edit custom terms' })).click()
+        await pg.getByLabel('custom terms for Toggle Beat').fill('keep me, edited')
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `toggle-sale-open-${label}.png`), fullPage: true })
+        await pg.getByRole('button', { name: 'minimize beat' }).click()
+        assert.ok(await pg.getByText(/Toggle Beat · lease · custom terms/).isVisible())
+        if (shotDir) await pg.screenshot({ path: join(shotDir, `toggle-sale-min-${label}.png`), fullPage: true })
+        await pg.getByRole('button', { name: 'expand beat' }).click()
+        assert.equal(await pg.getByLabel('custom terms for Toggle Beat').inputValue(), 'keep me, edited', 'unsaved edit survives minimize')
+        await pg.getByRole('button', { name: 'minimize beat' }).click()
+        await pg.reload()
+        await pg.getByRole('button', { name: new RegExp(`open ${s.sale.order}, `) }).click()
+        await pg.getByRole('button', { name: 'expand beat' }).waitFor()
+        await pg.getByRole('button', { name: 'expand beat' }).click()
+        await pg.getByRole('button', { name: 'edit custom terms' }).click()
+        await pg.getByLabel('custom terms for Toggle Beat').fill('saved from the browser')
+        await pg.getByRole('button', { name: 'save terms' }).click()
+        await pg.getByText('saved from the browser').waitFor()
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
+    const d = (await api(`/api/admin/sales/${s.sale.id}`)).data
+    assert.equal(d.items[0].custom_terms, 'saved from the browser')
   })
 
   test('admin UI marks no slot as required', async () => {

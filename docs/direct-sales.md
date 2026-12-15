@@ -60,6 +60,15 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 - **Stripe after the fact**: full refund -> `refunded`, chargeback opened -> `disputed` (downloads stop either way); chargeback won
   -> `paid` again. Partial refunds are logged and keep access.
 - **Admin login** is now rate limited: 5 wrong passwords per IP per 15 minutes (table `admin_login_failures`).
+- **Custom terms per beat** can be added, edited or cleared on an open sale (draft / awaiting payment) from the beat card
+  ("add/edit custom terms"). Empty means the standard license, with no custom section anywhere. Saved text is trimmed, control
+  characters stripped, capped at 20,000 characters and escaped everywhere it shows. They appear in the license .txt / .pdf
+  (a CUSTOM TERMS section), on the download page and in the email, always with the note that they add to the license and
+  win where they differ. Locked once the license is delivered. A sync / custom license can't have its terms emptied.
+  Each change is logged in the sale timeline.
+- **Minimize / expand**: each beat card (new-sale form and sale view) has a minimize button (aria-expanded / aria-controls,
+  keyboard reachable). Minimized shows a one-line summary (title · license · files · custom terms). The content stays mounted,
+  so typed input is kept. In the sale view the state is remembered for the browser session (sessionStorage).
 
 ## how links stay safe
 
