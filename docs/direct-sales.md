@@ -44,8 +44,11 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     and the amount + currency match the sale. Visiting the success page unlocks nothing.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
   subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only),
-  black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button (the site's white pill: same values as `.btn-solid`), then each beat's
-  license and custom terms with **.txt / .pdf** license links. The button opens `/d/<token>`: files grouped by beat, each beat's
+  black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button (the site's white pill: same values as `.btn-solid`), a one-line next step, then per beat
+  a short block: cover, title + license, custom terms (word for word up to 600 characters; longer ones are cut and point to the
+  full license) and a pointer to the **full license (.txt / .pdf)**. **The full license text is not in the email** and is not
+  attached (attachments hurt deliverability and a copy in the inbox can't be corrected); it lives on the download page and in
+  the .txt / .pdf. License-only sends say "your license is ready" / "download your license". The button opens `/d/<token>`: files grouped by beat, each beat's
   license and its .txt / .pdf downloads. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
   indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
   request from the stored copy, with order, product, tier, licensee and date on top, behind the same token checks. The PDF is a

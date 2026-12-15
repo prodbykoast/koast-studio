@@ -924,6 +924,12 @@ textarea.field-line {
   color: var(--color-bone);
   text-decoration-color: currentColor;
 }
+/* touch: the small text actions (remove, minimize, expand) still get a full 44px tap target */
+@media (pointer: coarse) {
+  .sale-x {
+    min-height: 44px;
+  }
+}
 .sale-x:disabled {
   opacity: 0.4;
   cursor: not-allowed;

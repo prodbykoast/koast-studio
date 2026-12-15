@@ -411,7 +411,7 @@ async function saveCustomTerms(db: D1Database, sale: SaleRow, raw: unknown): Pro
     // a beat row (migration 0005), and the sale row too when it is the first beat (the sale row mirrors beat 1)
     if (item.id !== 'main') await db.prepare('UPDATE sale_items SET custom_terms = ?1 WHERE id = ?2 AND sale_id = ?3').bind(text, item.id, sale.id).run()
     if (item.id === 'main' || item.id === first?.id) await db.prepare('UPDATE sales SET custom_terms = ?1, updated_at = ?2 WHERE id = ?3').bind(text, nowIso(), sale.id).run()
-    await logEvent(db, sale.id, 'custom_terms', `${item.beat_title}: ${text ? `custom terms ${item.custom_terms ? 'edited' : 'added'} (${text.length} chars)` : 'custom terms cleared'}`)
+    await logEvent(db, sale.id, 'custom_terms', `${item.beat_title}: ${text ? `${item.custom_terms ? 'edited' : 'added'} (${text.length} chars)` : 'cleared'}`)
   }
   return null
 }

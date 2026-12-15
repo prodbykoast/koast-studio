@@ -129,20 +129,38 @@ export function emailButton(href: string, text: string): string {
 </tr></table>`
 }
 
+/** Custom terms for the email: word for word up to 600 characters; longer terms are cut at a word and point to the full license. */
+export const EMAIL_TERMS_MAX = 600
+function shortTerms(raw: string): string {
+  const t = raw.trim()
+  if (t.length <= EMAIL_TERMS_MAX) return t
+  const cut = t.slice(0, EMAIL_TERMS_MAX).replace(/\s+\S*$/, '')
+  return `${cut}… (continued in your full license)`
+}
+
 /** fileCount: deliverable files (artwork excluded). covers: beat id -> absolute cover image address (scoped, image only). */
 export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {} }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; covers?: Record<string, string> }) {
   const order = orderFor(sale)
   const many = items.length > 1
   // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
+  const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
+  const date = longDate(sale.paid_at ?? sale.created_at)
   // license only (no files; cover art doesn't count): say what they actually get
   const licOnly = fileCount === 0
   const ready = licOnly ? (many ? 'your licenses are ready' : 'your license is ready') : 'your files are ready'
   const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · ${ready}`
-  const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
-  const date = longDate(sale.paid_at ?? sale.created_at)
+  // short and scannable: what they got, the button, the next step. The full license lives on the download page
+  // (.txt / .pdf), not in the email body (and isn't attached: attachments hurt deliverability and go stale)
   const intro = many
-    ? `thanks ${first}. your ${items.length} beats are ready to download. each license is below.`
-    : `thanks ${first}. “${items[0].beat_title}” is ready to download. your license is below.`
+    ? licOnly
+      ? `thanks ${first}. your licenses for ${items.length} beats are ready.`
+      : `thanks ${first}. your ${items.length} beats are ready to download, with their licenses.`
+    : licOnly
+      ? `thanks ${first}. your license for “${items[0].beat_title}” is ready.`
+      : `thanks ${first}. “${items[0].beat_title}” is ready to download, with your license.`
+  const next = licOnly
+    ? `next: open the page and save your license${many ? 's' : ''} (.txt or .pdf).`
+    : `next: open the page, download your files and save your license${many ? 's' : ''} (.txt or .pdf).`
 
   const summary: [string, string][] = [
     ['Order', order],
@@ -198,17 +216,17 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
 
   const licenses = items
     .map((it, i) => {
-      const custom = it.custom_terms.trim()
+      const terms = shortTerms(it.custom_terms)
+      const custom = terms
         ? `<p class="dm" style="margin:20px 0 6px;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
 <p class="dm" style="margin:0 0 6px;${t(11, DIM, 'line-height:16px;')}">${esc(CUSTOM_NOTE)}</p>
-<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</p>`
+<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(terms)}</p>`
         : ''
       return `${rule}
 <tr><td ${cell('32px 0')}>${ink(label(many ? `license ${i + 1} of ${items.length}` : 'license'))}
 ${heading(it)}
-${ink(`<p class="mu" style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</p>
-${custom}
-<p class="dm" style="margin:22px 0 0;${t(12, DIM, 'line-height:18px;')}">download license&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'txt')}`, '.txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'pdf')}`, '.pdf')}</p>`)}</td></tr>`
+${ink(`${custom}
+<p class="dm" style="margin:${custom ? 22 : 16}px 0 0;${t(12, DIM, 'line-height:18px;')}">full license&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'txt')}`, '.txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'pdf')}`, '.pdf')}&nbsp;&nbsp;(also on your download page)</p>`)}</td></tr>`
     })
     .join('\n')
 
@@ -246,7 +264,8 @@ u + .body .gd{background:${BLACK};mix-blend-mode:difference}
 <h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">${ready}.</h1>
 <p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
 ${emailButton(url, cta)}
-${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
+${ink(`<p class="mu" style="margin:16px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(next)}</p>
+<p class="dm" style="margin:8px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
 ${rule}
 <tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
 ${licenses}
@@ -266,6 +285,7 @@ ${rule}
     intro.replace(/[“”]/g, '"'),
     '',
     `${cta}: ${url}`,
+    next,
     `${RETENTION_NOTE} keep this link private.`,
     '',
     '---',
@@ -277,11 +297,9 @@ ${rule}
       '',
       many ? `LICENSE ${i + 1} OF ${items.length}` : 'LICENSE',
       `${it.beat_title} · ${it.license_name} license`,
+      ...(shortTerms(it.custom_terms) ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, shortTerms(it.custom_terms)] : []),
       '',
-      it.license_terms,
-      ...(it.custom_terms.trim() ? ['', 'CUSTOM TERMS', it.custom_terms] : []),
-      '',
-      `download license: ${url}/${licensePath(i, 'txt')} (.txt) · ${url}/${licensePath(i, 'pdf')} (.pdf)`,
+      `full license: ${url}/${licensePath(i, 'txt')} (.txt) · ${url}/${licensePath(i, 'pdf')} (.pdf) (also on your download page)`,
     ]),
     '',
     '---',

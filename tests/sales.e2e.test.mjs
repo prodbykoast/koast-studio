@@ -706,6 +706,33 @@ describe('direct sales', () => {
     }
   })
 
+  test('short email: custom terms in the summary (long ones cut with a pointer), html and text in sync', async () => {
+    const short = 'Split: 50/50 publishing.'
+    const long = Array.from({ length: 120 }, (_, i) => `clause${i}`).join(' ')
+    const c = await api('/api/admin/sales', {
+      method: 'POST',
+      body: { customer_name: 'Sum Mary', customer_email: 'summary@example.com', amount: '90', payment_method: 'venmo', items: [{ beat_title: 'One', license_type: 'unlimited', custom_terms: short }, { beat_title: 'Two', license_type: 'unlimited', custom_terms: long }] },
+    })
+    assert.equal(c.status, 200)
+    for (const it of c.data.items) await upload(c.data.sale.id, `${it.beat_title}.mp3`, mp3(), { item_id: it.id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'venmo' } })).status, 200)
+    const [m] = emailsTo('summary@example.com')
+    const { html, text } = m.body
+    const url = linkFrom(m)
+    for (const x of [html, text]) {
+      assert.ok(x.includes(c.data.sale.order) && x.includes('One') && x.includes('Two') && x.includes('$90.00 · Venmo'))
+      assert.ok(x.includes(short), 'short terms word for word')
+      assert.ok(x.includes('clause0 clause1') && !x.includes('clause119'), 'long terms are cut')
+      assert.ok(x.includes('… (continued in your full license)'))
+    }
+    assert.ok(text.includes(`full license: ${url}/license.txt (.txt) · ${url}/license.pdf (.pdf)`))
+    assert.ok(text.includes(`full license: ${url}/license-2.txt (.txt) · ${url}/license-2.pdf (.pdf)`))
+    assert.ok(html.includes(`href="${url}/license-2.pdf"`))
+    for (const it of c.data.items) assert.ok(!text.includes(it.license_terms.split('\n')[2]) || it.license_terms.split('\n')[2].trim().length < 20)
+    // the full terms are all in the license file
+    assert.ok((await fetchText(`${url}/license-2.txt`)).text.includes('clause119'))
+  })
+
   test('a failed email is recorded on the sale and can be resent', async () => {
     const s = (await newSale({ customer_name: 'Bounce', customer_email: 'bounce@example.com', beat_title: 'Retry' })).data.sale
     await upload(s.id, 'retry.mp3', mp3())
@@ -887,17 +914,27 @@ describe('direct sales', () => {
     assert.ok(!/border:1px solid/.test(html))
     // receipt: order, item and tier, amount
     for (const s of ['Order', 'Free Beat · Lease', 'Paid', '>Free<']) assert.ok(html.includes(s), s)
-    // license under a divider, then .txt / .pdf links on the same link
+    // short email: summary + pointer, never the full license body (that lives on the download page as .txt / .pdf)
     const url = linkFrom(m)
+    const body = freeSale.license_terms
+    const bodyLines = body.split('\n').filter((l) => l.trim().length > 30)
+    assert.ok(bodyLines.length > 3)
+    for (const l of bodyLines) {
+      const e = l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      assert.ok(!html.includes(e) && !text.includes(l), `license body line is not in the email: ${l.slice(0, 40)}`)
+    }
+    assert.ok(html.length < 16000, `the email stays small (${html.length} bytes)`)
     const at = (s) => html.indexOf(s)
-    assert.ok(at('download your files</a>') < at('LEASE LICENSE (NON-EXCLUSIVE)'))
-    assert.ok(at('LEASE LICENSE (NON-EXCLUSIVE)') < at(`${url}/license.txt`))
-    assert.ok(html.includes(`href="${url}/license.pdf"`))
+    assert.ok(at('download your files</a>') < at('next: open the page, download your files and save your license (.txt or .pdf).'))
+    assert.ok(at('>Order<') < at('>license<') && at('>license<') < at('full license'), 'summary, then the license pointer')
+    assert.ok(html.includes(`href="${url}/license.txt"`) && html.includes(`href="${url}/license.pdf"`))
+    assert.ok(html.includes('(also on your download page)'))
     assert.ok(!html.includes('koastbeats@'))
+    assert.ok(!('attachments' in m.body), 'no attachment')
     // plain text: same pieces, same order
     const t = (s) => text.indexOf(s)
-    for (const s of ['your files are ready.', `download your files: ${url}`, 'Item: Free Beat · Lease', 'Paid: Free', 'LICENSE', `${url}/license.txt (.txt)`, `${url}/license.pdf (.pdf)`, 'reply to this email']) assert.ok(text.includes(s), s)
-    assert.ok(t('download your files:') < t('Item:') && t('Item:') < t('LEASE LICENSE') && t('LEASE LICENSE') < t('download license:'))
+    for (const s of ['your files are ready.', `download your files: ${url}`, 'next: open the page', 'Item: Free Beat · Lease', 'Paid: Free', 'LICENSE', `full license: ${url}/license.txt (.txt) · ${url}/license.pdf (.pdf)`, 'reply to this email']) assert.ok(text.includes(s), s)
+    assert.ok(t('download your files:') < t('Item:') && t('Item:') < t('\nLICENSE\n') && t('\nLICENSE\n') < t('full license:'))
     // the links in the email work
     assert.equal((await fetch(`${url}/license.txt`)).status, 200)
     assert.equal((await fetch(`${url}/license.pdf`)).status, 200)

@@ -252,7 +252,7 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
                   <span className="block truncate font-semibold text-bone">{s.customer_name}</span>
                   <span className="t-small block truncate text-mute">
                     {s.beat_title}
-                    {s.beats > 1 ? ` + ${s.beats - 1} more` : ''} · {s.license_name.toLowerCase()}
+                    {s.beats > 1 ? ` + ${s.beats - 1} more` : ` · ${s.license_name.toLowerCase()}`}
                   </span>
                 </span>
                 <span className="text-right">
@@ -613,7 +613,7 @@ function LinkBox({ label, url, message }: { label: string; url: string; message:
   )
 }
 
-function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: string; item: SaleItem; editable: boolean; canUpload: boolean; fail: Fail; done: () => void }) {
+function BeatFiles({ saleId, item, editable, delivered = false, canUpload, fail, done }: { saleId: string; item: SaleItem; editable: boolean; delivered?: boolean; canUpload: boolean; fail: Fail; done: () => void }) {
   const [prog, setProg] = useState<Partial<Record<SlotName, { name: string; p: number; file: File }>>>({})
   const [err, setErr] = useState('')
   const ready = item.files.filter((f) => f.status === 'ready')
@@ -656,7 +656,7 @@ function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: 
               accept={s.accept}
               exts={s.exts}
               name={p?.name ?? f?.filename}
-              meta={f ? `${mb(f.size)}${f.downloads ? ` · ${f.downloads}× downloaded` : ''}` : undefined}
+              meta={f ? `${mb(f.size)}${s.slot === 'artwork' ? '' : f.downloads ? ` · ${f.downloads}× downloaded` : delivered ? ' · not downloaded yet' : ''}` : undefined}
               progress={p ? p.p : null}
               disabled={!canUpload}
               onFile={(file) => upload(s.slot, file)}
@@ -964,7 +964,7 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
       <p className="sale-beat">{it.beat_title}</p>
       {it.beat_ref && <p className="t-small mt-1 text-dim">beatstars {it.beat_ref}</p>}
       <div className="mt-6">
-        <BeatFiles saleId={sale.id} item={it} editable={open} canUpload={canUpload} fail={fail} done={load} />
+        <BeatFiles saleId={sale.id} item={it} editable={open} delivered={sale.status === 'paid'} canUpload={canUpload} fail={fail} done={load} />
       </div>
 
       <div className="mt-6 grid gap-3" data-terms={it.id}>
