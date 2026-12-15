@@ -1,8 +1,36 @@
 // GET/HEAD /d/<token>/<fileId>: streams one purchased file from the private DELIVERIES_BUCKET, as an attachment.
+// GET/HEAD /d/<token>/license.txt|pdf (first beat), /d/<token>/license-<n>.txt|pdf (beat n): the license copy
+// stored on the sale, built on request (never stored, never public).
 // Checked on every request: the token must match a paid sale with access not revoked, and the file must belong
 // to that sale. Range requests are supported so big files (stems) can resume.
 import type { Env } from '../../_lib/env'
-import { canDownload, nowIso, saleByToken, type FileRow } from '../../_lib/sales'
+import { canDownload, itemsOf, nowIso, saleByToken, type FileRow, type SaleRow } from '../../_lib/sales'
+import { licenseFilename, licensePdf, licenseText } from '../../_lib/sales-render'
+
+const LICENSE_RE = /^license(?:-(\d{1,2}))?\.(txt|pdf)$/
+
+async function license(db: D1Database, sale: SaleRow, m: RegExpMatchArray, head: boolean): Promise<Response> {
+  const n = m[1] ? Number(m[1]) : 1
+  const ext = m[2] as 'txt' | 'pdf'
+  const items = await itemsOf(db, sale)
+  // "license-1" is spelled "license"; only one name per file
+  if (m[1] && n < 2) return NOT_FOUND()
+  const item = items[n - 1]
+  if (!item) return NOT_FOUND()
+  const body = ext === 'pdf' ? licensePdf(sale, item, items.length) : new TextEncoder().encode(licenseText(sale, item, items.length))
+  return new Response(head ? null : body, {
+    status: 200,
+    headers: {
+      'Content-Type': ext === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
+      'Content-Disposition': disposition(licenseFilename(sale, item, ext)),
+      'Content-Length': String(body.byteLength),
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
 
 const NOT_FOUND = () =>
   new Response('not found', { status: 404, headers: { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Type': 'text/plain; charset=utf-8' } })
@@ -19,6 +47,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   const sale = await saleByToken(env.DB, String(params.token ?? '')).catch(() => null)
   if (!canDownload(sale)) return NOT_FOUND()
   const fileId = String(params.file ?? '')
+  const lic = fileId.match(LICENSE_RE)
+  if (lic) return license(env.DB, sale, lic, request.method === 'HEAD')
   if (!/^f_[0-9a-f]{24}$/.test(fileId)) return NOT_FOUND()
   const file = await env.DB.prepare("SELECT * FROM sale_files WHERE id = ?1 AND sale_id = ?2 AND status = 'ready'").bind(fileId, sale.id).first<FileRow>()
   if (!file) return NOT_FOUND()

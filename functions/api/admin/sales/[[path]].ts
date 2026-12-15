@@ -1,16 +1,19 @@
 // /api/admin/sales/* (auth: ../_middleware.ts, like every /api/admin route). One router for the sales tab:
 //
 // GET    /api/admin/sales?q=                      list (search by customer name / email / beat) + what's configured
-// POST   /api/admin/sales                         create a draft sale (license text copied in now)
+// POST   /api/admin/sales                         create a draft sale: {customer, items: [{beat_title, beat_ref,
+//                                                  license_type, custom_terms}], amount, payment_method, payment_label}
+//                                                  (or the older single-beat fields). License text copied in now.
 // GET    /api/admin/sales/licenses                license templates
 // PUT    /api/admin/sales/licenses/<type>         save a template (version + 1; past sales keep their copy)
 // GET    /api/admin/sales/<id>                    sale + files + timeline + links
 // PATCH  /api/admin/sales/<id>                    customer email / notes
-// POST   /api/admin/sales/<id>/files              start an upload {filename, size} -> {file, partSize, parts}
+// POST   /api/admin/sales/<id>/files              start an upload {filename, size, item_id?, slot?} -> {file, partSize, parts}
+//                                                  slot: mp3 | stems (zip) | artwork (jpg/png); a new file replaces the slot's old one
 // PUT    /api/admin/sales/<id>/files/<fid>/parts/<n>   one part (raw bytes)
 // POST   /api/admin/sales/<id>/files/<fid>/complete    {parts: [{partNumber, etag}]}
 // DELETE /api/admin/sales/<id>/files/<fid>
-// POST   /api/admin/sales/<id>/record-payment     manual / free: {method, payment_ref} -> paid, link, email
+// POST   /api/admin/sales/<id>/record-payment     manual / free: {method, payment_ref, payment_label} -> paid, link, email
 // POST   /api/admin/sales/<id>/stripe-link        draft -> awaiting_payment with a one-use Stripe payment link
 // POST   /api/admin/sales/<id>/resend             same link, email again
 // POST   /api/admin/sales/<id>/new-link           new link, the old one stops working
@@ -27,7 +30,10 @@ import {
   exclusiveConflicts,
   FILE_TYPES,
   getSale,
+  groupFiles,
   isManual,
+  isMissingSchema,
+  itemsOf,
   isOpen,
   isMethod,
   issueToken,
@@ -35,26 +41,34 @@ import {
   longDate,
   MAX_FILE_BYTES,
   METHOD_LABEL,
+  methodLabel,
   money,
   newId,
   nowIso,
+  orderFor,
   orderNumber,
+  orderQuery,
   PART_BYTES,
+  PAYMENT_LABEL_MAX,
   readyFiles,
   salesConfig,
   sendDelivery,
   sha256Hex,
   sniffFile,
   stripe,
+  storedItems,
   StripeError,
   tokenFor,
   type FileRow,
+  type ItemRow,
   type SaleRow,
 } from '../../../_lib/sales'
 
 type Ctx = EventContext<Env, 'path', unknown>
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const MAX_JSON = 100_000
+const MAX_JSON = 300_000
+const MAX_ITEMS = 10
+export const SLOTS: Record<string, string[]> = { mp3: ['mp3'], stems: ['zip'], artwork: ['jpg', 'jpeg', 'png'] }
 
 const bad = (error: string, status = 400, extra: Record<string, unknown> = {}) => json({ error, ...extra }, { status })
 
@@ -81,7 +95,7 @@ function toCents(v: unknown): number | null {
 }
 
 /** What the admin sees. The token hash never leaves the server; the link is rebuilt only if it still matches. */
-async function view(env: Env, db: D1Database, sale: SaleRow, origin: string) {
+async function view(env: Env, db: D1Database, sale: SaleRow, items: ItemRow[], origin: string) {
   const { token_hash: _h, ...rest } = sale
   void _h
   let download_url: string | null = null
@@ -90,16 +104,22 @@ async function view(env: Env, db: D1Database, sale: SaleRow, origin: string) {
     if ((await sha256Hex(token)) === sale.token_hash) download_url = deliveryUrl(origin, token)
   }
   const payment_url = sale.status === 'awaiting_payment' && sale.stripe_link_url ? `${sale.stripe_link_url}?prefilled_email=${encodeURIComponent(sale.customer_email)}` : null
-  const conflicts = sale.license_type === 'exclusive' ? await exclusiveConflicts(db, sale.beat_key, sale.id) : []
+  const warnings: string[] = []
+  for (const it of items.filter((i) => i.license_type === 'exclusive')) {
+    for (const c of await exclusiveConflicts(db, it.beat_key, sale.id)) {
+      warnings.push(`another exclusive for ${items.length > 1 ? `"${it.beat_title}"` : 'this beat'}: ${orderFor(c)} (${c.customer_name}, ${c.status.replace('_', ' ')})`)
+    }
+  }
   return {
     ...rest,
-    order: orderNumber(sale.id),
+    payment_label: sale.payment_label ?? '',
+    order: orderFor(sale),
     amount: money(sale.amount_cents, sale.currency),
-    method_label: METHOD_LABEL[sale.payment_method] ?? sale.payment_method,
+    method_label: methodLabel(sale),
     access: accessOf(sale),
     download_url,
     payment_url,
-    warnings: conflicts.map((c) => `another exclusive for this beat: ${orderNumber(c.id)} (${c.customer_name}, ${c.status.replace('_', ' ')})`),
+    warnings,
   }
 }
 
@@ -108,9 +128,23 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
   if (!sale) return bad('sale not found', 404)
   const files = (await db.prepare('SELECT * FROM sale_files WHERE sale_id = ?1 ORDER BY created_at, id').bind(id).all<FileRow>()).results ?? []
   const events = (await db.prepare('SELECT at, type, detail FROM sale_events WHERE sale_id = ?1 ORDER BY id DESC LIMIT 200').bind(id).all()).results ?? []
+  const items = await itemsOf(db, sale)
+  const pub = files.map(({ r2_key: _k, upload_id: _u, ...f }) => (void _k, void _u, { ...f, item_id: f.item_id ?? null, slot: f.slot ?? null }))
   return json({
-    sale: await view(env, db, sale, origin),
-    files: files.map(({ r2_key: _k, upload_id: _u, ...f }) => (void _k, void _u, f)),
+    sale: await view(env, db, sale, items, origin),
+    items: groupFiles(items, pub).map(({ item, files }) => ({
+      id: item.id,
+      position: item.position,
+      beat_title: item.beat_title,
+      beat_ref: item.beat_ref,
+      license_type: item.license_type,
+      license_name: item.license_name,
+      license_version: item.license_version,
+      license_terms: item.license_terms,
+      custom_terms: item.custom_terms,
+      files,
+    })),
+    files: pub,
     events,
     config: salesConfig(env),
     ...extra,
@@ -122,28 +156,49 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
 async function list(env: Env, db: D1Database, url: URL) {
   const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100)
   const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-  const sql = q
-    ? "SELECT * FROM sales WHERE customer_name LIKE ?1 ESCAPE '\\' OR customer_email LIKE ?1 ESCAPE '\\' OR beat_title LIKE ?1 ESCAPE '\\' ORDER BY created_at DESC LIMIT 200"
-    : 'SELECT * FROM sales ORDER BY created_at DESC LIMIT 200'
-  const stmt = q ? db.prepare(sql).bind(like) : db.prepare(sql)
-  const { results } = await stmt.all<SaleRow>()
+  // an order number (K-XXXXXXXX, or an older KS-XXXXXXXX) finds its sale by id
+  const code = orderQuery(q)
+  const where = "customer_name LIKE ?1 ESCAPE '\\' OR customer_email LIKE ?1 ESCAPE '\\' OR beat_title LIKE ?1 ESCAPE '\\' OR id LIKE ?2"
+  const run = (sql: string) => (q ? db.prepare(sql).bind(like, code ? `s_${code}%` : '-') : db.prepare(sql)).all<SaleRow & { item_count?: number }>()
+  let results: (SaleRow & { item_count?: number })[] | undefined
+  try {
+    // with migration 0005: every beat on a sale is searchable, and the list shows how many beats there are
+    const items = "(SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = sales.id) AS item_count"
+    const more = "OR id IN (SELECT sale_id FROM sale_items WHERE beat_title LIKE ?1 ESCAPE '\\')"
+    results = (await run(q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} ORDER BY created_at DESC LIMIT 200` : `SELECT *, ${items} FROM sales ORDER BY created_at DESC LIMIT 200`)).results
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e
+    results = (await run(q ? `SELECT * FROM sales WHERE ${where} ORDER BY created_at DESC LIMIT 200` : 'SELECT * FROM sales ORDER BY created_at DESC LIMIT 200')).results
+  }
   return json({
     config: salesConfig(env),
     sales: (results ?? []).map((s) => ({
       id: s.id,
-      order: orderNumber(s.id),
+      order: orderFor(s),
       created_at: s.created_at,
       customer_name: s.customer_name,
       customer_email: s.customer_email,
       beat_title: s.beat_title,
+      beats: Math.max(1, s.item_count ?? 1),
       license_name: s.license_name,
       amount: money(s.amount_cents, s.currency),
-      method_label: METHOD_LABEL[s.payment_method] ?? s.payment_method,
+      method_label: methodLabel(s),
       status: s.status,
       access: accessOf(s),
     })),
   })
 }
+
+/** "Other" needs a short name for the payment ("Service"); every other method has none. */
+function paymentLabel(method: unknown, raw: unknown): { label: string; error?: string } {
+  if (method !== 'other') return { label: '' }
+  const label = (typeof raw === 'string' ? raw : '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!label) return { label, error: 'name the payment (e.g. Service).' }
+  if (label.length > PAYMENT_LABEL_MAX) return { label, error: `max ${PAYMENT_LABEL_MAX} characters.` }
+  return { label }
+}
+
+type ItemInput = { title: string; ref: string; type: string; custom: string }
 
 async function create(env: Env, db: D1Database, request: Request, origin: string) {
   const b = await body(request)
@@ -151,52 +206,91 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
   const errors: Record<string, string> = {}
   const name = str(b.customer_name, 120).replace(/[\r\n]+/g, ' ')
   const email = str(b.customer_email, 254)
-  const beat = str(b.beat_title, 160).replace(/[\r\n]+/g, ' ')
-  const ref = str(b.beat_ref, 80)
-  const type = b.license_type
   const method = b.payment_method
-  const custom = typeof b.custom_terms === 'string' ? b.custom_terms.replace(/\r\n/g, '\n') : ''
   const notes = typeof b.notes === 'string' ? b.notes.replace(/\r\n/g, '\n') : ''
   const cents = toCents(b.amount)
+  const label = paymentLabel(method, b.payment_label)
+
+  // several beats ({items: [...]}) or the older single-beat fields
+  const multi = Array.isArray(b.items)
+  const rawItems: Record<string, unknown>[] = multi ? (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {})) : [b]
+  if (multi && !rawItems.length) errors.items = 'add a beat.'
+  if (rawItems.length > MAX_ITEMS) errors.items = `max ${MAX_ITEMS} beats per sale.`
+  const items: ItemInput[] = rawItems.slice(0, MAX_ITEMS).map((r, i) => {
+    const at = (f: string) => (multi ? `items.${i}.${f}` : f)
+    const title = str(r.beat_title, 160).replace(/[\r\n]+/g, ' ')
+    const ref = str(r.beat_ref, 80)
+    const type = r.license_type
+    const custom = typeof r.custom_terms === 'string' ? r.custom_terms.replace(/\r\n/g, '\n') : ''
+    if (!title || title.length > 160) errors[at('beat_title')] = 'beat title is required (max 160).'
+    if (ref.length > 80) errors[at('beat_ref')] = 'max 80 characters.'
+    if (!isLicenseType(type)) errors[at('license_type')] = 'pick a license.'
+    if (custom.length > 20000) errors[at('custom_terms')] = 'max 20,000 characters.'
+    else if ((type === 'custom' || type === 'sync') && !custom.trim()) errors[at('custom_terms')] = `a ${type} license needs custom terms (the deal, in words).`
+    return { title, ref, type: String(type), custom }
+  })
 
   if (!name || name.length > 120) errors.customer_name = 'name is required (max 120).'
   if (!email || email.length > 254 || !EMAIL_RE.test(email) || /[\r\n,;<>]/.test(email)) errors.customer_email = 'enter a valid email.'
-  if (!beat || beat.length > 160) errors.beat_title = 'beat title is required (max 160).'
-  if (ref.length > 80) errors.beat_ref = 'max 80 characters.'
-  if (!isLicenseType(type)) errors.license_type = 'pick a license.'
   if (!isMethod(method)) errors.payment_method = 'pick a payment method.'
-  if (custom.length > 20000) errors.custom_terms = 'max 20,000 characters.'
+  if (label.error) errors.payment_label = label.error
   if (notes.length > 5000) errors.notes = 'max 5,000 characters.'
   if (cents === null || cents > 100_000_00) errors.amount = 'enter an amount like 50 or 49.99.'
   else if (method === 'free' && cents !== 0) errors.amount = 'a free sale is 0.'
   else if (method !== 'free' && cents === 0) errors.amount = '0 means free: pick free as the payment method.'
   else if (method === 'stripe' && cents < 50) errors.amount = 'stripe needs at least $0.50.'
-  if ((type === 'custom' || type === 'sync') && !custom.trim()) errors.custom_terms = `a ${type} license needs custom terms (the deal, in words).`
-  if (Object.keys(errors).length || !isLicenseType(type) || !isMethod(method) || cents === null) return bad('invalid', 422, { fields: errors })
+  if (Object.keys(errors).length || !isMethod(method) || cents === null) return bad('invalid', 422, { fields: errors })
 
   const id = newId('s_')
   const at = nowIso()
-  const tpl = await readTemplate(db, type)
-  const key = beatKey(beat, ref)
-  const terms = fillTemplate(tpl.body, { customer: name, beat, date: longDate(at), amount: method === 'free' ? 'free' : money(cents), order: orderNumber(id) })
-  await db
-    .prepare(
-      `INSERT INTO sales (id, created_at, updated_at, customer_name, customer_email, beat_title, beat_ref, beat_key, license_type, license_name, license_version,
-        license_terms, custom_terms, notes, amount_cents, currency, payment_method, status)
-       VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, 'draft')`,
-    )
-    .bind(id, at, name, email, beat, ref || null, key, type, tpl.name, tpl.version, terms, custom, notes, cents, method)
-    .run()
-  await logEvent(db, id, 'created', `${tpl.name} v${tpl.version} · ${method === 'free' ? 'free' : money(cents)} · ${METHOD_LABEL[method]}`)
+  const order = orderNumber(id)
+  const amount = method === 'free' ? 'free' : items.length > 1 ? `${money(cents)} order total` : money(cents)
+  const rows = await Promise.all(
+    items.map(async (it, i) => {
+      const tpl = await readTemplate(db, it.type as Parameters<typeof readTemplate>[1])
+      return {
+        id: newId('i_'),
+        position: i + 1,
+        ...it,
+        key: beatKey(it.title, it.ref),
+        tpl,
+        terms: fillTemplate(tpl.body, { customer: name, beat: it.title, date: longDate(at), amount, order }),
+      }
+    }),
+  )
+  const head = rows[0]
+  // the first beat is also copied onto the sale row, so the list and older code read it as before
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO sales (id, created_at, updated_at, customer_name, customer_email, beat_title, beat_ref, beat_key, license_type, license_name, license_version,
+          license_terms, custom_terms, notes, amount_cents, currency, payment_method, payment_label, status)
+         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'usd', ?15, ?16, 'draft')`,
+      )
+      .bind(id, at, name, email, head.title, head.ref || null, head.key, head.type, head.tpl.name, head.tpl.version, head.terms, head.custom, notes, cents, method, label.label),
+    ...rows.map((r) =>
+      db
+        .prepare(
+          `INSERT INTO sale_items (id, sale_id, position, beat_title, beat_ref, beat_key, license_type, license_name, license_version, license_terms, custom_terms, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+        )
+        .bind(r.id, id, r.position, r.title, r.ref || null, r.key, r.type, r.tpl.name, r.tpl.version, r.terms, r.custom, at),
+    ),
+  ])
+  const pay = method === 'free' ? 'free' : `${money(cents)} · ${methodLabel({ payment_method: method, payment_label: label.label })}`
+  await logEvent(db, id, 'created', `${rows.map((r) => `${r.title} (${r.tpl.name} v${r.tpl.version})`).join(', ')} · ${pay}`)
 
   const warnings: string[] = []
-  const exclusives = await exclusiveConflicts(db, key, id)
-  if (exclusives.length) {
-    const list = exclusives.map((c) => `${orderNumber(c.id)} (${c.customer_name}, ${c.status.replace('_', ' ')})`).join(', ')
-    warnings.push(type === 'exclusive' ? `this beat already has an exclusive sale: ${list}. check before selling it again.` : `this beat was sold as an exclusive: ${list}.`)
+  for (const r of rows) {
+    const exclusives = await exclusiveConflicts(db, r.key, id)
+    if (!exclusives.length) continue
+    const list = exclusives.map((c) => `${orderFor(c)} (${c.customer_name}, ${c.status.replace('_', ' ')})`).join(', ')
+    const which = rows.length > 1 ? `"${r.title}"` : 'this beat'
+    warnings.push(r.type === 'exclusive' ? `${which} already has an exclusive sale: ${list}. check before selling it again.` : `${which} was sold as an exclusive: ${list}.`)
     await logEvent(db, id, 'warning', warnings[warnings.length - 1])
   }
-  if (type === 'exclusive') warnings.push('exclusive: once paid, take this beat down from BeatStars.')
+  const excl = rows.filter((r) => r.type === 'exclusive')
+  if (excl.length) warnings.push(`exclusive: once paid, take ${rows.length > 1 ? excl.map((r) => `"${r.title}"`).join(', ') : 'this beat'} down from BeatStars.`)
   return detail(env, db, id, origin, { created: true, warnings })
 }
 
@@ -228,6 +322,15 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
   return detail(env, db, sale.id, origin)
 }
 
+/** Every beat needs at least one ready file before it can be sold. Returns the problem, or null. */
+async function missingFiles(db: D1Database, sale: SaleRow): Promise<string | null> {
+  const items = await itemsOf(db, sale)
+  const groups = groupFiles(items, await readyFiles(db, sale.id))
+  const empty = groups.filter((g) => !g.files.length).map((g) => g.item.beat_title)
+  if (!empty.length) return null
+  return items.length > 1 ? `upload files for ${empty.map((t) => `"${t}"`).join(', ')} first.` : 'upload at least one file first.'
+}
+
 function needsDelivery(env: Env): string | null {
   if (!env.DELIVERIES_BUCKET) return 'file storage not connected (DELIVERIES_BUCKET binding missing).'
   if (!env.DELIVERY_LINK_SECRET || env.DELIVERY_LINK_SECRET.length < 32) return 'download links are off (DELIVERY_LINK_SECRET missing or shorter than 32 characters).'
@@ -250,13 +353,16 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
   if (b instanceof Response) return b
   const method = b.method ?? sale.payment_method
   const ref = str(b.payment_ref, 200)
+  const label = paymentLabel(method, b.payment_label ?? (method === sale.payment_method ? sale.payment_label : ''))
+  if (label.error) return bad('invalid', 422, { fields: { payment_label: label.error } })
   if (!isManual(method)) return bad('pick a manual method: free, apple pay, zelle, venmo or other. stripe payments are recorded by stripe.', 422)
   if (method === 'free' && sale.amount_cents !== 0) return bad(`this sale is ${money(sale.amount_cents)}, not free. cancel it and make a free one instead.`, 422)
   if (method !== 'free' && sale.amount_cents === 0) return bad('this sale is $0: record it as free.', 422)
   if (sale.status !== 'draft' && sale.status !== 'awaiting_payment') return bad(`can't record a payment on a ${sale.status.replace('_', ' ')} sale.`, 409)
   const missing = needsDelivery(env)
   if (missing) return bad(missing, 503)
-  if (!(await readyFiles(db, sale.id)).length) return bad('upload at least one file first.', 409)
+  const noFiles = await missingFiles(db, sale)
+  if (noFiles) return bad(noFiles, 409)
 
   // a pending stripe link must be switched off first, or the customer could still pay it
   if (sale.status === 'awaiting_payment' && sale.stripe_link_id) {
@@ -265,12 +371,17 @@ async function recordPayment(env: Env, db: D1Database, request: Request, sale: S
   }
 
   const at = nowIso()
+  // payment_label only exists after migration 0005; a sale without it can't be given a label
+  const withLabel = 'payment_label' in sale
+  if (!withLabel && label.label) return bad('apply migrations/0005_sale_items.sql to name an "other" payment.', 503)
   const r = await db
-    .prepare("UPDATE sales SET status = 'paid', paid_at = ?1, payment_method = ?2, payment_ref = ?3, updated_at = ?1 WHERE id = ?4 AND status IN ('draft','awaiting_payment')")
-    .bind(at, method, ref, sale.id)
+    .prepare(
+      `UPDATE sales SET status = 'paid', paid_at = ?1, payment_method = ?2, payment_ref = ?3, updated_at = ?1${withLabel ? ', payment_label = ?5' : ''} WHERE id = ?4 AND status IN ('draft','awaiting_payment')`,
+    )
+    .bind(...[at, method, ref, sale.id, ...(withLabel ? [label.label] : [])])
     .run()
   if (!r.meta.changes) return bad('this sale changed at the same time. reload it.', 409)
-  await logEvent(db, sale.id, 'paid', `${method === 'free' ? 'free' : `${METHOD_LABEL[method]} ${money(sale.amount_cents)}`}${ref ? ` · ref ${ref}` : ''} (recorded by admin)`)
+  await logEvent(db, sale.id, 'paid', `${method === 'free' ? 'free' : `${methodLabel({ payment_method: method, payment_label: label.label })} ${money(sale.amount_cents)}`}${ref ? ` · ref ${ref}` : ''} (recorded by admin)`)
   await issueToken(db, env.DELIVERY_LINK_SECRET!, { id: sale.id, token_version: sale.token_version })
   await logEvent(db, sale.id, 'link_created')
   const sent = await sendDelivery(env, db, sale.id, origin, 'delivery')
@@ -284,7 +395,8 @@ async function stripeLink(env: Env, db: D1Database, sale: SaleRow, origin: strin
   if (!env.STRIPE_WEBHOOK_SECRET) return bad('stripe payments can’t be confirmed yet (STRIPE_WEBHOOK_SECRET missing), so no link was made.', 503)
   const missing = needsDelivery(env)
   if (missing) return bad(missing, 503)
-  if (!(await readyFiles(db, sale.id)).length) return bad('upload the files first, so they can go out the moment the payment clears.', 409)
+  if (await missingFiles(db, sale)) return bad('upload the files for every beat first, so they can go out the moment the payment clears.', 409)
+  const items = await storedItems(db, sale.id)
 
   try {
     const price = await stripe<{ id: string }>(
@@ -294,7 +406,10 @@ async function stripeLink(env: Env, db: D1Database, sale: SaleRow, origin: strin
       {
         currency: sale.currency,
         unit_amount: String(sale.amount_cents),
-        'product_data[name]': `${sale.beat_title} · ${sale.license_name} license (${orderNumber(sale.id)})`.slice(0, 250),
+        'product_data[name]': (items.length > 1
+          ? `${items.length} beats: ${items.map((i) => `${i.beat_title} (${i.license_name})`).join(', ')} · ${orderFor(sale)}`
+          : `${sale.beat_title} · ${sale.license_name} license (${orderFor(sale)})`
+        ).slice(0, 250),
         'metadata[sale_id]': sale.id,
       },
       `koast-sale-${sale.id}-price`,
@@ -379,16 +494,36 @@ async function startUpload(env: Env, db: D1Database, request: Request, sale: Sal
   if (size <= 0) return bad('empty file', 400)
   if (size > MAX_FILE_BYTES) return bad('file too large (max 2 GB).', 413)
 
+  // which beat: required once a sale has beat rows (migration 0005); older sales have one beat, 'main'
+  const items = await storedItems(db, sale.id)
+  const itemRaw = typeof b.item_id === 'string' ? b.item_id : ''
+  let itemId: string | null = null
+  if (items.length) {
+    if (items.length === 1 && (!itemRaw || itemRaw === 'main')) itemId = items[0].id
+    else if (items.some((i) => i.id === itemRaw)) itemId = itemRaw
+    else return bad(itemRaw ? 'that beat is not on this sale.' : 'pick the beat this file is for.', 400)
+  } else if (itemRaw && itemRaw !== 'main') return bad('that beat is not on this sale.', 400)
+
+  const slot = typeof b.slot === 'string' && b.slot ? b.slot : null
+  if (slot !== null) {
+    if (!SLOTS[slot]) return bad('unknown slot. use mp3, stems or artwork.', 400)
+    if (!SLOTS[slot].includes(ext)) return bad(slot === 'mp3' ? 'the MP3 slot takes an .mp3 file.' : slot === 'stems' ? 'the stems slot takes a .zip file.' : 'artwork is a .jpg or .png file.', 415)
+  }
+  const extra = itemId || slot
+
   const id = newId('f_')
   const key = `sales/${sale.id}/${id}.${ext}`
   const upload = await env.DELIVERIES_BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: t.type } })
+  const cols = 'id, sale_id, kind, filename, ext, size, content_type, r2_key, upload_id, part_size, status, created_at'
   await db
     .prepare(
-      "INSERT INTO sale_files (id, sale_id, kind, filename, ext, size, content_type, r2_key, upload_id, part_size, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'uploading', ?11)",
+      extra
+        ? `INSERT INTO sale_files (${cols}, item_id, slot) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'uploading', ?11, ?12, ?13)`
+        : `INSERT INTO sale_files (${cols}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'uploading', ?11)`,
     )
-    .bind(id, sale.id, t.kind, filename, ext, size, t.type, key, upload.uploadId, PART_BYTES, nowIso())
+    .bind(...[id, sale.id, t.kind, filename, ext, size, t.type, key, upload.uploadId, PART_BYTES, nowIso(), ...(extra ? [itemId, slot] : [])])
     .run()
-  return json({ ok: true, file: { id, filename, kind: t.kind, size }, partSize: PART_BYTES, parts: Math.ceil(size / PART_BYTES) })
+  return json({ ok: true, file: { id, filename, kind: t.kind, size, item_id: itemId, slot }, partSize: PART_BYTES, parts: Math.ceil(size / PART_BYTES) })
 }
 
 async function fileOf(db: D1Database, sale: SaleRow, fid: string) {
@@ -450,6 +585,20 @@ async function completeUpload(env: Env, db: D1Database, request: Request, sale: 
   }
   await db.prepare("UPDATE sale_files SET status = 'ready', upload_id = NULL WHERE id = ?1").bind(f.id).run()
   await logEvent(db, sale.id, 'file_added', `${f.filename} (${f.kind})`)
+  // a slot holds one file: the new one replaces whatever was there
+  if (f.slot) {
+    const old = (
+      await db
+        .prepare("SELECT * FROM sale_files WHERE sale_id = ?1 AND slot = ?2 AND COALESCE(item_id, '') = ?3 AND status = 'ready' AND id != ?4")
+        .bind(sale.id, f.slot, f.item_id ?? '', f.id)
+        .all<FileRow>()
+    ).results ?? []
+    for (const o of old) {
+      await env.DELIVERIES_BUCKET.delete(o.r2_key)
+      await db.prepare('DELETE FROM sale_files WHERE id = ?1').bind(o.id).run()
+      await logEvent(db, sale.id, 'file_replaced', `${o.filename} -> ${f.filename}`)
+    }
+  }
   return json({ ok: true })
 }
 
@@ -542,7 +691,8 @@ export const onRequest: PagesFunction<Env, 'path'> = async (ctx: Ctx) => {
     }
   } catch (e) {
     const msg = String(e)
-    if (/no such table/i.test(msg)) return bad('sales tables missing: apply migrations/0004_direct_sales.sql', 503)
+    if (/no such table: (sales|sale_files|sale_events|stripe_events|license_templates)\b/i.test(msg)) return bad('sales tables missing: apply migrations/0004_direct_sales.sql', 503)
+    if (isMissingSchema(e)) return bad('sales tables are out of date: apply migrations/0005_sale_items.sql', 503)
     console.error('sales api', msg)
     return bad('something went wrong. try again.', 500)
   }

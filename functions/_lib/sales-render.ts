@@ -1,11 +1,12 @@
-// HTML + plain text for the delivery email and the customer download page (/d/<token>).
-// Koast look: black ground, cream type, uppercase tracked labels, hairline rules. Layout follows a classic
-// receipt email (logo, headline, one button, order table, details), written fresh for Koast.
-import type { FileRow, SaleRow } from './sales'
-import { longDate, METHOD_LABEL, money, orderNumber } from './sales'
+// HTML + plain text for the delivery email, the customer download page (/d/<token>) and the license files
+// (/d/<token>/license[-n].txt|pdf). Koast look: true black, cream type, small tracked labels, hairlines, lots of
+// air. No cards or panels. A sale can carry several beats; each one shows its own license.
+import { textPdf, type PdfLine } from './pdf'
+import type { FileRow, ItemRow, SaleRow } from './sales'
+import { longDate, methodLabel, money, orderFor } from './sales'
 
+const BLACK = '#000000'
 const INK = '#060606'
-const PANEL = '#0d0d0e'
 const LINE = '#1f1f22'
 const BONE = '#efe7d6'
 const MUTE = '#a9a397'
@@ -29,98 +30,158 @@ export function size(bytes: number): string {
 const KIND_LABEL: Record<string, string> = { mp3: 'MP3', wav: 'WAV', stems: 'Stems', artwork: 'Artwork' }
 export const kindLabel = (k: string) => KIND_LABEL[k] ?? 'File'
 
-function paymentLine(s: SaleRow): string {
+/** "$50.00 · Zelle", "Free". */
+export function paidLine(s: SaleRow): string {
   if (s.payment_method === 'free') return 'Free'
-  return METHOD_LABEL[s.payment_method] ?? 'Other'
+  return `${money(s.amount_cents, s.currency)} · ${methodLabel(s)}`
 }
 
-function receiptRows(s: SaleRow): [string, string][] {
+/** Path of an item's license file, relative to the download link: license.txt, license-2.pdf, ... */
+export const licensePath = (index: number, ext: 'txt' | 'pdf') => `license${index === 0 ? '' : `-${index + 1}`}.${ext}`
+
+/* ---------------- license files ---------------- */
+
+const slug = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'beat'
+
+export function licenseFilename(sale: SaleRow, item: ItemRow, ext: 'txt' | 'pdf'): string {
+  return `koast-license-${orderFor(sale)}-${slug(item.beat_title)}.${ext}`
+}
+
+function licenseHeader(sale: SaleRow, item: ItemRow, count: number): [string, string][] {
   return [
-    ['Order', orderNumber(s.id)],
-    ['Date', longDate(s.paid_at ?? s.created_at)],
-    ['Artist', s.customer_name],
-    ['Beat', s.beat_title],
-    ['License', s.license_name],
-    ['Payment', paymentLine(s)],
-    ['Total', money(s.amount_cents, s.currency)],
+    ['Order', orderFor(sale)],
+    ['Product', `Beat: "${item.beat_title}"${item.beat_ref ? ` (${item.beat_ref})` : ''}`],
+    ['License', `${item.license_name} (v${item.license_version})`],
+    ['Licensee', `${sale.customer_name} <${sale.customer_email}>`],
+    ['Date', longDate(sale.paid_at ?? sale.created_at)],
+    ['Paid', count > 1 && sale.payment_method !== 'free' ? `${paidLine(sale)} (order total, ${count} beats)` : paidLine(sale)],
   ]
+}
+
+/** The license as a plain text file: a short header, then the exact license copy stored on the sale. */
+export function licenseText(sale: SaleRow, item: ItemRow, count: number): string {
+  const head = licenseHeader(sale, item, count)
+  const pad = Math.max(...head.map(([k]) => k.length + 1)) + 2
+  return [
+    'KOAST · BEAT LICENSE',
+    '',
+    ...head.map(([k, v]) => `${`${k}:`.padEnd(pad)}${v}`),
+    '',
+    '-'.repeat(60),
+    '',
+    item.license_terms.replace(/\r\n/g, '\n'),
+    ...(item.custom_terms.trim() ? ['', 'CUSTOM TERMS', '', item.custom_terms.replace(/\r\n/g, '\n')] : []),
+    '',
+  ].join('\n')
+}
+
+export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Array {
+  const lines: PdfLine[] = [
+    { text: 'KOAST · BEAT LICENSE', bold: true, size: 9, color: 'dim' },
+    { text: `${item.beat_title}`, bold: true, size: 18, gap: 10 },
+    { text: `${item.license_name} license`, size: 11, gap: 2, color: 'dim' },
+    ...licenseHeader(sale, item, count).map(([k, v], i): PdfLine => ({ text: `${k}:  ${v}`, size: 9.5, gap: i === 0 ? 16 : 0 })),
+    { text: item.license_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 18 },
+  ]
+  if (item.custom_terms.trim()) {
+    lines.push({ text: 'CUSTOM TERMS', bold: true, size: 9, gap: 16, color: 'dim' }, { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 4 })
+  }
+  return textPdf(lines, { title: `${item.license_name} license · ${item.beat_title} · ${orderFor(sale)}`, footer: `koast.studio · ${orderFor(sale)}` })
 }
 
 /* ---------------- email ---------------- */
 
-export function deliveryEmail({ sale, files, url, origin }: { sale: SaleRow; files: FileRow[]; url: string; origin: string }) {
-  const order = orderNumber(sale.id)
-  const subject = `your files for "${sale.beat_title}" · ${order}`
+export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string }) {
+  const order = orderFor(sale)
+  const many = items.length > 1
+  const subject = many ? `your files · ${items.length} beats · ${order}` : `your files for "${items[0].beat_title}" · ${order}`
   const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
-  const rows = receiptRows(sale)
+  const date = longDate(sale.paid_at ?? sale.created_at)
+  const intro = many
+    ? `thanks ${first}. your ${items.length} beats are ready to download. each license is below.`
+    : `thanks ${first}. “${items[0].beat_title}” is ready to download. your license is below.`
 
-  const label = (t: string) => `<p style="margin:0 0 12px;font-family:${FONT};font-size:11px;line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;color:${MUTE};">${esc(t)}</p>`
-  const rule = `<tr><td style="padding:0;border-top:1px solid ${LINE};font-size:0;line-height:0;">&nbsp;</td></tr>`
+  const summary: [string, string][] = [
+    ['Order', order],
+    ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}`]),
+    ['Paid', paidLine(sale)],
+    ['Date', date],
+  ]
 
-  const table = rows
+  const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color};${extra}`
+  const hr = `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" bgcolor="${LINE}" style="height:1px;line-height:1px;font-size:1px;background:${LINE};">&nbsp;</td></tr></table></td></tr>`
+  const label = (s: string) => `<p style="margin:0;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">${esc(s)}</p>`
+
+  const rows = summary
     .map(
-      ([k, v]) => `<tr>
-        <td style="padding:10px 0;border-bottom:1px solid ${LINE};font-family:${FONT};font-size:11px;letter-spacing:0.14em;text-transform:uppercase;font-weight:700;color:${DIM};width:96px;vertical-align:top;">${esc(k)}</td>
-        <td style="padding:10px 0;border-bottom:1px solid ${LINE};font-family:${FONT};font-size:15px;line-height:22px;color:${BONE};text-align:right;">${esc(v)}</td>
-      </tr>`,
+      ([k, v], i) => `<tr>
+<td valign="top" style="padding:${i ? 10 : 0}px 16px 0 0;${t(12, DIM, 'line-height:18px;white-space:nowrap;')}">${esc(k)}</td>
+<td valign="top" align="right" style="padding:${i ? 10 : 0}px 0 0;${t(13, BONE, 'line-height:18px;text-align:right;')}">${esc(v)}</td>
+</tr>`,
     )
     .join('')
 
-  const fileList = files
-    .map(
-      (f) => `<tr>
-        <td style="padding:8px 0;font-family:${FONT};font-size:14px;line-height:20px;color:${BONE};">${esc(f.filename)}</td>
-        <td style="padding:8px 0;font-family:${FONT};font-size:12px;color:${DIM};text-align:right;white-space:nowrap;">${esc(kindLabel(f.kind))} · ${esc(size(f.size))}</td>
-      </tr>`,
-    )
-    .join('')
-
-  const custom = sale.custom_terms.trim()
-    ? `<tr><td style="padding:28px 0 0;">${label('Custom terms')}<div style="font-family:${FONT};font-size:14px;line-height:22px;color:${BONE};white-space:pre-wrap;">${verbatim(sale.custom_terms)}</div></td></tr>`
-    : ''
+  const licenses = items
+    .map((it, i) => {
+      const custom = it.custom_terms.trim()
+        ? `<p style="margin:20px 0 6px;${t(11, DIM, 'letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
+<div style="${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</div>`
+        : ''
+      const link = (ext: 'txt' | 'pdf') => `<a href="${esc(`${url}/${licensePath(i, ext)}`)}" style="color:${BONE};text-decoration:underline;">.${ext}</a>`
+      return `${hr}
+<tr><td style="padding:32px 0;">
+${label(many ? `license ${i + 1} of ${items.length}` : 'license')}
+<p style="margin:10px 0 0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
+<p style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>
+<div style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</div>
+${custom}
+<p style="margin:22px 0 0;${t(12, DIM, 'line-height:18px;')}">download license&nbsp;&nbsp;${link('txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link('pdf')}</p>
+</td></tr>`
+    })
+    .join('\n')
 
   const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" style="color-scheme:dark;background:${BLACK};">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="supported-color-schemes" content="dark">
 <title>${esc(subject)}</title>
+<style>:root{color-scheme:dark;supported-color-schemes:dark}body,table,td{background:${BLACK}}a{color:${BONE}}@media (max-width:480px){.pad{padding:32px 20px !important}}</style>
 </head>
-<body style="margin:0;padding:0;background:${INK};">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:${INK};">your files for ${esc(sale.beat_title)} are ready to download.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${INK};">
-<tr><td align="center" style="padding:40px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
-  <tr><td style="padding:0 0 32px;">
-    <img src="${esc(origin)}/assets/koast.studio-logo.png" width="140" alt="koast" style="display:block;width:140px;height:auto;border:0;color:${BONE};font-family:${FONT};font-size:28px;font-weight:800;">
-  </td></tr>
-  <tr><td>${label(`Order ${order}`)}
-    <h1 style="margin:0;font-family:${FONT};font-size:34px;line-height:38px;font-weight:800;letter-spacing:-0.02em;color:${BONE};">your files are ready.</h1>
-    <p style="margin:16px 0 0;font-family:${FONT};font-size:16px;line-height:24px;color:${MUTE};">thanks ${esc(first)}. everything for “${esc(sale.beat_title)}” is one tap away, along with your ${esc(sale.license_name.toLowerCase())} license.</p>
-  </td></tr>
-  <tr><td style="padding:28px 0 8px;">
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-      <td style="background:${BONE};border-radius:999px;">
-        <a href="${esc(url)}" style="display:inline-block;padding:15px 28px;font-family:${FONT};font-size:13px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:800;color:${INK};text-decoration:none;">download your files</a>
-      </td>
-    </tr></table>
-  </td></tr>
-  <tr><td style="padding:12px 0 32px;font-family:${FONT};font-size:12px;line-height:18px;color:${DIM};">${esc(RETENTION_NOTE)} this link is yours, keep it private.</td></tr>
-  ${rule}
-  <tr><td style="padding:28px 0 0;">${label('Receipt')}
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${table}</table>
-  </td></tr>
-  ${files.length ? `<tr><td style="padding:28px 0 0;">${label('Files')}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${fileList}</table></td></tr>` : ''}
-  <tr><td style="padding:32px 0 0;">${label('License')}
-    <div style="background:${PANEL};border:1px solid ${LINE};border-radius:8px;padding:20px;font-family:${FONT};font-size:13px;line-height:21px;color:${BONE};white-space:pre-wrap;">${verbatim(sale.license_terms)}</div>
-  </td></tr>
-  ${custom}
-  <tr><td style="padding:40px 0 0;">
-    <p style="margin:0;font-family:${FONT};font-size:13px;line-height:20px;color:${MUTE};">questions or trouble downloading? reply to this email.</p>
-    <p style="margin:20px 0 0;font-family:${FONT};font-size:11px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;color:${DIM};">koast · <a href="${esc(origin)}" style="color:${DIM};text-decoration:none;">koast.studio</a></p>
-  </td></tr>
+<body bgcolor="${BLACK}" style="margin:0;padding:0;background:${BLACK};color:${BONE};-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:${BLACK};">${esc(intro)}</div>
+<table role="presentation" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="background:${BLACK};">
+<tr><td align="center" class="pad" bgcolor="${BLACK}" style="padding:48px 24px;background:${BLACK};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+<tr><td style="padding:0 0 40px;">
+<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/koast.studio-logo.png" width="88" alt="koast" style="display:block;width:88px;height:auto;border:0;${t(18, BONE, 'font-weight:800;')}"></a>
+</td></tr>
+<tr><td style="padding:0 0 32px;">
+${label(`receipt · ${order}`)}
+<h1 style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">your files are ready.</h1>
+<p style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
+<td bgcolor="${BONE}" style="background:${BONE};border-radius:3px;"><a href="${esc(url)}" style="display:inline-block;padding:13px 22px;${t(14, INK, 'line-height:18px;font-weight:600;text-decoration:none;')}">download your files</a></td>
+</tr></table>
+<p style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>
+</td></tr>
+${hr}
+<tr><td style="padding:28px 0 32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table></td></tr>
+${licenses}
+${hr}
+<tr><td style="padding:28px 0 0;">
+<p style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions or trouble downloading? reply to this email.</p>
+<p style="margin:12px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · <a href="${esc(origin)}" style="color:${DIM};text-decoration:none;">koast.studio</a></p>
+</td></tr>
 </table>
 </td></tr>
 </table>
@@ -128,21 +189,31 @@ export function deliveryEmail({ sale, files, url, origin }: { sale: SaleRow; fil
 </html>`
 
   const text = [
-    `your files are ready. (order ${order})`,
+    `RECEIPT · ${order}`,
     '',
-    `thanks ${first}. everything for "${sale.beat_title}" is ready, along with your ${sale.license_name.toLowerCase()} license.`,
+    'your files are ready.',
+    intro.replace(/[“”]/g, '"'),
     '',
     `download your files: ${url}`,
+    `${RETENTION_NOTE} keep this link private.`,
     '',
-    `${RETENTION_NOTE} this link is yours, keep it private.`,
+    '---',
     '',
-    'RECEIPT',
-    ...rows.map(([k, v]) => `${k}: ${v}`),
+    ...summary.map(([k, v]) => `${k}: ${v}`),
+    ...items.flatMap((it, i) => [
+      '',
+      '---',
+      '',
+      many ? `LICENSE ${i + 1} OF ${items.length}` : 'LICENSE',
+      `${it.beat_title} · ${it.license_name} license`,
+      '',
+      it.license_terms,
+      ...(it.custom_terms.trim() ? ['', 'CUSTOM TERMS', it.custom_terms] : []),
+      '',
+      `download license: ${url}/${licensePath(i, 'txt')} (.txt) · ${url}/${licensePath(i, 'pdf')} (.pdf)`,
+    ]),
     '',
-    ...(files.length ? ['FILES', ...files.map((f) => `- ${f.filename} (${kindLabel(f.kind)}, ${size(f.size)})`), ''] : []),
-    'LICENSE',
-    sale.license_terms,
-    ...(sale.custom_terms.trim() ? ['', 'CUSTOM TERMS', sale.custom_terms] : []),
+    '---',
     '',
     'questions or trouble downloading? reply to this email.',
     'koast · koast.studio',
@@ -156,27 +227,38 @@ export function deliveryEmail({ sale, files, url, origin }: { sale: SaleRow; fil
 const PAGE_CSS = `
 :root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:${INK};color:${BONE};font-family:${FONT};-webkit-font-smoothing:antialiased;line-height:1.5}
-main{max-width:640px;margin:0 auto;padding:max(40px,env(safe-area-inset-top)) 20px 64px}
-.logo{display:block;width:120px;height:auto;margin-bottom:40px}
-.label{margin:0 0 12px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:${MUTE}}
-h1{margin:0;font-size:clamp(30px,6vw,44px);line-height:1.05;font-weight:800;letter-spacing:-.02em}
-.lede{margin:14px 0 0;color:${MUTE};font-size:16px}
-section{margin-top:40px;border-top:1px solid ${LINE};padding-top:28px}
-table{width:100%;border-collapse:collapse}
-td{padding:10px 0;border-bottom:1px solid ${LINE};vertical-align:top}
-td.k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:${DIM};width:110px}
-td.v{text-align:right;font-size:15px}
+html{background:${INK}}
+body{margin:0;background:${INK};color:${BONE};font-family:${FONT};-webkit-font-smoothing:antialiased;line-height:1.5;font-size:16px}
+main{max-width:680px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 20px max(56px,env(safe-area-inset-bottom))}
+.logo{display:inline-block;margin-bottom:56px}
+.logo img{display:block;width:84px;height:auto}
+.label{margin:0;font-size:11px;line-height:16px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:${DIM}}
+h1{margin:14px 0 0;font-size:clamp(2.6rem,9vw,4.5rem);line-height:.95;font-weight:800;letter-spacing:-.05em;text-transform:lowercase;overflow-wrap:anywhere}
+.meta{margin:18px 0 0;color:${MUTE};font-size:15px}
+.beat{margin-top:56px}
+.beat-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding-bottom:14px;border-bottom:1px solid ${LINE}}
+h2{margin:0;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
+.tier{font-size:14px;color:${MUTE}}
 ul{list-style:none;margin:0;padding:0}
-li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid ${LINE}}
-.name{min-width:0;overflow-wrap:anywhere}
-.meta{display:block;font-size:12px;color:${DIM};margin-top:2px}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 22px;border-radius:999px;background:${BONE};color:${INK};text-decoration:none;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:800}
-.btn:focus-visible{outline:2px solid ${BONE};outline-offset:3px}
-.terms{background:${PANEL};border:1px solid ${LINE};border-radius:8px;padding:20px;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
-.note{font-size:12px;color:${DIM};margin-top:14px}
-footer{margin-top:48px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:${DIM}}
+li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
+.fname{display:block;font-size:15px;overflow-wrap:anywhere}
+.fmeta{display:block;font-size:13px;color:${DIM};margin-top:2px}
+.btn{flex:none;display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 20px;border-radius:999px;background:#fff;color:${INK};text-decoration:none;font-size:14px;font-weight:600;text-transform:lowercase;transition:transform .15s ease,background-color .15s ease}
+.btn-line{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid ${LINE};color:${BONE};text-decoration:none;font-size:14px;font-weight:500;transition:border-color .15s ease}
+@media (hover:hover) and (pointer:fine){.btn:hover{background:${BONE}}.btn-line:hover{border-color:${MUTE}}}
+.btn:active{transform:scale(.97)}
+.btn:focus-visible,.btn-line:focus-visible,.logo:focus-visible{outline:2px solid ${BONE};outline-offset:3px}
+.license{margin-top:28px}
+.terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
+.custom{margin-top:20px}
+.lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:20px}
+.lic-dl span{font-size:13px;color:${DIM};margin-right:4px}
+.empty{margin:14px 0 0;color:${MUTE};font-size:15px}
+.note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
+footer{margin-top:28px;font-size:13px;color:${DIM}}
 footer a{color:${DIM};text-decoration:none}
+footer a:hover{color:${BONE}}
+@media (prefers-reduced-motion:reduce){.btn,.btn-line{transition:none}.btn:active{transform:none}}
 `
 
 function page(title: string, body: string): string {
@@ -187,6 +269,7 @@ function page(title: string, body: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="${INK}">
 <title>${esc(title)}</title>
 <link rel="icon" href="/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -195,47 +278,57 @@ function page(title: string, body: string): string {
 <style>${PAGE_CSS}</style>
 </head>
 <body><main>
-<a href="/" aria-label="koast.studio"><img class="logo" src="/assets/koast.studio-logo.png" alt="koast"></a>
+<a class="logo" href="/" aria-label="koast.studio home"><img src="/assets/koast.studio-logo.png" width="84" alt="koast"></a>
 ${body}
 <footer>koast · <a href="/">koast.studio</a></footer>
 </main></body>
 </html>`
 }
 
-export function downloadPage(sale: SaleRow, files: FileRow[], token: string): string {
-  const order = orderNumber(sale.id)
-  const rows = receiptRows(sale)
-    .map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td class="v">${esc(v)}</td></tr>`)
-    .join('')
-  const list = files.length
-    ? `<ul>${files
-        .map(
-          (f) => `<li><span class="name">${esc(f.filename)}<span class="meta">${esc(kindLabel(f.kind))} · ${esc(size(f.size))}</span></span><a class="btn" href="/d/${token}/${esc(f.id)}" download aria-label="download ${esc(f.filename)}">download</a></li>`,
-        )
-        .join('')}</ul>`
-    : '<p class="lede">no files on this order yet. reply to your receipt email and we’ll sort it out.</p>'
-  const custom = sale.custom_terms.trim() ? `<section><p class="label">Custom terms</p><div class="terms">${esc(sale.custom_terms)}</div></section>` : ''
+export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], token: string): string {
+  const order = orderFor(sale)
+  const ids = new Set(items.map((i) => i.id))
+  const beats = items
+    .map((it, i) => {
+      const mine = files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === it.id : i === 0))
+      const list = mine.length
+        ? `<ul>${mine
+            .map(
+              (f) =>
+                `<li><span><span class="fname">${esc(f.filename)}</span><span class="fmeta">${esc(kindLabel(f.kind))} · ${esc(size(f.size))}</span></span><a class="btn" href="/d/${token}/${esc(f.id)}" download aria-label="download ${esc(f.filename)}">download</a></li>`,
+            )
+            .join('')}</ul>`
+        : '<p class="empty">no files for this beat yet. reply to your receipt email and we’ll sort it out.</p>'
+      const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
+      const dl = (ext: 'txt' | 'pdf') =>
+        `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
+      return `<section class="beat" aria-label="${esc(it.beat_title)}">
+<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div>
+${list}
+<div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
+<div class="lic-dl"><span>download license</span>${dl('txt')}${dl('pdf')}</div></div>
+</section>`
+    })
+    .join('\n')
   return page(
-    `${sale.beat_title} · ${order}`,
-    `<p class="label">Order ${esc(order)}</p>
+    `${items.length > 1 ? `${items.length} beats` : items[0].beat_title} · ${order}`,
+    `<p class="label">order ${esc(order)}</p>
 <h1>your files.</h1>
-<p class="lede">“${esc(sale.beat_title)}” · ${esc(sale.license_name)} license</p>
-<section aria-label="files"><p class="label">Files</p>${list}<p class="note">${esc(RETENTION_NOTE.replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p></section>
-<section aria-label="receipt"><p class="label">Receipt</p><table>${rows}</table></section>
-<section aria-label="license"><p class="label">License</p><div class="terms">${esc(sale.license_terms)}</div></section>
-${custom}`,
+<p class="meta">${esc(paidLine(sale))} · ${esc(longDate(sale.paid_at ?? sale.created_at))}</p>
+${beats}
+<p class="note">${esc(RETENTION_NOTE.replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,
   )
 }
 
 export function inactivePage(): string {
   return page(
     'link not active · koast',
-    `<p class="label">Download</p>
-<h1>this link isn’t active.</h1>
-<p class="lede">it may have been replaced with a newer one, or the order isn’t complete yet. check your latest email from koast, or reply to it and we’ll help.</p>`,
+    `<p class="label">download</p>
+<h1>link not active.</h1>
+<p class="meta">it may have been replaced with a newer one, or the order isn’t complete yet. check your latest email from koast, or reply to it and we’ll help.</p>`,
   )
 }
 
 export function unavailablePage(): string {
-  return page('downloads unavailable · koast', `<p class="label">Download</p><h1>downloads are offline right now.</h1><p class="lede">try again in a little while.</p>`)
+  return page('downloads unavailable · koast', `<p class="label">download</p><h1>back soon.</h1><p class="meta">downloads are offline right now. try again in a little while.</p>`)
 }

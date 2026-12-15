@@ -12,6 +12,12 @@ export const METHODS = [...MANUAL_METHODS, 'stripe'] as const
 export type Method = (typeof METHODS)[number]
 export const METHOD_LABEL: Record<Method, string> = { free: 'Free', apple_pay: 'Apple Pay', zelle: 'Zelle', venmo: 'Venmo', other: 'Other', stripe: 'Stripe' }
 export const isMethod = (v: unknown): v is Method => typeof v === 'string' && (METHODS as readonly string[]).includes(v)
+/** What the customer and admin see for the payment method: an "other" payment shows its own label. */
+export function methodLabel(s: { payment_method: string; payment_label?: string | null }): string {
+  if (s.payment_method === 'other' && s.payment_label?.trim()) return s.payment_label.trim()
+  return METHOD_LABEL[s.payment_method as Method] ?? 'Other'
+}
+export const PAYMENT_LABEL_MAX = 40
 export const isManual = (v: unknown): v is (typeof MANUAL_METHODS)[number] => typeof v === 'string' && (MANUAL_METHODS as readonly string[]).includes(v)
 
 export type Status = 'draft' | 'awaiting_payment' | 'paid' | 'cancelled' | 'refunded' | 'disputed'
@@ -50,6 +56,23 @@ export type SaleRow = {
   email_attempts: number
   email_sent_at: string | null
   email_error: string | null
+  /** migration 0005; missing (undefined) before it is applied */
+  payment_label?: string
+}
+
+/** One beat on a sale, with its own license copy (migration 0005). Older sales have one virtual item, id 'main'. */
+export type ItemRow = {
+  id: string
+  sale_id: string
+  position: number
+  beat_title: string
+  beat_ref: string | null
+  beat_key: string
+  license_type: string
+  license_name: string
+  license_version: number
+  license_terms: string
+  custom_terms: string
 }
 
 export type FileRow = {
@@ -68,6 +91,9 @@ export type FileRow = {
   created_at: string
   downloads: number
   last_download_at: string | null
+  /** migration 0005: the beat (sale_items.id) and slot (mp3 / stems / artwork) a file belongs to */
+  item_id?: string | null
+  slot?: string | null
 }
 
 export const nowIso = () => new Date().toISOString()
@@ -77,8 +103,26 @@ export function newId(prefix: string): string {
   return prefix + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** Short order number shown to the customer: KS-XXXXXXXX. */
-export const orderNumber = (id: string) => `KS-${id.replace(/^s_/, '').slice(0, 8).toUpperCase()}`
+/** The 8-character code an order number is built from (first 8 hex of the sale id, uppercase). */
+export const orderCode = (id: string) => id.replace(/^s_/, '').slice(0, 8).toUpperCase()
+
+/** Order number for a new sale: K-XXXXXXXX. */
+export const orderNumber = (id: string) => `K-${orderCode(id)}`
+
+/**
+ * Order number to show for an existing sale. Sales created before the K- prefix have "KS-XXXXXXXX" in their
+ * stored license copy, which is what the customer was given: keep showing that one. No data is migrated.
+ */
+export function orderFor(sale: { id: string; license_terms?: string | null }): string {
+  const code = orderCode(sale.id)
+  return sale.license_terms?.includes(`KS-${code}`) ? `KS-${code}` : `K-${code}`
+}
+
+/** "K-1A2B3C4D", "ks-1a2b3c4d" or a bare "1a2b3c4d" -> the hex code to look a sale up by, else null. */
+export function orderQuery(q: string): string | null {
+  const m = q.trim().match(/^(?:ks?-)?([0-9a-f]{8})$/i)
+  return m ? m[1].toLowerCase() : null
+}
 
 export function money(cents: number, currency = 'usd'): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() }).format(cents / 100)
@@ -172,13 +216,72 @@ export async function readyFiles(db: D1Database, saleId: string): Promise<FileRo
   return results ?? []
 }
 
-/** Other live exclusive sales of the same beat (draft and closed sales don't count). */
-export async function exclusiveConflicts(db: D1Database, key: string, exceptId?: string): Promise<Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at'>[]> {
-  const { results } = await db
-    .prepare("SELECT id, status, customer_name, created_at FROM sales WHERE beat_key = ?1 AND license_type = 'exclusive' AND status IN ('awaiting_payment','paid','disputed') AND id != ?2 ORDER BY created_at")
-    .bind(key, exceptId ?? '')
-    .all<Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at'>>()
-  return results ?? []
+/** True when D1 says a table / column from a later migration isn't there yet. */
+export const isMissingSchema = (e: unknown) => /no such (table|column)/i.test(String(e))
+
+/** The sale itself as its one beat (sales made before migration 0005, or with no item rows). */
+export function legacyItem(sale: SaleRow): ItemRow {
+  return {
+    id: 'main',
+    sale_id: sale.id,
+    position: 1,
+    beat_title: sale.beat_title,
+    beat_ref: sale.beat_ref,
+    beat_key: sale.beat_key,
+    license_type: sale.license_type,
+    license_name: sale.license_name,
+    license_version: sale.license_version,
+    license_terms: sale.license_terms,
+    custom_terms: sale.custom_terms,
+  }
+}
+
+/** The sale's beats, in order. A sale without item rows (or a database without 0005) is one beat. */
+export async function storedItems(db: D1Database, saleId: string): Promise<ItemRow[]> {
+  try {
+    const { results } = await db.prepare('SELECT * FROM sale_items WHERE sale_id = ?1 ORDER BY position, id').bind(saleId).all<ItemRow>()
+    return results ?? []
+  } catch (e) {
+    if (isMissingSchema(e)) return []
+    throw e
+  }
+}
+
+export async function itemsOf(db: D1Database, sale: SaleRow): Promise<ItemRow[]> {
+  const rows = await storedItems(db, sale.id)
+  return rows.length ? rows : [legacyItem(sale)]
+}
+
+/** Files grouped under their beat. Files with no beat (older uploads) go to the first one. */
+export function groupFiles<F extends Pick<FileRow, 'item_id'>>(items: ItemRow[], files: F[]): { item: ItemRow; files: F[] }[] {
+  const ids = new Set(items.map((i) => i.id))
+  return items.map((item, i) => ({ item, files: files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === item.id : i === 0)) }))
+}
+
+type Conflict = Pick<SaleRow, 'id' | 'status' | 'customer_name' | 'created_at' | 'license_terms'>
+
+/** Other live exclusive sales of the same beat (draft and closed sales don't count), across every beat on a sale. */
+export async function exclusiveConflicts(db: D1Database, key: string, exceptId?: string): Promise<Conflict[]> {
+  const live = "status IN ('awaiting_payment','paid','disputed') AND id != ?2"
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT id, status, customer_name, created_at, license_terms FROM sales s WHERE ${live} AND (
+           EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id AND i.beat_key = ?1 AND i.license_type = 'exclusive')
+           OR (NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id) AND s.beat_key = ?1 AND s.license_type = 'exclusive')
+         ) ORDER BY created_at`,
+      )
+      .bind(key, exceptId ?? '')
+      .all<Conflict>()
+    return results ?? []
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e
+    const { results } = await db
+      .prepare(`SELECT id, status, customer_name, created_at, license_terms FROM sales WHERE beat_key = ?1 AND license_type = 'exclusive' AND ${live} ORDER BY created_at`)
+      .bind(key, exceptId ?? '')
+      .all<Conflict>()
+    return results ?? []
+  }
 }
 
 /* ---- what is configured ---- */
@@ -218,8 +321,7 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
     .bind(nowIso(), sale.id)
     .first<{ email_attempts: number }>()
   const n = attempt?.email_attempts ?? sale.email_attempts + 1
-  const files = await readyFiles(db, sale.id)
-  const mail = deliveryEmail({ sale, files, url, origin })
+  const mail = deliveryEmail({ sale, items: await itemsOf(db, sale), url, origin })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {
