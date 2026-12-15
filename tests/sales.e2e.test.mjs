@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { after, before, describe, test } from 'node:test'
 
+const norm = (x) => x.replace(/\s+/g, ' ').trim()
 const ROOT = new URL('..', import.meta.url).pathname
 const PASSWORD = 'test-admin-password'
 const LINK_SECRET = 'test-link-secret-' + 'x'.repeat(40)
@@ -601,7 +602,7 @@ describe('direct sales', () => {
     assert.ok(!/Fee:/.test(blank.created.items[0].license_terms), 'no fee sentence in the license copy')
     assert.ok(!blank.text.includes('Paid:') && !blank.html.includes('>Paid<'), 'no Paid row in the email')
     assert.ok(!/\$0/.test(blank.html + blank.text + blank.page + blank.txt), 'never shown as $0')
-    assert.ok(!/^Paid:/m.test(blank.txt) && !blank.pdf.includes('(Paid'), 'no Paid line in the license files')
+    assert.ok(!/^(Paid|Fee)\b/m.test(blank.txt) && !blank.pdf.includes('(Paid') && !blank.pdf.includes('(Fee)'), 'no fee row in the license files')
     assert.equal(blank.listed.paid_text, null)
     noFree(blank, 'blank')
 
@@ -610,7 +611,7 @@ describe('direct sales', () => {
     assert.equal(zero.created.sale.amount_omitted, false)
     assert.equal(zero.created.sale.paid_text, '$0.00 · Venmo')
     assert.match(zero.created.items[0].license_terms, /Fee: \$0\.00\./)
-    assert.ok(zero.text.includes('Paid: $0.00 · Venmo') && zero.page.includes('$0.00 · Venmo') && zero.txt.includes('$0.00 · Venmo'))
+    assert.ok(zero.text.includes('Paid: $0.00 · Venmo') && zero.page.includes('$0.00 · Venmo') && /^Fee {8}\$0\.00$/m.test(zero.txt))
     noFree(zero, 'zero')
 
     // $0 + Other "Forearm Tattoo": the label everywhere, no $0, no free
@@ -619,7 +620,7 @@ describe('direct sales', () => {
     assert.match(tat.created.items[0].license_terms, /Fee: Forearm Tattoo\./)
     assert.ok(tat.text.includes('Paid: Forearm Tattoo') && tat.html.includes('Forearm Tattoo'))
     assert.ok(tat.page.includes('<p class="meta">Forearm Tattoo · '))
-    assert.ok(tat.txt.includes('Forearm Tattoo') && tat.pdf.includes('Forearm Tattoo'))
+    assert.ok(/^Fee {8}Forearm Tattoo$/m.test(tat.txt) && tat.pdf.includes('(Fee)') && tat.pdf.includes('(Forearm Tattoo)'))
     assert.equal(tat.listed.paid_text, 'Forearm Tattoo')
     assert.ok(!/\$0/.test(tat.html + tat.text + tat.page + tat.txt), 'the label replaces $0')
     noFree(tat, 'tattoo')
@@ -762,7 +763,7 @@ describe('direct sales', () => {
     const page = await fetchText(freeLink)
     assert.ok(page.text.includes(`order ${order}`))
     const lic = await fetchText(`${freeLink}/license.txt`)
-    assert.ok(lic.text.includes(`Order:     ${order}`))
+    assert.ok(lic.text.includes(`Order      ${order}`))
     const stripeName = mock.stripe.find((x) => x.path === '/v1/prices' && x.params['metadata[sale_id]'] === stripeSale.id).params['product_data[name]']
     assert.match(stripeName, /\(KST-\d{3}\)$/, stripeName)
     assert.ok(stripeName.endsWith(`(${stripeSale.order})`), stripeName)
@@ -821,9 +822,12 @@ describe('direct sales', () => {
     assert.match(txt.headers.get('content-disposition'), new RegExp(`^attachment; filename="koast-license-${order}-free-beat\\.txt"`))
     assert.equal(txt.headers.get('cache-control'), 'private, no-store')
     const body = await txt.text()
-    for (const line of [`Order:     ${order}`, 'Product:   Beat: "Free Beat"', `License:   ${sale.license_name} (v1)`, 'Licensee:  Free Person <free@example.com>', 'Paid:      Free']) assert.ok(body.includes(line), line)
-    assert.match(body, /Date: {6}[A-Z][a-z]+ \d{1,2}, \d{4}/)
-    assert.ok(body.includes(sale.license_terms), 'the exact stored license copy')
+    assert.ok(body.startsWith('koast\n' + '='.repeat(72) + '\nBEAT LICENSE · '), 'wordmark header')
+    for (const line of [`Order      ${order}`, 'Licensor   Koast', 'Licensee   Free Person (free@example.com)', 'Beat       Free Beat', `License    ${sale.license_name} (v1)`, 'Fee        Free']) assert.ok(body.split('\n').includes(line), line)
+    assert.match(body, /^Date {7}[A-Z][a-z]+ \d{1,2}, \d{4}$/m)
+    assert.ok(norm(body).includes(norm(sale.license_terms)), 'the exact stored license copy (wrapped)')
+    assert.ok(body.split('\n').every((l) => l.length <= 72 || !l.includes(' ')), 'wrapped at 72')
+    assert.ok(!/&(amp|lt|gt|quot|#\d+);/.test(body), 'no HTML entities')
 
     const pdf = await fetch(`${freeLink}/license.pdf`)
     assert.equal(pdf.status, 200)
@@ -835,7 +839,7 @@ describe('direct sales', () => {
     assert.ok(raw.startsWith('%PDF-1.4'))
     assert.ok(raw.trimEnd().endsWith('%%EOF'))
     assert.match(raw, /\/Type \/Catalog/)
-    for (const s of [`(Order:  ${order})`, '(Licensee:  Free Person <free@example.com>)', '(LEASE LICENSE \\(NON-EXCLUSIVE\\))']) assert.ok(raw.includes(s), s)
+    for (const s of ['(Order)', `(${order})`, '(Licensor)', '(Koast)', '(Licensee)', '(Free Person \\(free@example.com\\))', '(Fee)', '(Free)']) assert.ok(raw.includes(s), s)
     // xref offsets point at real objects
     const xref = Number(raw.match(/startxref\n(\d+)/)[1])
     assert.ok(raw.slice(xref).startsWith('xref'))
@@ -875,7 +879,7 @@ describe('direct sales', () => {
     assert.deepEqual(tables.filter((x) => !x.includes('bgcolor="#000000"')).length, 1, 'only the button table has no black bgcolor')
     const cells = html.match(/<td\b[^>]*>/g)
     assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
-    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring'], 'only the button ring is not black / divider')
+    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring', 'btn-ring', 'btn-ring'], 'only the button rings (files + two license pills) are not black / divider')
     // layer 3: every inline color / background-color is !important
     const decls = [...html.matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
     assert.ok(decls.length > 40)
@@ -905,7 +909,7 @@ describe('direct sales', () => {
     assert.equal((await fetch(`${site.base}/assets/email-logo.png`)).status, 200)
     // one button: the site's white pill (.btn-solid) with black Inter Tight text; no other pills or panels
     assert.equal((html.match(/download your files<\/a>/g) ?? []).length, 1)
-    assert.equal((html.match(/999px/g) ?? []).length, 2, 'only the button ring and pill are rounded')
+    assert.equal((html.match(/999px/g) ?? []).length, 6, 'only the three pills and their rings are rounded')
     assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;"><a class="btn" href="[^"]+" style="display:inline-block;background-color:#ffffff !important;border-radius:999px;padding:15px 24px 16px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:#060606 !important;text-decoration:none;">download your files<\/a><\/td>/)
     // the button keeps white / black where clients force their own dark mode, and Inter Tight is loaded where fonts load
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^\n]*\.btn\{background-color:#ffffff!important;color:#060606!important\}\}\n/)
@@ -1002,7 +1006,7 @@ describe('direct sales', () => {
     const page = await fetchText(p.data.sale.download_url)
     assert.ok(page.text.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
     const lic = await fetchText(`${p.data.sale.download_url}/license.txt`)
-    assert.ok(lic.text.includes('Paid:      $75.00 · Svc & <Co>'))
+    assert.ok(lic.text.includes('Fee        $75.00'))
 
     // a manual sale switched to "other" at payment time needs a label then
     const z = (await newSale({ customer_name: 'Switch', customer_email: 'switch@example.com', amount: '20', payment_method: 'zelle' })).data.sale
@@ -1101,12 +1105,13 @@ describe('direct sales', () => {
     const l1 = await fetch(`${url}/license.txt`)
     assert.match(l1.headers.get('content-disposition'), new RegExp(`filename="koast-license-${multi.order}-sunset-loop\\.txt"`))
     const t1 = await l1.text()
-    assert.ok(t1.includes('Product:   Beat: "Sunset Loop"') && t1.includes(a.license_terms) && !t1.includes('CUSTOM TERMS'))
-    assert.ok(t1.includes('Paid:      $120.00 · Service (order total, 2 beats)'))
+    assert.ok(norm(t1).includes(norm(a.license_terms)) && !t1.includes('CUSTOM TERMS'))
+    for (const line of ['Beat 1 of 2   Sunset Loop · Lease (this license)', 'Beat 2 of 2   Harbor Lights (BS-42) · Unlimited', 'Licensor      Koast']) assert.ok(t1.split('\n').includes(line), line)
+    assert.match(t1, /^Fee {11}\$120\.00 order total \(Service\)$/m)
     const l2 = await fetch(`${url}/license-2.txt`)
     assert.match(l2.headers.get('content-disposition'), new RegExp(`filename="koast-license-${multi.order}-harbor-lights\\.txt"`))
     const t2 = await l2.text()
-    assert.ok(t2.includes('Product:   Beat: "Harbor Lights" (BS-42)') && t2.includes('License:   Unlimited (v1)') && t2.includes(b.license_terms) && t2.includes(`CUSTOM TERMS\n(These add to the license above. Where they differ, these apply.)\n\n${custom}`))
+    assert.ok(t2.includes('Beat 2 of 2   Harbor Lights (BS-42) · Unlimited (this license)') && t2.includes('License       Unlimited (v1)') && norm(t2).includes(norm(b.license_terms)) && t2.includes(`CUSTOM TERMS\n(These add to the license above. Where they differ, these apply.)\n\n`) && norm(t2.split('CUSTOM TERMS')[1]).includes(norm(custom)))
     const p2 = await fetch(`${url}/license-2.pdf`)
     assert.equal(p2.headers.get('content-type'), 'application/pdf')
     assert.match(p2.headers.get('content-disposition'), /harbor-lights\.pdf"/)
@@ -1407,7 +1412,7 @@ describe('direct sales', () => {
         assert.ok(cv.natural > 0, 'cover decoded on the page')
         assert.equal(cv.w, label === 'phone' ? 88 : 112)
         assert.equal(cv.alt, 'cover art for Cover Beat')
-        assert.equal(await pg.locator('a[download]', { hasText: 'download' }).count(), 2, 'mp3 + stems only; the cover is not a download')
+        assert.equal(await pg.locator('a[download]:not(.lic-dl a)', { hasText: 'download' }).count(), 2, 'mp3 + stems only; the cover is not a download')
         if (shotDir) await pg.screenshot({ path: join(shotDir, `download-cover-${label}.png`), fullPage: true })
         await pg.setContent(mail.body.html, { waitUntil: 'load' })
         const em = await pg.locator('img[alt="cover art: Cover Beat"]').evaluate((el) => el.naturalWidth)
@@ -1611,6 +1616,141 @@ describe('direct sales', () => {
     assert.equal(m.body.subject, '"Alpha" + 2 more · your files are ready')
     assert.ok(!m.body.subject.includes(c.data.sale.order) && !/K-|KS-/.test(m.body.subject))
     assert.ok(m.body.html.includes(`receipt · ${c.data.sale.order}`))
+  })
+
+  test('license documents: logo on page 1, details table (Licensor "Koast", fee rules), real download buttons', async (t) => {
+    const shotDir = process.env.SALES_SHOTS
+    const pdfOf = async (url) => Buffer.from(await (await fetch(url)).arrayBuffer()).toString('latin1')
+    const txtOf = async (url) => (await fetch(url)).text()
+    const rows = (txt) => txt.split('\n')
+    const pageOne = (raw) => {
+      const kids = raw.match(/\/Kids \[([^\]]+)\]/)[1].match(/(\d+) 0 R/g).map((r) => Number(r.split(' ')[0]))
+      const obj = (id) => raw.slice(raw.indexOf(`\n${id} 0 obj`) + 1).split('endobj')[0]
+      const page = obj(kids[0])
+      const content = obj(Number(page.match(/\/Contents (\d+) 0 R/)[1]))
+      return { page, content, kids, obj }
+    }
+
+    // priced: $75 by Zelle on an unedited template
+    const priced = (await newSale({ customer_name: 'Priced Buyer', customer_email: 'priced@example.com', beat_title: 'Gold Coast', license_type: 'unlimited', amount: '75', payment_method: 'zelle' })).data
+    await upload(priced.sale.id, 'gold.mp3', mp3(), { item_id: priced.items[0].id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${priced.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle' } })).status, 200)
+    const pm = emailsTo('priced@example.com')[0]
+    const purl = linkFrom(pm)
+    const ptxt = await txtOf(`${purl}/license.txt`)
+    const order = priced.sale.order
+    assert.ok(ptxt.startsWith(`koast\n${'='.repeat(72)}\nBEAT LICENSE · UNLIMITED\n`))
+    for (const line of [`Order      ${order}`, 'Licensor   Koast', 'Licensee   Priced Buyer (priced@example.com)', 'Beat       Gold Coast', 'License    Unlimited (v1)', 'Fee        $75.00']) assert.ok(rows(ptxt).includes(line), line)
+    assert.deepEqual(rows(ptxt).filter((l) => /^Licensor\s/.test(l)), ['Licensor   Koast'], 'licensor is exactly "Koast"')
+    assert.ok(ptxt.includes('Licensor: Koast.') && !ptxt.includes('koast.studio)'), 'the default template names the licensor "Koast."')
+    assert.ok(rows(ptxt).every((l) => l.length <= 72 || !l.includes(' ')), 'wrapped at 72')
+    assert.ok(!/&(amp|lt|gt|quot|#\d+);/.test(ptxt), 'no HTML entities')
+    assert.ok(ptxt.indexOf('Order') < ptxt.indexOf('-'.repeat(72)) && ptxt.indexOf('-'.repeat(72)) < ptxt.indexOf('Licensor: Koast.'), 'details table above the license copy')
+
+    const praw = await pdfOf(`${purl}/license.pdf`)
+    // the logo: one image XObject, drawn only on page 1, text stays real text
+    assert.equal((praw.match(/\/Subtype \/Image/g) ?? []).length, 1)
+    assert.match(praw, /\/Type \/XObject \/Subtype \/Image \/Width 480 \/Height 151 \/ColorSpace \/DeviceGray \/BitsPerComponent 8 \/Filter \/FlateDecode/)
+    const one = pageOne(praw)
+    assert.match(one.page, /\/XObject << \/Im1 \d+ 0 R >>/)
+    assert.match(one.content, /cm \/Im1 Do Q/)
+    assert.ok(one.content.indexOf('/Im1 Do') < one.content.indexOf('(BEAT LICENSE)'), 'logo above the heading')
+    for (const k of one.kids.slice(1)) assert.ok(!one.obj(k).includes('/Im1'), 'logo on page 1 only')
+    for (const s of ['(Order)', `(${order})`, '(Licensor)', '(Koast)', '(Licensee)', '(Fee)', '($75.00)', '(Gold Coast)']) assert.ok(one.content.includes(s) || praw.includes(s), s)
+    assert.ok(one.content.includes('(Licensor)') && one.content.includes('(Koast)'), 'licensor row on page 1')
+
+    // $0 + Other "Forearm Tattoo": the label is the fee
+    const tat = (await newSale({ customer_name: 'Ink Two', customer_email: 'ink2@example.com', beat_title: 'Needle', license_type: 'unlimited', amount: '0', payment_method: 'other', payment_label: 'Forearm Tattoo' })).data
+    await upload(tat.sale.id, 'n.mp3', mp3(), { item_id: tat.items[0].id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${tat.sale.id}/record-payment`, { method: 'POST', body: { method: 'other', payment_label: 'Forearm Tattoo' } })).status, 200)
+    const turl = linkFrom(emailsTo('ink2@example.com')[0])
+    const ttxt = await txtOf(`${turl}/license.txt`)
+    assert.ok(rows(ttxt).includes('Fee        Forearm Tattoo') && !/\$0|free/i.test(ttxt.split('-'.repeat(72))[0]))
+    const traw = await pdfOf(`${turl}/license.pdf`)
+    assert.ok(traw.includes('(Fee)') && traw.includes('(Forearm Tattoo)') && !traw.includes('($0.00)'))
+
+    // blank amount: no fee row at all
+    const blank = (await newSale({ customer_name: 'No Amount', customer_email: 'noamt2@example.com', beat_title: 'Open', license_type: 'unlimited', amount: '', payment_method: 'apple_pay' })).data
+    await upload(blank.sale.id, 'o.mp3', mp3(), { item_id: blank.items[0].id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${blank.sale.id}/record-payment`, { method: 'POST', body: { method: 'apple_pay' } })).status, 200)
+    const burl = linkFrom(emailsTo('noamt2@example.com')[0])
+    const btxt = await txtOf(`${burl}/license.txt`)
+    assert.ok(!rows(btxt).some((l) => /^Fee\b/.test(l)), btxt)
+    assert.ok(!/\$0|free/i.test(btxt.split('-'.repeat(72))[0]), btxt)
+    assert.ok(!/\$0/.test(btxt), btxt)
+    assert.ok(rows(btxt).includes('Licensor   Koast'))
+    const braw = await pdfOf(`${burl}/license.pdf`)
+    assert.ok(!braw.includes('(Fee)') && braw.includes('(Koast)'))
+
+    // download page: real buttons, pdf first, pointing at this sale's files
+    const ppage = (await fetchText(purl)).text
+    const token = purl.split('/d/')[1]
+    const btn = (ext) => new RegExp(`<a class="btn" href="/d/${token}/license\\.${ext}" download aria-label="download the Gold Coast license \\(\\.${ext}\\)">download license \\(\\.${ext}\\)</a>`)
+    assert.match(ppage, btn('pdf'))
+    assert.match(ppage, btn('txt'))
+    assert.ok(ppage.indexOf('license.pdf') < ppage.indexOf('license.txt'))
+    // the email: two license pills to the same files, plain text in sync
+    for (const ext of ['pdf', 'txt']) {
+      assert.ok(pm.body.html.includes(`href="${purl}/license.${ext}"`) && pm.body.html.includes(`>license (.${ext})</a>`), ext)
+      assert.ok(pm.body.text.includes(`${purl}/license.${ext} (.${ext})`), ext)
+    }
+
+    // license-only (no files): the buttons are the page's main actions; multi-beat gets license-2
+    const lo = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'Only License', customer_email: 'onlylic@example.com', items: [{ beat_title: 'First Light', license_type: 'unlimited' }, { beat_title: 'Second Wind', license_type: 'unlimited' }], amount: '40', payment_method: 'zelle' } })
+    assert.equal(lo.status, 200)
+    assert.equal((await api(`/api/admin/sales/${lo.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
+    const lurl = linkFrom(emailsTo('onlylic@example.com')[0])
+    const ltok = lurl.split('/d/')[1]
+    const lpage = (await fetchText(lurl)).text
+    assert.ok(!lpage.includes('class="fname"'))
+    for (const f of ['license.pdf', 'license.txt', 'license-2.pdf', 'license-2.txt']) assert.ok(lpage.includes(`<a class="btn" href="/d/${ltok}/${f}" download`), f)
+    for (const f of ['license.pdf', 'license-2.txt']) assert.equal((await fetch(`${lurl}/${f}`)).status, 200, f)
+    const l2 = await txtOf(`${lurl}/license-2.txt`)
+    assert.ok(rows(l2).includes('Beat 1 of 2   First Light · Unlimited') && rows(l2).includes('Beat 2 of 2   Second Wind · Unlimited (this license)'))
+    assert.ok(rows(l2).includes('Fee           $40.00 order total'), 'multi-beat fee is the order total')
+    const l2raw = await pdfOf(`${lurl}/license-2.pdf`)
+    assert.ok(l2raw.includes('(Beat 1 of 2)') && l2raw.includes('(Beat 2 of 2)') && l2raw.includes('\\(this license\\)'))
+
+    // real browser: buttons are tappable (>= 44px), focusable, and point at the files
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const browser = await chromium.launch()
+    try {
+      for (const [w, h, label, url] of [[1280, 900, 'desktop', purl], [390, 844, 'phone', purl], [390, 844, 'phone-license-only', lurl], [1280, 900, 'desktop-license-only', lurl]]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: shotDir ? 2 : 1 })
+        const pg = await ctx.newPage()
+        await pg.goto(url)
+        const btns = pg.locator('.lic-dl a.btn')
+        assert.ok((await btns.count()) >= 2)
+        for (let i = 0; i < (await btns.count()); i++) {
+          const box = await btns.nth(i).boundingBox()
+          assert.ok(box.height >= 44, `${label} button ${i} is ${box.height}px tall`)
+        }
+        await btns.first().focus()
+        assert.equal(await pg.evaluate(() => document.activeElement?.textContent), 'download license (.pdf)')
+        const ring = await btns.first().evaluate((el) => getComputedStyle(el).outlineStyle + ' ' + getComputedStyle(el).boxShadow)
+        assert.ok(!/^none none$/.test(ring), `${label}: focus is visible (${ring})`)
+        if (shotDir) {
+          await pg.locator('.lic-dl').first().scrollIntoViewIfNeeded()
+          await pg.screenshot({ path: join(shotDir, `license-buttons-${label}.png`), fullPage: true })
+        }
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
+    if (shotDir) {
+      const { writeFileSync } = await import('node:fs')
+      writeFileSync(join(shotDir, 'license-priced.pdf'), Buffer.from(praw, 'latin1'))
+      writeFileSync(join(shotDir, 'license-multi-2.pdf'), Buffer.from(l2raw, 'latin1'))
+      writeFileSync(join(shotDir, 'license-priced.txt'), ptxt)
+      writeFileSync(join(shotDir, 'license-tattoo.txt'), ttxt)
+      writeFileSync(join(shotDir, 'license-multi-2.txt'), l2)
+    }
   })
 
   test('older sales keep working: no beat rows, no slots, KS- order number', async () => {

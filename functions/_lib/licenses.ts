@@ -25,7 +25,7 @@ export const DEFAULT_TEMPLATES: Record<LicenseType, { name: string; body: string
     body: `LEASE LICENSE (NON-EXCLUSIVE)
 
 Order {{order}}, dated {{date}}.
-Licensor: Koast (koast.studio). Licensee: {{customer}}.
+Licensor: Koast. Licensee: {{customer}}.
 Beat: "{{beat}}". Fee: {{amount}}.
 
 Koast grants {{customer}} a non-exclusive license to record one new song over "{{beat}}" and release it commercially, within these limits:
@@ -46,7 +46,7 @@ ${COMMON_END}`,
     body: `UNLIMITED LICENSE (NON-EXCLUSIVE, WITH STEMS)
 
 Order {{order}}, dated {{date}}.
-Licensor: Koast (koast.studio). Licensee: {{customer}}.
+Licensor: Koast. Licensee: {{customer}}.
 Beat: "{{beat}}". Fee: {{amount}}.
 
 Koast grants {{customer}} a non-exclusive license to record one new song over "{{beat}}" and release it commercially, with:
@@ -67,7 +67,7 @@ ${COMMON_END}`,
     body: `EXCLUSIVE LICENSE
 
 Order {{order}}, dated {{date}}.
-Licensor: Koast (koast.studio). Licensee: {{customer}}.
+Licensor: Koast. Licensee: {{customer}}.
 Beat: "{{beat}}". Fee: {{amount}}.
 
 Koast grants {{customer}} the exclusive license to use "{{beat}}" for commercial releases, with:
@@ -86,7 +86,7 @@ ${COMMON_END}`,
     body: `SYNC LICENSE
 
 Order {{order}}, dated {{date}}.
-Licensor: Koast (koast.studio). Licensee: {{customer}}.
+Licensor: Koast. Licensee: {{customer}}.
 Beat: "{{beat}}". Fee: {{amount}}.
 
 Koast grants {{customer}} a non-exclusive license to synchronize "{{beat}}" with visual media, for the one project, media, territory and term described in the custom terms below. Any other use (another project, a new edit for a different campaign, a release of the music on its own) needs a new license.
@@ -101,7 +101,7 @@ ${COMMON_END}`,
     body: `CUSTOM LICENSE
 
 Order {{order}}, dated {{date}}.
-Licensor: Koast (koast.studio). Licensee: {{customer}}.
+Licensor: Koast. Licensee: {{customer}}.
 Beat: "{{beat}}". Fee: {{amount}}.
 
 The rights granted for "{{beat}}" are exactly the custom terms below. Anything the custom terms do not grant stays with Koast.

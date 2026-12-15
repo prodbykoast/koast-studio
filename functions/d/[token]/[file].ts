@@ -18,7 +18,7 @@ async function license(db: D1Database, sale: SaleRow, m: RegExpMatchArray, head:
   if (m[1] && n < 2) return NOT_FOUND()
   const item = items[n - 1]
   if (!item) return NOT_FOUND()
-  const body = ext === 'pdf' ? licensePdf(sale, item, items.length) : new TextEncoder().encode(licenseText(sale, item, items.length))
+  const body = ext === 'pdf' ? licensePdf(sale, item, items) : new TextEncoder().encode(licenseText(sale, item, items))
   return new Response(head ? null : body, {
     status: 200,
     headers: {

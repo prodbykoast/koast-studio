@@ -1,9 +1,10 @@
 // HTML + plain text for the delivery email, the customer download page (/d/<token>) and the license files
 // (/d/<token>/license[-n].txt|pdf). Koast look: true black, cream type, small tracked labels, hairlines, lots of
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
-import { textPdf, type PdfLine } from './pdf'
+import { textPdf, type PdfImage, type PdfLine } from './pdf'
+import { LOGO } from './license-logo'
 import type { FileRow, ItemRow, SaleRow } from './sales'
-import { hasAmount, longDate, orderFor, paidText } from './sales'
+import { feeText, hasAmount, longDate, orderFor, paidText } from './sales'
 
 const BLACK = '#000000'
 const INK = '#060606'
@@ -60,17 +61,6 @@ export function licenseFilename(sale: SaleRow, item: ItemRow, ext: 'txt' | 'pdf'
   return `koast-license-${orderFor(sale)}-${slug(item.beat_title)}.${ext}`
 }
 
-function licenseHeader(sale: SaleRow, item: ItemRow, count: number): [string, string][] {
-  return [
-    ['Order', orderFor(sale)],
-    ['Product', `Beat: "${item.beat_title}"${item.beat_ref ? ` (${item.beat_ref})` : ''}`],
-    ['License', `${item.license_name} (v${item.license_version})`],
-    ['Licensee', `${sale.customer_name} <${sale.customer_email}>`],
-    ['Date', longDate(sale.paid_at ?? sale.created_at)],
-    ...paidRow(sale, count),
-  ]
-}
-
 /** The "Paid" row, or none when the sale states no amount. The order-total note only goes with a real amount. */
 function paidRow(sale: SaleRow, count: number): [string, string][] {
   const p = paidLine(sale)
@@ -78,39 +68,97 @@ function paidRow(sale: SaleRow, count: number): [string, string][] {
   return [['Paid', count > 1 && hasAmount(sale) && sale.payment_method !== 'free' ? `${p} (order total, ${count} beats)` : p]]
 }
 
-/** The license as a plain text file: a short header, then the exact license copy stored on the sale. */
-export function licenseText(sale: SaleRow, item: ItemRow, count: number): string {
-  const head = licenseHeader(sale, item, count)
-  const pad = Math.max(...head.map(([k]) => k.length + 1)) + 2
+/** Who grants the license, as every license document and the email name it: exactly "Koast". */
+export const LICENSOR = 'Koast'
+
+/**
+ * The details table at the top of each license (.txt and .pdf): order, date, licensor, licensee, the beat(s), the
+ * license and the fee. A multi-beat order lists every beat on its own row and marks the one this license covers. The
+ * fee follows the amount rules (feeText): a real amount, the Other label ("Forearm Tattoo"), "Free" for the free
+ * method; with no amount and no label the row is left out (never an invented $0 or "free").
+ */
+export function licenseTable(sale: SaleRow, item: ItemRow, items: ItemRow[]): [string, string][] {
+  const beat = (it: ItemRow) => `${it.beat_title}${it.beat_ref ? ` (${it.beat_ref})` : ''}`
+  const many = items.length > 1
+  const fee = feeText(sale, Math.max(1, items.length))
   return [
-    'KOAST · BEAT LICENSE',
+    ['Order', orderFor(sale)],
+    ['Date', longDate(sale.paid_at ?? sale.created_at)],
+    ['Licensor', LICENSOR],
+    ['Licensee', `${sale.customer_name} (${sale.customer_email})`],
+    ...(many
+      ? items.map((it, i): [string, string] => [`Beat ${i + 1} of ${items.length}`, `${beat(it)} · ${it.license_name}${it.id === item.id ? ' (this license)' : ''}`])
+      : [['Beat', beat(item)] as [string, string]]),
+    ['License', `${item.license_name} (v${item.license_version})`],
+    ...(fee ? [['Fee', fee === 'free' ? 'Free' : fee] as [string, string]] : []),
+  ]
+}
+
+/** Wrap one paragraph at `width` columns on spaces (a word longer than the line stays whole), keeping its indent. */
+function wrapCols(line: string, width: number): string[] {
+  if (line.length <= width) return [line]
+  const indent = line.match(/^\s*/)![0]
+  const words = line.trim().split(/ +/)
+  const out: string[] = []
+  let cur = indent
+  for (const w of words) {
+    if (cur.trim() && (cur + ' ' + w).length > width) {
+      out.push(cur)
+      cur = indent + w
+    } else cur = cur.trim() ? `${cur} ${w}` : indent + w
+  }
+  out.push(cur)
+  return out
+}
+const TXT_WIDTH = 72
+const wrapText = (t: string) => t.replace(/\r\n/g, '\n').split('\n').flatMap((l) => wrapCols(l, TXT_WIDTH)).join('\n')
+
+/** The license as a plain text file: the koast wordmark, the details table (aligned), then the license copy as stored. */
+export function licenseText(sale: SaleRow, item: ItemRow, items: ItemRow[]): string {
+  const table = licenseTable(sale, item, items)
+  const pad = Math.max(...table.map(([k]) => k.length)) + 3
+  const rows = table.flatMap(([k, v]) => wrapCols(v, TXT_WIDTH - pad).map((line, i) => `${(i ? '' : k).padEnd(pad)}${line}`))
+  return [
+    'koast',
+    '='.repeat(TXT_WIDTH),
+    `BEAT LICENSE · ${item.license_name.toUpperCase()}`,
     '',
-    ...head.map(([k, v]) => `${`${k}:`.padEnd(pad)}${v}`),
+    ...rows,
     '',
-    '-'.repeat(60),
+    '-'.repeat(TXT_WIDTH),
     '',
-    item.license_terms.replace(/\r\n/g, '\n'),
-    ...(item.custom_terms.trim() ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, '', item.custom_terms.replace(/\r\n/g, '\n')] : []),
+    wrapText(item.license_terms),
+    ...(item.custom_terms.trim() ? ['', '-'.repeat(TXT_WIDTH), '', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, '', wrapText(item.custom_terms)] : []),
     '',
   ].join('\n')
 }
 
-export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Array {
+let logoBytes: Uint8Array | null = null
+function logo(): PdfImage {
+  if (!logoBytes) logoBytes = Uint8Array.from(atob(LOGO.data), (c) => c.charCodeAt(0))
+  return { width: LOGO.width, height: LOGO.height, data: logoBytes, drawWidth: 112 }
+}
+
+/** The license as a PDF: the koast logo on top of page 1, the heading, the details table, the license copy, then the custom terms. */
+export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint8Array {
+  const table = licenseTable(sale, item, items)
   const lines: PdfLine[] = [
-    { text: 'KOAST · BEAT LICENSE', bold: true, size: 9, color: 'dim' },
-    { text: `${item.beat_title}`, bold: true, size: 18, gap: 10 },
+    { text: 'BEAT LICENSE', bold: true, size: 9, gap: 26, color: 'dim' },
+    { text: item.beat_title, bold: true, size: 20, gap: 6 },
     { text: `${item.license_name} license`, size: 11, gap: 2, color: 'dim' },
-    ...licenseHeader(sale, item, count).map(([k, v], i): PdfLine => ({ text: `${k}:  ${v}`, size: 9.5, gap: i === 0 ? 16 : 0 })),
-    { text: item.license_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 18 },
+    { rule: true, gap: 18 },
+    ...table.map(([k, v]): PdfLine => ({ row: [k, v], size: 9.5 })),
+    { text: 'LICENSE', bold: true, size: 9, gap: 24, color: 'dim', keep: 3 },
+    { text: item.license_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 6 },
   ]
   if (item.custom_terms.trim()) {
     lines.push(
-      { text: 'CUSTOM TERMS', bold: true, size: 9, gap: 16, color: 'dim' },
+      { text: 'CUSTOM TERMS', bold: true, size: 9, gap: 22, color: 'dim', keep: 3 },
       { text: CUSTOM_NOTE_DOC, size: 8.5, gap: 2, color: 'dim' },
       { text: item.custom_terms.replace(/\r\n/g, '\n'), size: 9.5, gap: 6 },
     )
   }
-  return textPdf(lines, { title: `${item.license_name} license · ${item.beat_title} · ${orderFor(sale)}`, footer: `koast.studio · ${orderFor(sale)}` })
+  return textPdf(lines, { title: `${item.license_name} license · ${item.beat_title} · ${orderFor(sale)}`, footer: `koast.studio · ${orderFor(sale)}`, logo: logo() })
 }
 
 /* ---------------- email ---------------- */
@@ -123,9 +171,24 @@ export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Ar
  * pill instead of vanishing into the black page. Everywhere else it renders exactly like the site button.
  */
 export function emailButton(href: string, text: string): string {
-  const ring = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
-<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${ring}"><a class="btn" href="${esc(href)}" style="display:inline-block;background-color:${WHITE} !important;border-radius:999px;padding:15px 24px 16px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;">${esc(text)}</a></td>
+${pillCell(href, text, '15px 24px 16px', 15)}
+</tr></table>`
+}
+
+/** One pill (ring cell + link), shared by the main button and the smaller license buttons. */
+function pillCell(href: string, text: string, pad: string, size: number): string {
+  const ring = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
+  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${ring}"><a class="btn" href="${esc(href)}" style="display:inline-block;background-color:${WHITE} !important;border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;">${esc(text)}</a></td>`
+}
+
+/** The license downloads in the email: two smaller pills side by side (.pdf, .txt), on the black page. */
+export function emailLicenseButtons(pdf: string, txt: string): string {
+  const lock = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
+  return `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0;${lock}"><tr>
+${pillCell(pdf, 'license (.pdf)', '11px 16px 12px', 13)}
+<td width="8" bgcolor="${BLACK}" style="width:8px;font-size:1px;line-height:1px;${lock}">&nbsp;</td>
+${pillCell(txt, 'license (.txt)', '11px 16px 12px', 13)}
 </tr></table>`
 }
 
@@ -226,7 +289,8 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
 <tr><td ${cell('32px 0')}>${ink(label(many ? `license ${i + 1} of ${items.length}` : 'license'))}
 ${heading(it)}
 ${ink(`${custom}
-<p class="dm" style="margin:${custom ? 22 : 16}px 0 0;${t(12, DIM, 'line-height:18px;')}">full license&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'txt')}`, '.txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'pdf')}`, '.pdf')}&nbsp;&nbsp;(also on your download page)</p>`)}</td></tr>`
+<p class="dm" style="margin:${custom ? 22 : 16}px 0 0;${t(12, DIM, 'line-height:18px;')}">full license (also on your download page)</p>`)}
+${emailLicenseButtons(`${url}/${licensePath(i, 'pdf')}`, `${url}/${licensePath(i, 'txt')}`)}</td></tr>`
     })
     .join('\n')
 
@@ -346,8 +410,7 @@ li{display:flex;align-items:center;justify-content:space-between;gap:16px;paddin
 .terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
 .custom{margin-top:20px}
 .cnote{margin:6px 0 0;font-size:12px;color:${DIM}}
-.lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:20px}
-.lic-dl span{font-size:13px;color:${DIM};margin-right:4px}
+.lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:22px}
 .note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
 footer{margin-top:28px;font-size:13px;color:${DIM}}
 footer a{color:${DIM};text-decoration:none}
@@ -402,12 +465,12 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
         : ''
       const custom = it.custom_terms.trim() ? `<div class="custom"><p class="label">custom terms</p><p class="cnote">${esc(CUSTOM_NOTE)}</p><div class="terms">${esc(it.custom_terms)}</div></div>` : ''
       const dl = (ext: 'txt' | 'pdf') =>
-        `<a class="btn-line" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license as .${ext}">.${ext}</a>`
+        `<a class="btn" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license (.${ext})">download license (.${ext})</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
 ${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div>`}
 ${list}
 <div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
-<div class="lic-dl"><span>download license</span>${dl('txt')}${dl('pdf')}</div></div>
+<div class="lic-dl">${dl('pdf')}${dl('txt')}</div></div>
 </section>`
     })
     .join('\n')

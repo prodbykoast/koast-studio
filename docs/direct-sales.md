@@ -51,8 +51,21 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   the .txt / .pdf. License-only sends say "your license is ready" / "download your license". The button opens `/d/<token>`: files grouped by beat, each beat's
   license and its .txt / .pdf downloads. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
   indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
-  request from the stored copy, with order, product, tier, licensee and date on top, behind the same token checks. The PDF is a
-  small built-in writer (`functions/_lib/pdf.ts`, no dependency).
+  request from the stored copy, behind the same token checks. The PDF is a small built-in writer (`functions/_lib/pdf.ts`, no
+  dependency).
+- **License documents.** Both open with a details table: Order, Date, Licensor (always exactly "Koast"), Licensee (name and
+  email), Beat (multi-beat: one "Beat i of N" row per beat, "(this license)" on the current one), License (name and version), Fee.
+  Fee follows the amount rules: a positive amount as currency, an Other label (e.g. "Forearm Tattoo") as the fee, Free for free
+  sales; a blank amount with no label has no Fee row (never an invented "$0" or "free"). Then the license copy, then custom terms
+  in their own headed section. The PDF draws the real koast logo on page 1 (black on white, generated into
+  `functions/_lib/license-logo.ts` by `scripts/make-license-logo.py`; rerun it if the logo changes), keeps text selectable, wraps
+  long values and never splits a table row or orphans a heading across pages. The .txt starts with a "koast" wordmark line, uses
+  the same table as aligned fixed-width columns, wraps at 72 columns and has no HTML entities.
+- **License buttons.** On the download page each beat's license has two real pill buttons, "download license (.pdf)" and
+  "download license (.txt)" (44px tall, visible focus ring); in license-only sends they are the page's main actions. The email
+  shows the same two links as small pills under "full license (also on your download page)".
+- **Licensor wording.** The default templates now say "Licensor: Koast." (was "Licensor: Koast (koast.studio)."). Templates
+  already saved in the database are not changed; edit them in the admin if they still carry the old line.
 - **Email dark mode**: built to stay black even in Gmail iOS, which inverts colors. Layers (see the comment in
   `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
   every black ground (inverters leave background images alone), Gmail-only blend layers that undo text inversion, and a logo

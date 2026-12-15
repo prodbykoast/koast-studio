@@ -1,8 +1,18 @@
-// Minimal text-only PDF writer (no dependency): Helvetica / Helvetica-Bold (built-in PDF fonts, WinAnsi
-// encoding), US Letter, word-wrapped with the real Helvetica glyph widths, as many pages as needed.
-// Used for the license download. Output is plain ASCII PDF (uncompressed), so it is easy to inspect.
+// Minimal PDF writer (no dependency): Helvetica / Helvetica-Bold (built-in PDF fonts, WinAnsi encoding), US Letter,
+// word-wrapped with the real Helvetica glyph widths, as many pages as needed. Text stays real, selectable text.
+// Used for the license download. Text content is plain (uncompressed), so it is easy to inspect; the one image (the
+// logo at the top of page 1) is a FlateDecode grayscale image.
+//
+// Content items: a text block, a two-column table row ({ row: [label, value] }, the value wraps in its column and a
+// row never splits across pages), or a hairline rule.
 
-export type PdfLine = { text: string; bold?: boolean; size?: number; gap?: number; color?: 'ink' | 'dim' }
+export type PdfLine =
+  | { text: string; bold?: boolean; size?: number; gap?: number; color?: 'ink' | 'dim'; keep?: number }
+  | { row: [string, string]; size?: number; gap?: number; labelWidth?: number }
+  | { rule: true; gap?: number }
+
+/** A grayscale image as zlib-compressed PNG scanlines (filter byte per row), drawn at the top of page 1. */
+export type PdfImage = { width: number; height: number; data: Uint8Array; drawWidth: number }
 
 // Helvetica advance widths (1/1000 em) for ASCII 32..126, from the standard Adobe AFM.
 const W = [
@@ -74,7 +84,7 @@ function wrap(bytes: number[], max: number, size: number, bold: boolean): number
   return lines
 }
 
-export function textPdf(content: PdfLine[], opts: { title: string; footer?: string }): Uint8Array {
+export function textPdf(content: PdfLine[], opts: { title: string; footer?: string; logo?: PdfImage }): Uint8Array {
   const PW = 612
   const PH = 792
   const M = 64
@@ -82,22 +92,56 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
   const bottom = M + 24
 
   // lay out
-  type Placed = { bytes: number[]; size: number; bold: boolean; y: number; dim: boolean }
+  type Placed = { kind: 'text'; bytes: number[]; size: number; bold: boolean; x: number; y: number; dim: boolean } | { kind: 'rule'; y: number }
   const pages: Placed[][] = [[]]
   let y = PH - M
+  const newPage = () => {
+    pages.push([])
+    y = PH - M
+  }
+  // the logo, top left of page 1
+  let logoH = 0
+  if (opts.logo) {
+    logoH = (opts.logo.height * opts.logo.drawWidth) / opts.logo.width
+    y -= logoH
+  }
   for (const item of content) {
+    y -= item.gap ?? 0
+    if ('rule' in item) {
+      if (y - 4 < bottom) newPage()
+      y -= 4
+      pages[pages.length - 1].push({ kind: 'rule', y })
+      continue
+    }
+    if ('row' in item) {
+      const size = item.size ?? 9.5
+      const lead = size * 1.45
+      const lw = item.labelWidth ?? 110
+      const label = wrap(toWin(item.row[0]), lw - 12, size, false)
+      const value = item.row[1].split('\n').flatMap((para) => wrap(toWin(para), maxW - lw, size, false))
+      const rows = Math.max(label.length, value.length)
+      const h = rows * lead + 10
+      if (y - h < bottom) newPage() // a row never splits across pages
+      const top = y - 5
+      for (let r = 0; r < rows; r++) {
+        const ly = top - (r + 1) * lead + 2
+        if (label[r]?.length) pages[pages.length - 1].push({ kind: 'text', bytes: label[r], size, bold: false, x: M, y: ly, dim: true })
+        if (value[r]?.length) pages[pages.length - 1].push({ kind: 'text', bytes: value[r], size, bold: false, x: M + lw, y: ly, dim: false })
+      }
+      y -= h
+      pages[pages.length - 1].push({ kind: 'rule', y })
+      continue
+    }
     const size = item.size ?? 10
     const lead = size * 1.45
-    y -= item.gap ?? 0
+    // a heading keeps at least `keep` more lines with it on the same page
+    if (item.keep && y - lead * (1 + item.keep) < bottom) newPage()
     const paras = item.text.replace(/\r\n/g, '\n').split('\n')
     for (const para of paras) {
       for (const bytes of wrap(toWin(para), maxW, size, !!item.bold)) {
-        if (y - lead < bottom) {
-          pages.push([])
-          y = PH - M
-        }
+        if (y - lead < bottom) newPage()
         y -= lead
-        pages[pages.length - 1].push({ bytes, size, bold: !!item.bold, y, dim: item.color === 'dim' })
+        pages[pages.length - 1].push({ kind: 'text', bytes, size, bold: !!item.bold, x: M, y, dim: item.color === 'dim' })
       }
     }
   }
@@ -108,9 +152,14 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
   const total = pages.length
   pages.forEach((placed, i) => {
     let stream = ''
+    if (i === 0 && opts.logo) stream += `q ${opts.logo.drawWidth.toFixed(2)} 0 0 ${logoH.toFixed(2)} ${M} ${(PH - M - logoH).toFixed(2)} cm /Im1 Do Q\n`
     for (const p of placed) {
+      if (p.kind === 'rule') {
+        stream += `q 0.82 G 0.5 w ${M} ${p.y.toFixed(2)} m ${PW - M} ${p.y.toFixed(2)} l S Q\n`
+        continue
+      }
       const gray = p.dim ? '0.42 g' : '0 g'
-      stream += `BT ${gray} /${p.bold ? 'F2' : 'F1'} ${p.size} Tf ${M} ${p.y.toFixed(2)} Td ${lit(p.bytes)} Tj ET\n`
+      stream += `BT ${gray} /${p.bold ? 'F2' : 'F1'} ${p.size} Tf ${p.x} ${p.y.toFixed(2)} Td ${lit(p.bytes)} Tj ET\n`
     }
     if (opts.footer) {
       const f = toWin(`${opts.footer}   ·   page ${i + 1} of ${total}`)
@@ -119,7 +168,8 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
     const contentId = 6 + i * 2 + 1
     const pageId = 6 + i * 2
     pageIds.push(pageId)
-    objs[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`
+    const xobj = i === 0 && opts.logo ? ` /XObject << /Im1 ${6 + total * 2} 0 R >>` : ''
+    objs[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobj} >> /Contents ${contentId} 0 R >>`
     objs[contentId] = `<< /Length ${stream.length} >>\nstream\n${stream}endstream`
   })
   objs[1] = '<< /Type /Catalog /Pages 2 0 R >>'
@@ -127,6 +177,14 @@ export function textPdf(content: PdfLine[], opts: { title: string; footer?: stri
   objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'
   objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'
   objs[5] = `<< /Title ${lit(toWin(opts.title))} /Producer (koast.studio) >>`
+  if (opts.logo) {
+    const { width: w, height: h, data } = opts.logo
+    let bin = ''
+    for (const b of data) bin += String.fromCharCode(b)
+    objs[6 + total * 2] =
+      `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode ` +
+      `/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns ${w} >> /Length ${data.length} >>\nstream\n${bin}\nendstream`
+  }
 
   let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'
   const offsets: number[] = []
