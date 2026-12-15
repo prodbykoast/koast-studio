@@ -194,7 +194,20 @@ const fetchText = async (url) => {
   return { status: r.status, headers: r.headers, text: await r.text() }
 }
 
-const linkFrom = (email) => email.body.text.match(/^download: (\S+)$/m)?.[1]
+// the delivery email never mentions the license: no wording (either spelling), no tier names, no terms
+const LICENSE_WORDS = /licen[cs]e|licensor|licensee|\bterms?\b|\blease\b|\bunlimited\b|\bexclusive\b/i
+const noLicenseMail = (email) => {
+  const { subject, html, text } = email.body
+  const shown = html.replace(/<style[\s\S]*?<\/style>/g, ' ')
+  for (const [k, v] of [['subject', subject], ['html', shown], ['text', text]]) assert.ok(!LICENSE_WORDS.test(v), `email ${k} mentions "${v.match(LICENSE_WORDS)?.[0]}"`)
+}
+const linkFrom = (email) => {
+  noLicenseMail(email)
+  const href = email.body.html.match(/<a class="btn" href="([^"]+)"/)?.[1]
+  const url = email.body.text.match(/^Download your files: (\S+)$/m)?.[1]
+  assert.equal(href, url, 'the button and the plain-text link agree')
+  return url
+}
 const emailsTo = (addr) => mock.emails.filter((e) => e.body.to[0] === addr)
 // the landing page's socials (src/content/defaults.ts, as Home renders them); checked against the live Home page below
 const LANDING_SOCIALS = [
@@ -300,7 +313,8 @@ describe('direct sales', () => {
     assert.equal(m.body.from, 'koast <deliveries@koast.studio>')
     assert.equal(m.body.reply_to, 'koastmgmt@gmail.com')
     assert.match(m.headers['idempotency-key'], new RegExp(`^koast-sale-${freeSale.id}-email-1$`))
-    assert.ok(m.body.html.includes('your files are ready.') && m.body.html.includes('<span class="bt">download</span>'))
+    assert.equal(m.body.subject, 'Your files are ready')
+    assert.ok(m.body.html.includes('your files are ready to download.') && m.body.html.includes('<span class="bt">Download your files</span>'))
     assert.ok(m.body.text.includes('1 year'))
     freeLink = linkFrom(m)
     assert.equal(freeLink, paid.data.sale.download_url)
@@ -597,7 +611,7 @@ describe('direct sales', () => {
     assert.equal((await api('/api/admin/sales?q=%25')).data.sales.length, 0)
   })
 
-  test('custom terms appear word for word in the email and on the download page', async () => {
+  test('custom terms appear word for word on the download page, never in the email', async () => {
     const custom = 'Term 1: 50/50 publishing split.\n  Term 2: credit as "Koast" & <Friends>.\n\nTerm 3: “smart quotes” stay.'
     const c = await newSale({ customer_name: 'Custom Client', customer_email: 'custom@example.com', beat_title: 'Bespoke', license_type: 'custom', amount: '250', payment_method: 'zelle', custom_terms: custom })
     assert.equal(c.status, 200)
@@ -607,8 +621,8 @@ describe('direct sales', () => {
     assert.equal(p.status, 200)
     assert.equal(p.data.sale.payment_ref, 'ZL-123')
     const [m] = emailsTo('custom@example.com')
-    assert.ok(m.body.text.includes(custom), 'plain text has the exact terms')
-    assert.ok(m.body.html.includes('Term 2: credit as &quot;Koast&quot; &amp; &lt;Friends&gt;.'), 'html has them escaped')
+    assert.ok(!m.body.text.includes('50/50 publishing') && !m.body.html.includes('50/50 publishing'), 'the email carries no terms')
+    linkFrom(m)
     const html = await (await fetch(p.data.sale.download_url)).text()
     assert.ok(html.includes('Term 1: 50/50 publishing split.\n  Term 2: credit as &quot;Koast&quot; &amp; &lt;Friends&gt;.\n\nTerm 3: “smart quotes” stay.'))
     // custom / sync need terms
@@ -718,14 +732,14 @@ describe('direct sales', () => {
     assert.equal(zero.created.sale.amount_omitted, false)
     assert.equal(zero.created.sale.paid_text, '$0.00 · Venmo')
     assert.match(zero.created.items[0].license_terms, /Fee: \$0\.00\./)
-    assert.ok(zero.text.includes('Paid: $0.00 · Venmo') && zero.page.includes('$0.00 · Venmo') && /^Fee: \$0\.00$/m.test(zero.txt))
+    assert.ok(zero.text.includes('Subtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00') && zero.page.includes('$0.00 · Venmo') && /^Fee: \$0\.00$/m.test(zero.txt))
     noFree(zero, 'zero')
 
     // $0 + Other "Forearm Tattoo": the label everywhere, no $0, no free
     const tat = await deliver({ customer_name: 'Ink Person', customer_email: 'ink@example.com', amount: '0', payment_method: 'other', payment_label: 'Forearm Tattoo' }, { method: 'other' })
     assert.equal(tat.created.sale.paid_text, 'Forearm Tattoo')
     assert.match(tat.created.items[0].license_terms, /Fee: Forearm Tattoo\./)
-    assert.ok(tat.text.includes('Paid: Forearm Tattoo') && tat.html.includes('Forearm Tattoo'))
+    assert.ok(tat.text.includes('PAYMENT\nPaid with: Forearm Tattoo\n') && tat.html.includes('Forearm Tattoo'))
     assert.ok(tat.page.includes('<p class="meta-line">Forearm Tattoo</p>'))
     assert.ok(/^Fee: Forearm Tattoo$/m.test(tat.txt) && tat.pdf.includes('(FEE)') && tat.pdf.includes('(Forearm Tattoo)'))
     assert.equal(tat.listed.paid_text, 'Forearm Tattoo')
@@ -735,14 +749,14 @@ describe('direct sales', () => {
     // blank + label: same as $0 + label
     const blankLabel = await deliver({ customer_name: 'Trade Person', customer_email: 'trade@example.com', amount: '', payment_method: 'other', payment_label: 'Studio Time' }, { method: 'other' })
     assert.equal(blankLabel.created.sale.paid_text, 'Studio Time')
-    assert.ok(blankLabel.text.includes('Paid: Studio Time') && !/\$0/.test(blankLabel.text))
+    assert.ok(blankLabel.text.includes('PAYMENT\nPaid with: Studio Time\n') && !/\$0/.test(blankLabel.text))
     noFree(blankLabel, 'blank + label')
 
     // positive + label: the amount shows, the label rides along
     const both = await deliver({ customer_name: 'Both Person', customer_email: 'both@example.com', amount: '75', payment_method: 'other', payment_label: 'Forearm Tattoo' }, { method: 'other' })
     assert.equal(both.created.sale.paid_text, '$75.00 · Forearm Tattoo')
     assert.match(both.created.items[0].license_terms, /Fee: \$75\.00 \(Forearm Tattoo\)\./)
-    assert.ok(both.text.includes('Paid: $75.00 · Forearm Tattoo'))
+    assert.ok(both.text.includes('Subtotal: $75.00\nPaid with: Forearm Tattoo\nTotal paid: $75.00'))
 
     // escaped label in html; Other without a label is refused
     assert.equal((await newSale({ customer_name: 'L', customer_email: 'l@example.com', amount: '0', payment_method: 'other', payment_label: '   ' })).status, 422)
@@ -752,7 +766,7 @@ describe('direct sales', () => {
     // a $0 sale recorded as Other "Forearm Tattoo": the license copy is restated to match the receipt
     const sw = await deliver({ customer_name: 'Switch Person', customer_email: 'switch@example.com', amount: '0', payment_method: 'zelle' }, { method: 'other', payment_label: 'Forearm Tattoo' })
     assert.match(sw.paid.items[0].license_terms, /Fee: Forearm Tattoo\./)
-    assert.ok(sw.text.includes('Paid: Forearm Tattoo') && sw.txt.split('\n').includes('Fee: Forearm Tattoo'))
+    assert.ok(sw.text.includes('PAYMENT\nPaid with: Forearm Tattoo\n') && sw.txt.split('\n').includes('Fee: Forearm Tattoo'))
 
     // stripe: never a $0 / unpriced checkout
     for (const amount of ['', '0']) {
@@ -814,7 +828,7 @@ describe('direct sales', () => {
     }
   })
 
-  test('short email: custom terms in the summary (long ones cut with a pointer), html and text in sync', async () => {
+  test('email: custom terms stay off the email (download page and license files only); html and text in sync', async () => {
     const short = 'Split: 50/50 publishing.'
     const long = Array.from({ length: 120 }, (_, i) => `clause${i}`).join(' ')
     const c = await api('/api/admin/sales', {
@@ -828,15 +842,13 @@ describe('direct sales', () => {
     const { html, text } = m.body
     const url = linkFrom(m)
     for (const x of [html, text]) {
-      assert.ok(x.includes(c.data.sale.order) && x.includes('One') && x.includes('Two') && x.includes('$90.00 · Venmo'))
-      assert.ok(x.includes(short), 'short terms word for word')
-      assert.ok(x.includes('clause0 clause1') && !x.includes('clause119'), 'long terms are cut')
-      assert.ok(x.includes('… (continued in the full terms)'))
+      assert.ok(x.includes(c.data.sale.order) && x.includes('One') && x.includes('Two') && x.includes('$90.00') && x.includes('Venmo'))
+      assert.ok(!x.includes(short) && !x.includes('clause0'), 'no custom terms in the email')
+      assert.ok(!x.includes(`${url}/pdf`) && !x.includes(`${url}/txt`), 'no license file links in the email')
     }
-    assert.ok(text.includes(`\npdf: ${url}/pdf\ntxt: ${url}/txt\n`))
-    assert.ok(text.includes(`\npdf: ${url}/pdf-2\ntxt: ${url}/txt-2\n`))
-    assert.ok(html.includes(`href="${url}/pdf-2"`) && html.includes(`href="${url}/txt-2"`))
-    for (const it of c.data.items) assert.ok(!text.includes(it.license_terms.split('\n')[2]) || it.license_terms.split('\n')[2].trim().length < 20)
+    assert.ok(text.includes('PAYMENT\nSubtotal: $90.00\nPaid with: Venmo\nTotal paid: $90.00\n'))
+    const page = (await fetchText(url)).text
+    assert.ok(page.includes(short) && page.includes(`/pdf-2"`), 'the custom terms and license files are on the download page')
     // the full terms are all in the license file
     assert.ok((await fetchText(`${url}/license-2.txt`)).text.includes('clause119'))
   })
@@ -865,13 +877,10 @@ describe('direct sales', () => {
     assert.ok(d.sale.license_terms.includes(`Order ${order},`))
     const [m] = emailsTo('free@example.com')
     assert.ok(!m.body.subject.includes(order) && !/KST-/.test(m.body.subject), 'no order number in the subject')
-    // no receipt header; the order sits on the line right after the item, in the text and the html
-    assert.ok(!/receipt/i.test(m.body.text) && !/receipt ·/i.test(m.body.html), 'no receipt / order header')
-    const lines = m.body.text.split('\n')
-    assert.equal(lines[lines.indexOf('Item: Free Beat · Lease') + 1], `Order: ${order}`, 'order on the very next line after the item')
-    assert.ok(m.body.text.startsWith('your files are ready.\n'), 'the text opens with the headline')
-    const rowsHtml = [...m.body.html.matchAll(/<tr>\n<td valign="top" class="dm"[^>]*>(?:<div class="gs"><div class="gd">)?([^<]+)/g)].map((x) => x[1])
-    assert.deepEqual(rowsHtml.slice(0, 2), ['Item', 'Order'], 'html details: item row, then the order row directly under it')
+    // the order number heads the card, right with "Order confirmed."
+    assert.ok(!/receipt/i.test(m.body.text) && !/receipt ·/i.test(m.body.html), 'no receipt header')
+    assert.ok(m.body.text.startsWith(`Order confirmed.\nOrder ${order} · `), 'the text opens with the order')
+    assert.ok(m.body.html.indexOf(`>Order ${order}</p>`) < m.body.html.indexOf('>Order confirmed.</h1>'))
     const page = await fetchText(freeLink)
     assert.ok(page.text.includes(`order ${order}`))
     const lic = await fetchText(`${freeLink}/license.txt`)
@@ -971,13 +980,13 @@ describe('direct sales', () => {
     assert.equal((await fetch(`${site.base}/d/${tokenFor(stripeSale.id, 1)}/license.txt`)).status, 404, 'replaced link')
   })
 
-  test('delivery email: dark, minimal receipt with one button and license downloads; text in sync', async () => {
+  test('delivery email: order confirmed card, one "Download your files" button, payment, help, footer; no license; text in sync', async () => {
     const [m] = emailsTo('free@example.com')
     const { html, text, subject } = m.body
-    assert.equal(subject, '"Free Beat" · your files are ready')
-    assert.ok(!/KST-|K-[0-9A-F]{8}/.test(subject), 'no order number in the subject')
-    assert.ok(html.includes(`<div class="gs"><div class="gd">${freeSale.order}</div></div>`) && !/receipt ·/i.test(html), 'order number stays in the body (details), no receipt header')
+    assert.equal(subject, 'Your files are ready')
+    assert.ok(html.includes(`>Order ${freeSale.order}</p>`) && html.includes('>Order confirmed.</h1>'), 'order number in the heading block')
     assert.match(freeSale.order, /^KST-\d{3}$/)
+    noLicenseMail(m)
 
     // layer 1: dark only, declared every way clients read it
     assert.ok(html.includes('<meta name="color-scheme" content="dark only">'))
@@ -986,70 +995,72 @@ describe('direct sales', () => {
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*background-color:#000000!important/)
     assert.match(html, /\[data-ogsc\] \.tx\{color:#efe7d6!important\}/)
     assert.match(html, /\[data-ogsb\] \.bg/)
-    // layer 2: bgcolor on html, body and every table / cell (the button ring is the one white cell)
-    assert.match(html, /<html [^>]*bgcolor="#000000"/)
-    assert.match(html, /<body [^>]*bgcolor="#000000"/)
+    // layer 2: bgcolor on html, body and every table / cell: the page (site ink-3), the black card, the divider, the cover well, the button ring
+    assert.match(html, /<html [^>]*bgcolor="#0d0d0e"/)
+    assert.match(html, /<body [^>]*bgcolor="#0d0d0e"/)
     const tables = html.match(/<table\b[^>]*>/g)
-    assert.deepEqual(tables.filter((x) => !x.includes('bgcolor="#000000"')).length, 1, 'only the button table has no black bgcolor')
+    assert.deepEqual(tables.filter((x) => !/bgcolor="#(000000|0d0d0e)"/.test(x)).length, 1, 'only the button table has no bgcolor')
+    assert.match(html, /<table [^>]*class="bg card" width="100%" bgcolor="#000000"[^>]*style="max-width:600px;border:1px solid #1f1f22;border-radius:16px;/, 'the dark card')
     const cells = html.match(/<td\b[^>]*>/g)
     assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
-    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring', 'btn-ring', 'btn-ring'], 'only the button rings (files + two license pills) are not black / divider')
+    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22|0d0d0e)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring'], 'only the button ring is white')
     // layer 3: every inline color / background-color is !important
     const decls = [...html.matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
     assert.ok(decls.length > 40)
     assert.deepEqual(decls.filter((d) => !/!important\s*$/.test(d)), [])
-    // layer 4: black gradient next to the solid black on body, the main wrappers and the logo cell
+    // layer 4: gradient locks on body, the card and the logo cell
     const grad = 'background-color:#000000 !important;background-image:linear-gradient(#000000,#000000) !important;'
-    assert.ok(/<body [^>]*style="[^"]*background-image:linear-gradient\(#000000,#000000\) !important/.test(html))
-    assert.ok(tables.filter((x) => x.includes(grad)).length >= 2, 'outer + content tables')
-    assert.match(html, new RegExp(`<td bgcolor="#000000" style="padding:0 0 40px;${grad.replace(/[()]/g, '\\$&')}"><a [^>]*><img `), 'logo cell is locked')
+    assert.ok(/<body [^>]*style="[^"]*background-image:linear-gradient\(#0d0d0e,#0d0d0e\) !important/.test(html))
+    assert.ok(tables.filter((x) => x.includes(grad)).length >= 2, 'card + inner tables')
+    assert.match(html, new RegExp(`<td class="lg1" bgcolor="#000000" style="padding:40px 40px 0 27px;${grad.replace(/[()]/g, '\\$&')}"><a [^>]*><img `), 'logo cell is locked')
     // layer 5: text sits in the Gmail blend layers
     assert.ok(html.includes('u + .body .gs{background:#000000;mix-blend-mode:screen}'))
     assert.ok(html.includes('u + .body .gd{background:#000000;mix-blend-mode:difference}'))
     assert.ok(html.includes('<div class="gs"><div class="gd">'))
     // the beat's cover art: a scoped image address, fixed size, alt text, outside the blend layers
-    const cover = html.match(/<td width="72"[^>]*><img src="([^"]+)" width="72" height="72" alt="cover art: Free Beat"/)
+    const cover = html.match(/<td width="104"[^>]*><img src="([^"]+)" width="104" height="104" alt="cover art: Free Beat"/)
     assert.ok(cover, 'cover art beside the beat')
     assert.match(cover[1], new RegExp(`^${site.base}/cover/f_[0-9a-f]{24}/[A-Za-z0-9_-]{43}$`))
     const layers = html.match(/<div class="gd">[\s\S]*?<\/div><\/div>/g)
     assert.ok(layers.some((x) => x.includes('Free Beat')) && layers.every((x) => !x.includes('/cover/')), 'cover is not inside the Gmail blend layers')
     assert.ok(text.includes('Free Beat') && !text.includes('/cover/'), 'plain text has no image address')
-    // layer 6: the logo is the opaque email logo, never the white-on-transparent site logo
+    // layer 6: the logo (header + footer) is the opaque email logo, never the white-on-transparent site logo
     assert.ok(html.includes(`src="${site.base}/assets/email-logo.png" width="120" height="52"`))
+    assert.ok(html.includes(`src="${site.base}/assets/email-logo.png" width="96" height="42"`))
     assert.ok(!html.includes('koast.studio-logo.png'))
     const png = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png'))
     assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR')
     assert.equal(png[25], 2, 'email logo is RGB with no alpha channel (black baked in)')
     assert.equal((await fetch(`${site.base}/assets/email-logo.png`)).status, 200)
-    // one button: the site's white pill (.btn-solid) with black Inter Tight text; no other pills or panels
-    assert.equal((html.match(/>download<\/span><\/span><\/span><\/a>/g) ?? []).length, 1)
-    assert.equal((html.match(/999px/g) ?? []).length, 6, 'only the three pills and their rings are rounded')
-    assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;"><a class="btn" href="[^"]+" style="display:inline-block;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:15px 24px 16px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:#060606 !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">download<\/span><\/span><\/span><\/a><\/td>/)
+    // one button: the site's white pill, full width, "Download your files", to the download page
+    const url = linkFrom(m)
+    assert.equal(url, freeLink)
+    assert.equal((html.match(/<a class="btn"/g) ?? []).length, 1, 'one button')
+    assert.equal((html.match(/999px/g) ?? []).length, 2, 'only the pill and its ring are fully rounded')
+    assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;"><a class="btn" href="([^"]+)" style="display:block;text-align:center;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:15px 24px 16px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:none;white-space:nowrap;color:#060606 !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">Download your files<\/span><\/span><\/span><\/a><\/td>/)
+    assert.equal(html.match(/<a class="btn" href="([^"]+)"/)[1], url, 'the button links to the download page')
     // the button keeps white / black where clients force their own dark mode, and Inter Tight is loaded where fonts load
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^\n]*\.btn\{background-color:#ffffff!important;color:#060606!important\}\}\n/)
     assert.ok(html.includes('[data-ogsc] .btn{color:#060606!important}[data-ogsb] .btn{background-color:#ffffff!important}'))
     assert.ok(html.includes('<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap" rel="stylesheet">'))
-    assert.ok(!/border:1px solid/.test(html))
-    // receipt: order, item and tier, amount
-    for (const s of ['Order', 'Free Beat · Lease', 'Paid', '>Free<']) assert.ok(html.includes(s), s)
-    // short email: summary + pointer, never the full license body (that lives on the download page as .txt / .pdf)
-    const url = linkFrom(m)
-    const body = freeSale.license_terms
-    const bodyLines = body.split('\n').filter((l) => l.trim().length > 30)
+    // mobile: the card loses its side padding and the heading steps down
+    assert.match(html, /@media \(max-width:480px\)\{[^\n]*\.cpad\{padding-left:22px!important;padding-right:22px!important\}[^\n]*\.h1\{font-size:30px!important/)
+    // payment: a free sale shows just the total
+    assert.ok(html.includes('>Payment</p>') && text.includes('PAYMENT\nTotal: Free\n'))
+    // never the license body (that lives on the download page as .txt / .pdf)
+    const bodyLines = freeSale.license_terms.split('\n').filter((l) => l.trim().length > 30)
     assert.ok(bodyLines.length > 3)
     for (const l of bodyLines) {
       const e = l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
       assert.ok(!html.includes(e) && !text.includes(l), `license body line is not in the email: ${l.slice(0, 40)}`)
     }
-    // still small after the socials footer (Gmail clips at ~102 KB)
-    assert.ok(html.length < 18000, `the email stays small (${html.length} bytes)`)
-    const at = (s) => html.indexOf(s)
-    // order: headline, main button, retention note, details (item, order, paid), license (pdf, txt), footer
-    assert.ok(at('your files are ready.') < at('>download</span></span></span></a>') && at('>download</span></span></span></a>') < at('the link works for 1 year'))
-    assert.ok(at('the link works for 1 year') < at('>Item<') && at('>Item<') < at('>Order<') && at('>Order<') < at('>license</p>'), 'summary, then the license block')
-    assert.ok(at('>license</p>') < at(`href="${url}/pdf"`) && at(`href="${url}/pdf"`) < at(`href="${url}/txt"`) && at(`href="${url}/txt"`) < at('questions? reply to this email.'))
-    assert.ok(html.includes('<span class="bt">pdf</span>') && html.includes('<span class="bt">txt</span>'), 'format buttons say just pdf / txt')
-    assert.ok(!html.includes('koastbeats@'))
+    assert.ok(!html.includes(`${url}/pdf`) && !html.includes(`${url}/txt`) && !text.includes(`${url}/pdf`), 'no license file links')
+    assert.ok(html.length < 20000, `the email stays small (${html.length} bytes)`)
+    // order: logo, order confirmed, item, button, retention note, payment, help, footer logo, socials
+    const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, s); return i }
+    const seq = ['width="120" height="52"', '>Order confirmed.</h1>', '>Your order</p>', 'alt="cover art: Free Beat"', '>Download your files</span>', 'the link works for 1 year', '>Payment</p>', '>Need help?</p>', 'reply to this email and we’ll sort it out.', 'width="96" height="42"', 'class="social"']
+    for (let i = 1; i < seq.length; i++) assert.ok(at(seq[i - 1]) < at(seq[i]), `${seq[i - 1]} before ${seq[i]}`)
+    assert.ok(!html.includes('koastbeats@') && !html.includes('koastmgmt@') && !text.includes('koastmgmt@'))
     assert.ok(!('attachments' in m.body), 'no attachment')
     // footer: the landing socials as hosted icon images (opaque, so dark mode can't flip them), alt text, same links
     const icons = [...html.matchAll(/<a class="social" href="([^"]+)"[^>]*><img src="([^"]+)" width="24" height="24" alt="([^"]+)"/g)]
@@ -1062,19 +1073,15 @@ describe('direct sales', () => {
       const png = Buffer.from(await res.arrayBuffer())
       assert.equal(png[25], 2, `${label} icon is RGB with no alpha (black baked in)`)
     }
-    assert.ok(at('questions? reply to this email.') < at('class="social"'))
     for (const x of LANDING_SOCIALS) assert.ok(text.includes(`\n${x.label}: ${x.href}\n`), x.label)
     // plain text: same pieces, same order
-    const t = (s) => text.indexOf(s)
-    for (const s of ['your files are ready.', `\ndownload: ${url}\n`, 'the link works for 1 year', 'Item: Free Beat · Lease\nOrder: ', 'Paid: Free', '\nLICENSE\n', `\npdf: ${url}/pdf\ntxt: ${url}/txt\n`, 'questions? reply to this email.']) assert.ok(text.includes(s), s)
-    assert.ok(t('\ndownload: ') < t('Item:') && t('Item:') < t('\nLICENSE\n') && t('\nLICENSE\n') < t('\npdf: ') && t('\npdf: ') < t('questions?'))
-    // the links in the email work: the short format addresses serve the same bytes as the named files
-    const [pdfShort, pdfNamed, txtShort, txtNamed] = await Promise.all([`${url}/pdf`, `${url}/license.pdf`, `${url}/txt`, `${url}/license.txt`].map((u) => fetch(u)))
-    assert.equal(pdfShort.status, 200); assert.equal(pdfShort.headers.get('content-type'), 'application/pdf')
-    assert.equal(txtShort.status, 200); assert.equal(txtShort.headers.get('content-type'), 'text/plain; charset=utf-8')
-    assert.ok(Buffer.from(await pdfShort.arrayBuffer()).equals(Buffer.from(await pdfNamed.arrayBuffer())), 'pdf: same document')
-    assert.equal(await txtShort.text(), await txtNamed.text(), 'txt: same text, one source')
-    // the links in the email work
+    const t = (s) => { const i = text.indexOf(s); assert.ok(i >= 0, s); return i }
+    const tseq = [`Order confirmed.\nOrder ${freeSale.order} · `, 'YOUR ORDER\nFree Beat\n', `\nDownload your files: ${url}\n`, 'the link works for 1 year', 'PAYMENT\n', 'NEED HELP?\nreply to this email', 'koast · koast.studio']
+    for (let i = 1; i < tseq.length; i++) assert.ok(t(tseq[i - 1]) < t(tseq[i]), tseq[i])
+    // the link in the email works, and the page it opens still carries the license
+    const page = await fetchText(url)
+    assert.equal(page.status, 200)
+    assert.ok(page.text.includes('<div class="license">') && page.text.includes('read the full terms') && page.text.includes('/pdf"') && page.text.includes('/txt"'), 'license stays on the download page')
     assert.equal((await fetch(`${url}/license.txt`)).status, 200)
     assert.equal((await fetch(`${url}/license.pdf`)).status, 200)
   })
@@ -1135,9 +1142,9 @@ describe('direct sales', () => {
     assert.equal(p.data.sale.method_label, 'Svc & <Co>')
     assert.ok(p.data.events.some((e) => e.type === 'paid' && e.detail.includes('$75.00 · Svc & <Co>')))
     const [m] = emailsTo('label@example.com')
-    assert.ok(m.body.html.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
+    assert.ok(m.body.html.includes('>Svc &amp; &lt;Co&gt;<'))
     assert.ok(!m.body.html.includes('<Co>'))
-    assert.ok(m.body.text.includes('Paid: $75.00 · Svc & <Co>'))
+    assert.ok(m.body.text.includes('Paid with: Svc & <Co>\n'))
     const page = await fetchText(p.data.sale.download_url)
     assert.ok(page.text.includes('$75.00 · Svc &amp; &lt;Co&gt;'))
     const lic = await fetchText(`${p.data.sale.download_url}/license.txt`)
@@ -1220,13 +1227,15 @@ describe('direct sales', () => {
     const mails = emailsTo('multi@example.com')
     assert.equal(mails.length, 1, 'one email for the whole order')
     const { subject, html, text } = mails[0].body
-    assert.equal(subject, '"Sunset Loop" + 1 more · your files are ready')
+    assert.equal(subject, 'Your files are ready')
     assert.ok(!subject.includes(multi.order), 'no order number in the subject')
     const url = linkFrom(mails[0])
-    for (const s of ['Beat: Sunset Loop · Lease\nBeat: Harbor Lights · Unlimited\nOrder: ', 'Paid: $120.00 · Service', '\nLICENSES\n', '\nSunset Loop · Lease\n', '\nHarbor Lights · Unlimited\n', custom, `pdf: ${url}/pdf\ntxt: ${url}/txt\n`, `pdf: ${url}/pdf-2\ntxt: ${url}/txt-2\n`]) assert.ok(text.includes(s), s)
-    assert.ok(text.indexOf('\nSunset Loop · Lease\n') < text.indexOf('\nHarbor Lights · Unlimited\n') && text.indexOf('\nHarbor Lights · Unlimited\n') < text.indexOf(custom))
-    for (const s of ['>licenses</p>', '$120.00 · Service', `href="${url}/pdf-2"`, `href="${url}/txt-2"`, 'Beat 2 only: 30/70 split &amp; credit &quot;prod. koast&quot;.']) assert.ok(html.includes(s), s)
-    assert.equal((html.match(/>download<\/span><\/span><\/span><\/a>/g) ?? []).length, 1)
+    // both beats, each with what it carries, then one total for the order; no tiers, terms or license files
+    for (const s of ['YOUR ORDER\nSunset Loop\n', '\nHarbor Lights\n', 'PAYMENT\nSubtotal: $120.00\nPaid with: Service\nTotal paid: $120.00\n']) assert.ok(text.includes(s), s)
+    assert.ok(text.indexOf('\nSunset Loop\n') < text.indexOf('\nHarbor Lights\n'))
+    assert.ok(!text.includes(custom) && !html.includes('30/70') && !html.includes(`${url}/pdf`) && !text.includes(`${url}/txt`))
+    assert.ok(html.includes('>Service<'))
+    assert.equal((html.match(/<a class="btn"/g) ?? []).length, 1)
 
     // the page groups files and licenses by beat
     const page = await fetchText(url)
@@ -1291,7 +1300,7 @@ describe('direct sales', () => {
     const mp3Only = await send('mp3only', [['mp3', 'only.mp3', mp3()]])
     assert.ok(mp3Only.page.text.includes('only.mp3'))
     assert.equal((mp3Only.page.text.match(/class="fname"/g) ?? []).length, 1)
-    assert.ok(mp3Only.mail.body.html.includes('download</span></span></span></a>') && mp3Only.mail.body.text.includes('\ndownload: '))
+    assert.ok(mp3Only.mail.body.html.includes('>Download your files</span></span></span></a>') && mp3Only.mail.body.text.includes('\nDownload your files: ') && mp3Only.mail.body.text.includes('\nMP3\n'))
     // each slot works alone
     const stemsOnly = await send('stemsonly', [['stems', 'only stems.zip', zip(1500)]])
     assert.ok(stemsOnly.page.text.includes('only stems.zip'))
@@ -1304,8 +1313,8 @@ describe('direct sales', () => {
     assert.equal(artAsk.data.code, 'no_files')
     assert.equal((await api(`/api/admin/sales/${artOnly.sale.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })).status, 200)
     const [artMail] = emailsTo('artonly@example.com')
-    assert.equal(artMail.body.subject, '"Art Only" · your license is ready')
-    assert.ok(artMail.body.html.includes('>download</span></span></span></a>') && artMail.body.text.includes('\ndownload: ') && artMail.body.html.includes('>your license is ready.</h1>'))
+    assert.equal(artMail.body.subject, 'Your files are ready')
+    assert.ok(artMail.body.html.includes('>Download your files</span></span></span></a>') && artMail.body.text.includes('\nDownload your files: ') && artMail.body.html.includes('everything for your order is on your download page.'))
     assert.ok(artMail.body.html.includes('alt="cover art: Art Only"'), 'cover still shown in the email')
     const artPage = await fetchText(linkFrom(artMail))
     assert.ok(!artPage.text.includes('class="fname"') && !artPage.text.includes('only art.png'), 'no file rows')
@@ -1321,11 +1330,11 @@ describe('direct sales', () => {
     assert.equal(none.status, 200)
     const [m] = emailsTo('nofiles@example.com')
     assert.equal(emailsTo('nofiles@example.com').length, 1)
-    // the email's one button opens the page that holds the license downloads, and says so
-    assert.ok(m.body.html.includes('>download</span></span></span></a>'))
-    assert.ok(!m.body.html.includes('download your files'))
+    // the email's one button opens the page that holds the license downloads
+    assert.equal(m.body.subject, 'Your files are ready')
+    assert.ok(m.body.html.includes('>Download your files</span></span></span></a>'))
     const url = linkFrom(m)
-    assert.ok(m.body.text.includes(`\ndownload: ${url}\n`) && m.body.text.startsWith('your license is ready.\n'))
+    assert.ok(m.body.text.includes(`\nDownload your files: ${url}\n`) && m.body.text.includes('everything for your order is on your download page.') && !/no files/.test(m.body.text))
     const page = await fetchText(url)
     assert.equal(page.status, 200)
     assert.ok(!page.text.includes('class="fname"'), 'no file rows')
@@ -1402,8 +1411,8 @@ describe('direct sales', () => {
     assert.equal((page.text.match(/class="fname"/g) ?? []).length, 1, 'only the mp3 is a file')
     assert.ok(page.text.includes('<h1>your files.</h1>'))
     // the email shows the same cover (absolute), with alt text, and counts one file
-    assert.ok(m.body.html.includes(`<img src="${site.base}${coverPath}" width="72" height="72" alt="cover art: ${esc}"`))
-    assert.equal(m.body.subject, `"${title}" · your files are ready`)
+    assert.ok(m.body.html.includes(`<img src="${site.base}${coverPath}" width="104" height="104" alt="cover art: ${esc}"`))
+    assert.equal(m.body.subject, 'Your files are ready')
     // the cover: the exact image, inline, private, sandboxed, embeddable by mail clients, not counted as a download
     const view = await fetch(site.base + coverPath)
     assert.equal(view.status, 200)
@@ -1554,12 +1563,12 @@ describe('direct sales', () => {
         const em = await pg.locator('img[alt="cover art: Cover Beat"]').evaluate((el) => el.naturalWidth)
         assert.ok(em > 0, 'cover decoded in the email')
         if (shotDir) await pg.screenshot({ path: join(shotDir, `email-cover-${label}.png`), fullPage: true })
-        // images blocked: alt text, the fixed 72px tile, and the title as real text keep the row readable
+        // images blocked: alt text, the fixed 104px tile, and the title as real text keep the row readable
         await pg.route('**/*.png', (r) => r.abort())
         await pg.route('**/cover/**', (r) => r.abort())
         await pg.setContent(mail.body.html, { waitUntil: 'load' })
         const blocked = await pg.locator('img[alt="cover art: Cover Beat"]').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height, el.naturalWidth] })
-        assert.deepEqual(blocked, [72, 72, 0])
+        assert.deepEqual(blocked, [104, 104, 0])
         assert.ok(await pg.getByText('Cover Beat', { exact: true }).first().isVisible())
         if (shotDir) await pg.screenshot({ path: join(shotDir, `email-cover-blocked-${label}.png`), fullPage: true })
         await ctx.close()
@@ -1570,7 +1579,7 @@ describe('direct sales', () => {
   })
 
   test('custom terms: add, edit, clear on an open sale; escaped everywhere; empty = the standard license; locked once delivered', async () => {
-    const c = await newSale({ customer_name: 'Terms Person', customer_email: 'terms@example.com', beat_title: 'Terms Beat' })
+    const c = await newSale({ customer_name: 'Split Person', customer_email: 'terms@example.com', beat_title: 'Split Beat' })
     const sale = c.data.sale
     const item = c.data.items[0].id
     const standard = c.data.items[0].license_terms
@@ -1601,7 +1610,7 @@ describe('direct sales', () => {
     assert.ok(page.text.includes(escaped), 'page escapes custom terms')
     assert.ok(!page.text.includes('<script>alert'), 'no raw html on the page')
     assert.ok(page.text.includes('these add to the terms above. where they differ, these apply.'))
-    assert.ok(m.body.html.includes(escaped.replace('\n', '<br>')), 'email escapes custom terms')
+    assert.ok(!/50\/50|60\/40/.test(m.body.html + m.body.text), 'custom terms stay off the email')
     assert.ok(!m.body.html.includes('<script>alert') && !m.body.html.includes('<b>bold'))
     const txt = await fetchText(`${link}/license.txt`)
     assert.ok(txt.text.includes(`CUSTOM TERMS\n(These add to the license above. Where they differ, these apply.)\n\n${stored}`), txt.text)
@@ -1740,7 +1749,7 @@ describe('direct sales', () => {
     assert.ok(two.data.warnings.some((w) => /already has an exclusive/.test(w) && w.includes(one.data.sale.order)))
   })
 
-  test('subject: "BEAT" + N more · your files are ready, never the order number', async () => {
+  test('subject: always "Your files are ready", never a beat or the order number; every beat listed', async () => {
     const c = await api('/api/admin/sales', {
       method: 'POST',
       body: { customer_name: 'Three Beats', customer_email: 'three@example.com', items: ['Alpha', 'Bravo', 'Charlie'].map((t) => ({ beat_title: t, license_type: 'lease' })), amount: '0', payment_method: 'free' },
@@ -1749,13 +1758,10 @@ describe('direct sales', () => {
     for (const it of c.data.items) await upload(c.data.sale.id, `${it.beat_title}.mp3`, mp3(), { item_id: it.id, slot: 'mp3' })
     assert.equal((await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
     const [m] = emailsTo('three@example.com')
-    assert.equal(m.body.subject, '"Alpha" + 2 more · your files are ready')
+    assert.equal(m.body.subject, 'Your files are ready')
     assert.ok(!m.body.subject.includes(c.data.sale.order) && !/K-|KS-/.test(m.body.subject))
-    assert.ok(m.body.html.includes(`>${c.data.sale.order}</div>`) && !/receipt ·/i.test(m.body.html))
-    // every beat first, then the order right under the last one
-    const tl = m.body.text.split('\n')
-    const o = tl.indexOf(`Order: ${c.data.sale.order}`)
-    assert.deepEqual(tl.slice(o - 3, o + 1).map((l) => l.split(':')[0]), ['Beat', 'Beat', 'Beat', 'Order'])
+    assert.ok(m.body.html.includes(`>Order ${c.data.sale.order}</p>`) && !/receipt ·/i.test(m.body.html))
+    assert.ok(m.body.text.includes('YOUR ORDER\nAlpha\nMP3\n\nBravo\nMP3\n\nCharlie\nMP3\n'), 'every beat, in order')
   })
 
   test('license documents: logo on page 1, details table (Licensor "Koast", fee rules), real download buttons', async (t) => {
@@ -1841,11 +1847,9 @@ describe('direct sales', () => {
     // one beat: there is no second license, and no padded first index; a bad token gets nothing
     for (const bad of ['pdf-2', 'txt-2', 'pdf-1', 'pdf-01', 'doc']) assert.equal((await fetch(`${purl}/${bad}`)).status, 404, bad)
     assert.equal((await fetch(`${site.base}/d/${'A'.repeat(token.length)}/pdf`)).status, 404, 'wrong token')
-    // the email: two license pills to the same files, plain text in sync
-    for (const ext of ['pdf', 'txt']) {
-      assert.ok(pm.body.html.includes(`href="${purl}/${ext}"`) && pm.body.html.includes(`<span class="bt">${ext}</span></span></span></a>`), ext)
-      assert.ok(pm.body.text.includes(`\n${ext}: ${purl}/${ext}\n`), ext)
-    }
+    // the email: no license pills, only the one button to the page that has them
+    for (const ext of ['pdf', 'txt']) assert.ok(!pm.body.html.includes(`${purl}/${ext}`) && !pm.body.text.includes(`${purl}/${ext}`), ext)
+    assert.equal(linkFrom(pm), purl)
 
     // license-only (no files): the buttons are the page's main actions; multi-beat gets license-2
     const lo = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'Only License', customer_email: 'onlylic@example.com', items: [{ beat_title: 'First Light', license_type: 'unlimited' }, { beat_title: 'Second Wind', license_type: 'unlimited' }], amount: '40', payment_method: 'zelle' } })
@@ -1912,11 +1916,10 @@ describe('direct sales', () => {
     const one = (await newSale({ customer_name: 'Lic Only', customer_email: 'liconly@example.com', beat_title: 'Paper Plane', license_type: 'unlimited', amount: '30', payment_method: 'zelle' })).data
     assert.equal((await api(`/api/admin/sales/${one.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
     const [m] = emailsTo('liconly@example.com')
-    assert.equal(m.body.subject, '"Paper Plane" · your license is ready')
-    assert.ok(m.body.text.startsWith('your license is ready.\nthanks Lic. it covers "Paper Plane".\n'), m.body.text.slice(0, 80))
-    assert.ok(m.body.text.includes('Item: Paper Plane · Unlimited\nOrder: '), 'summary row, then the order')
-    assert.ok(m.body.text.includes('\nPaper Plane · Unlimited\n'), 'license block')
-    assert.ok(!/your files|no files/.test(m.body.text + m.body.html), 'nothing says files')
+    assert.equal(m.body.subject, 'Your files are ready')
+    assert.ok(m.body.text.includes('thanks Lic. everything for your order is on your download page.'), m.body.text.slice(0, 120))
+    assert.ok(m.body.text.includes('YOUR ORDER\nPaper Plane\n$30.00\n'), 'the beat and its price, no tier')
+    assert.ok(!/no files/.test(m.body.text + m.body.html), 'nothing says no files')
     const url = linkFrom(m)
     const page = (await fetchText(url)).text
     assert.ok(page.includes('<h1>your license.</h1>'))
@@ -1930,9 +1933,9 @@ describe('direct sales', () => {
     await upload(mixed.data.sale.id, 'with.mp3', mp3(), { item_id: mixed.data.items[0].id, slot: 'mp3' })
     assert.equal((await api(`/api/admin/sales/${mixed.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
     const [mm] = emailsTo('halffiles@example.com')
-    assert.equal(mm.body.subject, '"With File" + 1 more · your files are ready')
-    assert.ok(mm.body.text.includes('Beat: With File · Unlimited\nBeat: Just Paper · Unlimited · no files\nOrder: '))
-    assert.ok(!mm.body.text.includes('With File · Unlimited · no files'))
+    assert.equal(mm.body.subject, 'Your files are ready')
+    assert.ok(mm.body.text.includes('YOUR ORDER\nWith File\nMP3\n\nJust Paper\nno files\n'))
+    assert.ok(!mm.body.text.includes('With File\nno files'))
     const mpage = (await fetchText(linkFrom(mm))).text
     assert.ok(mpage.includes('<span class="item-title">With File</span> <span class="tier">· Unlimited</span>'))
     assert.ok(mpage.includes('<span class="item-title">Just Paper</span> <span class="tier">· Unlimited · no files</span>'))
@@ -2393,8 +2396,8 @@ describe('direct sales', () => {
     assert.equal(bp.status, 'paid')
     const [bm] = emailsTo('deadbutton@example.com')
     assert.equal(emailsTo('deadbutton@example.com').length, 1)
-    assert.equal(bm.body.subject, '"No Files Beat" · your license is ready')
-    assert.ok(!/your files|no files/.test(bm.body.text))
+    assert.equal(bm.body.subject, 'Your files are ready')
+    assert.ok(!/no files/.test(bm.body.text) && bm.body.text.includes('everything for your order is on your download page.'))
     const bl = linkFrom(bm)
     const bpage = await fetchText(bl)
     assert.equal(bpage.status, 200)
@@ -2409,7 +2412,7 @@ describe('direct sales', () => {
     const fp = await pay(full.sale, 'pi_has_files')
     assert.equal(fp.status, 'paid')
     const [fm] = emailsTo('hasfiles@example.com')
-    assert.equal(fm.body.subject, '"Files Beat" · your files are ready')
+    assert.equal(fm.body.subject, 'Your files are ready')
     const fpage = await fetchText(linkFrom(fm))
     assert.equal((fpage.text.match(/class="fname"/g) ?? []).length, 2)
     for (const f of (await api(`/api/admin/sales/${full.sale.id}`)).data.items[0].files.filter((x) => x.kind !== 'artwork')) {
@@ -2438,9 +2441,8 @@ describe('direct sales', () => {
     const p = await api(`/api/admin/sales/${s.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
     assert.equal(p.status, 200)
     const [m] = emailsTo('old@example.com')
-    assert.equal(m.body.subject, '"Vintage" · your files are ready')
-    const ol = m.body.text.split('\n')
-    assert.equal(ol[ol.findIndex((l) => l.startsWith('Item: Vintage')) + 1], `Order: KS-${code}`)
+    assert.equal(m.body.subject, 'Your files are ready')
+    assert.ok(m.body.text.startsWith(`Order confirmed.\nOrder KS-${code} · `) && m.body.text.includes('YOUR ORDER\nVintage\n'), 'the older order number heads the email')
     const page = await fetchText(linkFrom(m))
     assert.equal(page.status, 200)
     for (const t of [`order KS-${code}`, 'vintage.mp3', '<span class="item-title">Vintage</span>', 'alt="cover art for Vintage"']) assert.ok(page.text.includes(t), t)

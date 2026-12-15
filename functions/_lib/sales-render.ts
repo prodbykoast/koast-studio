@@ -5,7 +5,7 @@ import { textPdf, type PdfImage, type PdfLine } from './pdf'
 import { LOGO } from './license-logo'
 import { markSvg } from '../../src/components/social-marks'
 import type { FileRow, ItemRow, SaleRow } from './sales'
-import { feeText, hasAmount, longDate, orderFor, paidText } from './sales'
+import { feeText, hasAmount, longDate, methodLabel, money, orderFor, otherLabel, paidText } from './sales'
 
 const BLACK = '#000000'
 const INK = '#060606'
@@ -15,6 +15,7 @@ const MUTE = '#a9a397'
 const DIM = '#858075'
 const FONT = `'Inter Tight', 'Helvetica Neue', Helvetica, Arial, sans-serif`
 const WHITE = '#ffffff'
+const INK3 = '#0d0d0e' // the site's --color-ink-3: the page around the email card
 // the site's font stack (src/index.css --font-sans), used for the button so it matches .btn-solid exactly
 const SITE_FONT = `'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif`
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400..800&display=swap'
@@ -73,14 +74,7 @@ export function licenseFilename(sale: SaleRow, item: ItemRow, ext: 'txt' | 'pdf'
   return `koast-license-${orderFor(sale)}-${slug(item.beat_title)}.${ext}`
 }
 
-/** The "Paid" row, or none when the sale states no amount. The order-total note only goes with a real amount. */
-function paidRow(sale: SaleRow, count: number): [string, string][] {
-  const p = paidLine(sale)
-  if (!p) return []
-  return [['Paid', count > 1 && hasAmount(sale) && sale.payment_method !== 'free' ? `${p} (order total, ${count} beats)` : p]]
-}
-
-/** Who grants the license, as every license document and the email name it: exactly "Koast". */
+/** Who grants the license, as every license document names it: exactly "Koast". */
 export const LICENSOR = 'Koast'
 
 /**
@@ -223,9 +217,10 @@ export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint
  * pill and its text flip together (light text on black) inside a ring that stays white, so it reads as an outlined
  * pill instead of vanishing into the black page. Everywhere else it renders exactly like the site button.
  */
-export function emailButton(href: string, text: string): string {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
-${pillCell(href, text, '15px 24px 16px', 15)}
+export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean } = {}): string {
+  const pill = pillCell(href, text, '15px 24px 16px', 15, opt.keepCase)
+  return `<table role="presentation" ${opt.full ? 'width="100%" ' : ''}cellpadding="0" cellspacing="0" border="0" style="margin:${opt.margin ?? '28px 0 0'};"><tr>
+${opt.full ? pill.replace('style="display:inline-block;', 'style="display:block;text-align:center;') : pill}
 </tr></table>`
 }
 
@@ -240,9 +235,9 @@ ${pillCell(href, text, '15px 24px 16px', 15)}
  *    unchanged. Result: dark text on white, inverted or not. Everywhere else the spans carry no style and the label
  *    is the link's own #060606.
  */
-function pillCell(href: string, text: string, pad: string, size: number): string {
+function pillCell(href: string, text: string, pad: string, size: number, keepCase = false): string {
   const white = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
-  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${white}"><a class="btn" href="${esc(href)}" style="display:inline-block;${white}border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:lowercase;white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a></td>`
+  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${white}"><a class="btn" href="${esc(href)}" style="display:inline-block;${white}border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:${keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a></td>`
 }
 
 /** Gmail-only CSS for the pill labels (see pillCell): light text blended to dark on a white ground. */
@@ -260,132 +255,136 @@ ${pillCell(txt, 'txt', '11px 20px 12px', 13)}
 </tr></table>`
 }
 
-/** Custom terms for the email: word for word up to 600 characters; longer terms are cut at a word and point to the full license. */
-export const EMAIL_TERMS_MAX = 600
-function shortTerms(raw: string): string {
-  const t = raw.trim()
-  if (t.length <= EMAIL_TERMS_MAX) return t
-  const cut = t.slice(0, EMAIL_TERMS_MAX).replace(/\s+\S*$/, '')
-  return `${cut}… (continued in the full terms)`
+/** What each kind of delivered file is called on the item line ("MP3 + Stems"). */
+export function contentsLine(kinds: string[]): string {
+  const rank = (k: string) => {
+    const i = ['wav', 'mp3', 'stems'].indexOf(k)
+    return i < 0 ? 99 : i
+  }
+  return [...new Set(kinds.filter((k) => k !== 'artwork'))].sort((a, b) => rank(a) - rank(b)).map(kindLabel).join(' + ')
 }
 
-/** fileCount: deliverable files (artwork excluded). covers: beat id -> absolute cover image address (scoped, image only). */
-/** fileCounts: beat id -> its deliverable file count (marks the beats that go out as their license only). */
-/** socials: the landing page's social links (functions/_lib/socials.ts), drawn as hosted icons in the footer. */
-export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, covers = {}, socials = [] }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; covers?: Record<string, string>; socials?: { label: string; href: string }[] }) {
+/**
+ * The order confirmation sent when a sale is paid (or resent). Laid out like a store receipt, top to bottom: logo,
+ * "Order confirmed." with the order number and date, each item (cover art, title, what's in it, price), the one
+ * button ("Download your files", to the token download page), payment, help, footer (logo, socials, site line).
+ * It never mentions the license: the license, its terms and its pdf / txt live on the download page only.
+ *
+ * fileCount: deliverable files (artwork excluded). fileCounts: beat id -> its deliverable file count.
+ * contents: beat id -> the kinds of its deliverable files (mp3 / wav / stems). covers: beat id -> absolute cover image
+ * address (scoped, image only). socials: the landing page's social links (functions/_lib/socials.ts).
+ */
+export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, contents = {}, covers = {}, socials = [] }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; contents?: Record<string, string[]>; covers?: Record<string, string>; socials?: { label: string; href: string }[] }) {
   const order = orderFor(sale)
   const many = items.length > 1
-  // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
   const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
   const date = longDate(sale.paid_at ?? sale.created_at)
-  // license only (no files; cover art doesn't count): say what they actually get
-  const licOnly = fileCount === 0
-  // a beat with no files of its own (license-only sale, or one beat of a mixed sale) says so wherever it is listed
-  const bare = (it: ItemRow) => licOnly || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
-  // a whole license-only send says so in the headline; in a mixed sale the beats without files are marked
-  const tag = (it: ItemRow) => (!licOnly && bare(it) ? ` · ${NO_FILES}` : '')
+  const noFiles = fileCount === 0
+  const bare = (it: ItemRow) => noFiles || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
+  // the item's second line: what's in it ("MP3 + Stems"); a beat without files in a sale that has some says so
+  const what = (it: ItemRow): string => {
+    if (bare(it)) return noFiles ? '' : NO_FILES
+    const c = contentsLine(contents[it.id] ?? [])
+    if (c) return c
+    const n = fileCounts?.[it.id]
+    return n ? `${n} file${n === 1 ? '' : 's'}` : ''
+  }
+  const subject = 'Your files are ready'
+  const cta = 'Download your files'
+  const intro = noFiles ? `thanks ${first}. everything for your order is on your download page.` : `thanks ${first}. your files are ready to download.`
   const retention = RETENTION_NOTE
-  const ready = licOnly ? (many ? 'your licenses are ready' : 'your license is ready') : 'your files are ready'
-  const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · ${ready}`
-  // short and scannable: headline, one line, the button, the details, then the terms as pdf / txt. The word
-  // "license" appears at most twice in the whole email (the headline of a license-only send, and the terms label);
-  // the full text lives in the pdf / txt and on the download page, never in the body or as an attachment
-  const intro = licOnly
-    ? `thanks ${first}. it covers ${many ? `${items.length} beats` : `“${items[0].beat_title}”`}.`
-    : `thanks ${first}. ${many ? `your ${items.length} beats are` : `“${items[0].beat_title}” is`} ready to download.`
 
-  // the item(s) first, the order number on the very next line, then how it was paid and when (no receipt header)
-  const summary: [string, string][] = [
-    ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}${tag(it)}`]),
-    ['Order', order],
-    ...paidRow(sale, 1),
-    ['Date', date],
-  ]
+  // payment: only what the sale actually has. One amount (the order total), how it was paid, or an Other label in its
+  // place; no discount or tax rows (a sale has neither)
+  // an explicit $0 keeps its $0.00 (paidText's rule); a $0 traded for a labelled Other shows the label alone
+  const priced = sale.payment_method !== 'free' && (hasAmount(sale) || (!sale.amount_omitted && !otherLabel(sale)))
+  const amount = money(sale.amount_cents, sale.currency)
+  const payment: [string, string][] =
+    sale.payment_method === 'free'
+      ? [['Total', 'Free']]
+      : priced
+        ? [['Subtotal', amount], ['Paid with', methodLabel(sale)], ['Total paid', amount]]
+        : [['Paid with', methodLabel(sale)]]
+  const itemPrice = !many && priced ? amount : !many && sale.payment_method === 'free' ? 'Free' : ''
 
   // Dark mode defenses, in layers, because no single one holds in every client (Gmail iOS fully inverts flat colors
   // and ignores color-scheme):
   //  1. color-scheme "dark only" metas + :root, a prefers-color-scheme block and Outlook.com's [data-ogsc]/[data-ogsb]
   //     hooks re-asserting the colors (clients that honor them leave the email alone).
-  //  2. bgcolor="#000000" on html, body and every wrapper table / row / cell.
+  //  2. bgcolor on html, body and every wrapper table / row / cell (black card on a near-black page).
   //  3. inline color / background-color with !important on every element (head styles get stripped in places).
-  //  4. a black linear-gradient background-image next to the solid black: inverting clients flip flat colors but leave
-  //     background images, so the ground stays black. The solid color is the fallback where gradients are dropped.
+  //  4. a linear-gradient background-image next to each solid ground: inverting clients flip flat colors but leave
+  //     background images, so the grounds stay dark. The solid color is the fallback where gradients are dropped.
   //  5. Gmail inverts text colors too, which would put dark text on that locked black. Text sits in two blend layers
   //     (Gmail-only selector "u + .body"): when Gmail inverts, "difference" against the inverted (white) layer undoes the
-  //     inversion exactly; with no inversion both layers are black and change nothing.
-  //  6. the logo has its black background baked in (opaque PNG): no white-on-transparent art that can vanish on white.
-  //  7. the button (emailButton) keeps an unlocked white pill inside a locked white 1px ring: its ground and text invert
-  //     together, so it stays readable either way, and the ring keeps the pill's outline on the black page.
+  //     inversion exactly; with no inversion both layers are black and change nothing. All text sits on the black card.
+  //  6. the logo and social icons have their black background baked in (opaque PNGs).
+  //  7. the button (pillCell) is gradient-locked white with Gmail blend spans for its label: a white pill, dark text.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
   const ink = (s: string) => `<div class="gs"><div class="gd">${s}</div></div>`
-  const rule = `<tr><td height="1" bgcolor="${LINE}" style="height:1px;font-size:1px;line-height:1px;${lock(LINE)}">&nbsp;</td></tr>`
-  const label = (s: string) => `<p class="dm" style="margin:0;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">${esc(s)}</p>`
-  const link = (href: string, s: string) => `<a class="tx" href="${esc(href)}" style="color:${BONE} !important;text-decoration:underline;">${s}</a>`
-
-  const rows = summary
-    .map(
-      ([k, v], i) => `<tr>
-<td valign="top" class="dm" bgcolor="${BLACK}" style="padding:${i ? 10 : 0}px 16px 0 0;${lock(BLACK)}${t(12, DIM, 'line-height:18px;white-space:nowrap;')}">${ink(esc(k))}</td>
-<td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${i ? 10 : 0}px 0 0;${lock(BLACK)}${t(13, BONE, 'line-height:18px;text-align:right;')}">${ink(esc(v))}</td>
-</tr>`,
+  const table = (inner: string, extra = '') => `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}${extra}">${inner}</table>`
+  const rule = (c = LINE) => `<tr><td height="1" bgcolor="${c}" style="height:1px;font-size:1px;line-height:1px;${lock(c)}">&nbsp;</td></tr>`
+  const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, DIM, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
+  const section = (pad: string, body: string, cls = 'cpad') => `<tr><td class="${cls}" ${cell(pad)}>${body}</td></tr>`
+  // email-logo.png carries its own black margin (27px of 240, so 13.5px at 120 wide, 10.8px at 96): its row is padded
+  // that much less so the letters line up with the text edge (.lg1 / .lg2 do the same at phone width)
+  const kv = (rows: [string, string][], strongLast = false) =>
+    table(
+      rows
+        .map(([k, v], i) => {
+          const strong = strongLast && i === rows.length - 1 && rows.length > 1
+          const top = i ? (strong ? 14 : 10) : 0
+          const border = strong ? `border-top:1px solid ${BONE};` : ''
+          return `<tr>
+<td valign="top" class="${strong ? 'tx' : 'mu'}" bgcolor="${BLACK}" style="padding:${top}px 16px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, strong ? BONE : MUTE, `line-height:22px;white-space:nowrap;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(k))}</td>
+<td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${top}px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, BONE, `line-height:22px;text-align:right;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(v))}</td>
+</tr>`
+        })
+        .join(''),
     )
-    .join('')
 
-  // the beat title + license, with its cover art beside it when there is one. The image has a fixed size and alt text,
-  // so with images blocked the row keeps its shape and still reads (the title is real text, not part of the image).
-  // The image sits outside the Gmail blend layers (ink), which would otherwise invert the picture.
-  const titleText = (it: ItemRow) => `<p class="tx" style="margin:0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
-<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)}${esc(tag(it))}</p>`
-  const heading = (it: ItemRow) => {
+  // one item: cover art (fixed size, alt text, outside the blend layers so it is never inverted), then the words. With
+  // images blocked the tile keeps its shape and the title is still real text beside it.
+  const itemRow = (it: ItemRow, i: number) => {
     const cover = covers[it.id]
-    if (!cover) return `<div style="margin:10px 0 0;">${ink(titleText(it))}</div>`
-    return `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 0;${lock(BLACK)}"><tr>
-<td width="72" valign="middle" bgcolor="${LINE}" style="width:72px;height:72px;padding:0;border-radius:6px;${lock(LINE)}"><img src="${esc(cover)}" width="72" height="72" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:72px;height:72px;border:0;border-radius:6px;object-fit:cover;${t(10, DIM, 'line-height:14px;')}"></td>
-<td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 16px;${lock(BLACK)}">${ink(titleText(it))}</td>
+    const sub = what(it)
+    const words = ink(`${eyebrow('Beat')}
+<p class="tx" style="margin:6px 0 0;${t(20, BONE, 'line-height:26px;font-weight:700;letter-spacing:-0.01em;')}">${esc(it.beat_title)}</p>
+${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, MUTE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
+${itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, MUTE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''}`)
+    const art = cover
+      ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, DIM, 'line-height:14px;')}"></td>
+<td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 20px;${lock(BLACK)}">${words}</td>`
+      : `<td valign="middle" bgcolor="${BLACK}" style="padding:0;${lock(BLACK)}">${words}</td>`
+    return `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${i ? 20 : 16}px 0 0;${lock(BLACK)}"><tr>
+${art}
 </tr></table>`
   }
 
-  const blocks = items
-    .map((it, i) => {
-      const terms = shortTerms(it.custom_terms)
-      const custom = terms
-        ? `<p class="dm" style="margin:20px 0 6px;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
-<p class="dm" style="margin:0 0 6px;${t(11, DIM, 'line-height:16px;')}">${esc(CUSTOM_NOTE)}</p>
-<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(terms)}</p>`
-        : ''
-      return `<div style="margin:${i ? 28 : 0}px 0 0;">${heading(it)}
-${custom ? ink(custom) : ''}
-${emailLicenseButtons(`${url}/${formatPath(i, 'pdf')}`, `${url}/${formatPath(i, 'txt')}`)}</div>`
-    })
-    .join('\n')
-  const licenses = `${rule}
-<tr><td ${cell('32px 0')}>${ink(label(many ? 'licenses' : 'license'))}
-${blocks}</td></tr>`
-
-  // footer: the landing page's socials (same set, order and links) as hosted icons. Opaque bone-on-black PNGs
-  // (public/assets/email-<label>.png, scripts/make-email-icons.mjs): no inverting client can wash them out
+  // footer: the Koast logo, the landing page's socials (same set, order and links) as opaque hosted icons, the site line
   const icons = socials.length
-    ? `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0 0;${lock(BLACK)}"><tr>${socials
+    ? `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;${lock(BLACK)}"><tr>${socials
         .map(
           (sc, i) =>
             `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, DIM, 'line-height:24px;')}"></a></td>`,
         )
         .join('')}</tr></table>`
     : ''
+  const logoImg = (w: number, h: number) =>
+    `<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="${w}" height="${h}" alt="koast" style="display:block;width:${w}px;height:${h}px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a>`
 
-  // the button reads exactly "download" (and so does its plain-text line)
-  const cta = 'download'
-  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
+  const PAGE = INK3
+  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
-<html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
+<html lang="en" bgcolor="${PAGE}" style="color-scheme:dark only;${lock(PAGE)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark only">
 <meta name="supported-color-schemes" content="dark only">
-<title>koast</title>
+<title>${esc(subject)}</title>
 <link href="${FONT_CSS}" rel="stylesheet">
 <style>
 :root{color-scheme:dark only;supported-color-schemes:dark only}
@@ -394,29 +393,35 @@ ${reassert}
 [data-ogsc] .btn{color:${INK}!important}[data-ogsb] .btn{background-color:${WHITE}!important}
 [data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${MUTE}!important}[data-ogsc] .dm{color:${DIM}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
+[data-ogsb] .pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}
 u + .body .gs{background:${BLACK};mix-blend-mode:screen}
 u + .body .gd{background:${BLACK};mix-blend-mode:difference}
 ${BUTTON_BLEND_CSS}
-@media (max-width:480px){.pad{padding:32px 20px!important}}
+@media (max-width:480px){.outer{padding:16px 10px!important}.cpad{padding-left:22px!important;padding-right:22px!important}.lg1{padding-left:9px!important;padding-right:22px!important}.lg2{padding-left:11px!important;padding-right:22px!important}.h1{font-size:30px!important;line-height:34px!important}}
 </style>
 </head>
-<body class="body bg" bgcolor="${BLACK}" style="margin:0;padding:0;${lock(BLACK)}color:${BONE} !important;-webkit-text-size-adjust:100%;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(intro)}</div>
-<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">
-<tr><td align="center" class="bg pad" ${cell('48px 24px')}>
-<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;${lock(BLACK)}">
-<tr><td ${cell('0 0 40px')}><a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="120" height="52" alt="koast" style="display:block;width:120px;height:52px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a></td></tr>
-<tr><td ${cell('0 0 32px')}>${ink(`<h1 class="tx" style="margin:0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">${ready}.</h1>
-<p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
-${emailButton(url, cta)}
-${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)}</p>`)}</td></tr>
-${rule}
-<tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
-${licenses}
-${rule}
-<tr><td ${cell('28px 0 0')}>${ink(`<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions? reply to this email.</p>`)}
-${icons}
-${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · ${link(origin, 'koast.studio').replace(`color:${BONE}`, `color:${DIM}`).replace('underline', 'none').replace('class="tx"', 'class="dm"')}</p>`)}</td></tr>
+<body class="body pg" bgcolor="${PAGE}" style="margin:0;padding:0;${lock(PAGE)}color:${BONE} !important;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order ${order} confirmed. ${intro}`)}</div>
+<table role="presentation" class="pg" width="100%" bgcolor="${PAGE}" cellpadding="0" cellspacing="0" border="0" style="${lock(PAGE)}">
+<tr><td align="center" class="pg outer" bgcolor="${PAGE}" style="padding:40px 16px;${lock(PAGE)}">
+<table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:1px solid ${LINE};border-radius:16px;${lock(BLACK)}">
+${section('40px 40px 0 27px', logoImg(120, 52), 'lg1')}
+${section('40px 40px 0', ink(`${eyebrow(`Order ${order}`)}
+<h1 class="tx h1" style="margin:10px 0 0;${t(36, BONE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
+<p class="dm" style="margin:10px 0 0;${t(13, DIM, 'line-height:18px;')}">${esc(date)}</p>
+<p class="mu" style="margin:20px 0 0;${t(16, MUTE, 'line-height:24px;')}">${esc(intro)}</p>`))}
+${section('36px 40px 0', `${ink(eyebrow('Your order'))}
+${items.map(itemRow).join('\n')}`)}
+${section('32px 40px 0', `${emailButton(url, cta, { keepCase: true, margin: '0', full: true })}
+${ink(`<p class="dm" style="margin:14px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
+${section('40px 40px 0', `${ink(eyebrow('Payment'))}
+<div style="margin:16px 0 0;">${kv(payment, priced)}</div>`)}
+${section('40px 40px 0', ink(`${eyebrow('Need help?')}
+<p class="mu" style="margin:12px 0 0;${t(15, MUTE, 'line-height:23px;')}">reply to this email and we’ll sort it out.</p>`))}
+<tr><td class="cpad" ${cell('40px 40px 0')}>${table(rule())}</td></tr>
+${section('32px 40px 0 29px', logoImg(96, 42), 'lg2')}
+${section('0 40px 40px', `${icons}
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · <a class="dm" href="${esc(origin)}" style="color:${DIM} !important;text-decoration:none;">koast.studio</a></p>`)}`)}
 </table>
 </td></tr>
 </table>
@@ -425,30 +430,31 @@ ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">
 
   // plain text: the same parts, in the same order
   const text = [
-    `${ready}.`,
-    intro.replace(/[“”]/g, '"'),
+    'Order confirmed.',
+    `Order ${order} · ${date}`,
+    '',
+    intro,
+    '',
+    '---',
+    '',
+    'YOUR ORDER',
+    ...items.flatMap((it, i) => [...(i ? [''] : []), it.beat_title, ...(what(it) ? [what(it)] : []), ...(itemPrice ? [itemPrice] : [])]),
     '',
     `${cta}: ${url}`,
     retention,
     '',
     '---',
     '',
-    ...summary.map(([k, v]) => `${k}: ${v}`),
+    'PAYMENT',
+    ...payment.map(([k, v]) => `${k}: ${v}`),
     '',
     '---',
     '',
-    many ? 'LICENSES' : 'LICENSE',
-    ...items.flatMap((it, i) => [
-      ...(i ? [''] : []),
-      `${it.beat_title} · ${it.license_name}${tag(it)}`,
-      ...(shortTerms(it.custom_terms) ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC.replace('the license above', 'the terms above')})`, shortTerms(it.custom_terms)] : []),
-      `pdf: ${url}/${formatPath(i, 'pdf')}`,
-      `txt: ${url}/${formatPath(i, 'txt')}`,
-    ]),
+    'NEED HELP?',
+    'reply to this email and we’ll sort it out.',
     '',
     '---',
     '',
-    'questions? reply to this email.',
     ...socials.map((sc) => `${sc.label}: ${sc.href}`),
     'koast · koast.studio',
   ].join('\n')

@@ -195,7 +195,7 @@ export function orderQuery(q: string): { kst: string } | { code: string } | null
  * other method, blank              -> nothing (the amount line is left out)
  */
 type Amounted = { payment_method: string; payment_label?: string | null; amount_cents: number; currency?: string; amount_omitted?: number | null }
-const otherLabel = (s: Amounted) => (s.payment_method === 'other' ? (s.payment_label ?? '').trim() : '')
+export const otherLabel = (s: Amounted) => (s.payment_method === 'other' ? (s.payment_label ?? '').trim() : '')
 export const hasAmount = (s: Amounted) => !s.amount_omitted && s.amount_cents > 0
 export function paidText(s: Amounted): string | null {
   if (s.payment_method === 'free') return 'Free'
@@ -440,9 +440,11 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
   const live = (await getSale(db, sale.id)) ?? sale
   const covers = Object.fromEntries(Object.entries(await coversFor(env.DELIVERY_LINK_SECRET, live, items, files)).map(([k, v]) => [k, origin + v]))
   const deliverable = files.filter(isDeliverable)
-  const fileCounts = Object.fromEntries(groupFiles(items, deliverable).map((g) => [g.item.id, g.files.length]))
+  const groups = groupFiles(items, deliverable)
+  const fileCounts = Object.fromEntries(groups.map((g) => [g.item.id, g.files.length]))
+  const contents = Object.fromEntries(groups.map((g) => [g.item.id, g.files.map((f) => f.kind)]))
   const socials = await siteSocials(db)
-  const mail = deliveryEmail({ sale, items, url, origin, fileCount: deliverable.length, fileCounts, covers, socials })
+  const mail = deliveryEmail({ sale, items, url, origin, fileCount: deliverable.length, fileCounts, contents, covers, socials })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {

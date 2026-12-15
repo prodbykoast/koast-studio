@@ -25,7 +25,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   It is not in the download page's file list, not counted as a file, and `/d/<token>/<fid>` refuses it (404). Admin: a 48px
   thumbnail (instantly from the local file, then `GET /api/admin/sales/<id>/files/<fid>/preview`: admin cookie only, inline,
   `private, no-store`, `nosniff`, CSP `sandbox`), with replace / remove; no view or download link. Download page: the cover
-  beside each beat title (88px phone, 112px desktop). Email: a 72px cover beside the beat title, fixed size with alt text
+  beside each beat title (88px phone, 112px desktop). Email: a 104px cover beside the beat title, fixed size with alt text
   ("cover art: <beat>"), so it reads the same with images blocked. Both load it from a **scoped cover address**
   `/cover/<fid>/<sig>`, sig = HMAC(`DELIVERY_LINK_SECRET`, sale + file + link version): it serves that one image only, inline
   (CORP cross-origin so mail clients can show it), never counted as a download; it isn't a download token and can't name
@@ -35,7 +35,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   the cover) can outlive a revoke. A missing or broken image leaves an empty tile; no artwork means no cover.
   No file is required: a sale goes out with any mix (MP3 only, stems only...) and no confirm. A beat with **no
   files at all** (cover art alone counts as none) asks first ("no files uploaded: the customer gets the license only. send anyway?"; the API answers 409
-  `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "download" and
+  `code: no_files` until the request carries `no_files: true`). Confirmed, it sends: the email button reads "Download your files" and
   opens the page, which shows that beat's terms and its pdf / txt buttons, with no empty file list.
 - **Confirms are in the page.** Every sales action that asks first (stripe link or send with no files, new link, revoke,
   cancel, clear custom terms) asks in an in-page dialog, never `window.confirm`. Browsers that don't show native dialogs
@@ -54,22 +54,27 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     has). Uploaded artwork is private (its `/cover/...` address works only for a paid sale) and is never sent to Stripe; with no
     catalog match the product has no image.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
-  subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only).
-  Black, top to bottom, same order in the HTML and the plain text:
-  1. headline ("your files are ready." / "your license is ready."; no receipt / order header) and one line ("thanks Ann.
-     "Gold Coast" is ready to download." / "thanks Ann. it covers "Gold Coast".");
-  2. one primary button reading "download" (the site's white pill, same values as `.btn-solid`; plain text: `download: <link>`),
-     and one retention line ("the link works for 1 year from purchase. after that, reply and we'll re-send it. keep it private.");
-  3. the details: the item(s) first (each beat + tier; " · no files" only on a bare beat in a mixed sale), the order number on
-     the very next line, then amount + method, then date;
-  4. the license block: per beat a cover, title + tier, custom terms (word for word up to 600 characters; longer ones are cut
-     with "(continued in the full terms)"), and two small pills reading just **pdf** and **txt**;
-  5. footer: "questions? reply to this email.", the landing page's social icons, "koast · koast.studio".
-  **"license" appears at most twice** in each part (HTML visible text plus alt / aria / title, and the plain text, counted
-  case-insensitively, button labels included; licensee / licensor are different words): files sales use it once (the block
-  label), license-only sales twice (headline + label). Checked by tests in every sale shape.
-  **The full license text is not in the email** and is not attached (attachments hurt deliverability and a copy in the inbox
-  can't be corrected); it lives on the download page and in the pdf / txt.
+  subject always **"Your files are ready"** (no beat title, no order number). A black card (`max-width:600px`, 1px `#1f1f22`
+  border, 16px radius) on the site's ink-3 page (`#0d0d0e`); Koast palette only (black, bone `#efe7d6`, mute / dim), Inter Tight.
+  Top to bottom, same order in the HTML and the plain text:
+  1. the Koast logo (opaque `email-logo.png`);
+  2. "Order KST-480" eyebrow, **"Order confirmed."**, the date, and one line ("thanks Ann. your files are ready to download." /
+     no files at all: "thanks Ann. everything for your order is on your download page.");
+  3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend layers), "Beat", the title, what it
+     carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and, on a
+     one-beat order, its price;
+  4. one full-width primary button reading exactly **"Download your files"** (the site's white pill; plain text:
+     `Download your files: <link>`) to the same `/d/<token>` link as before, then the retention line;
+  5. "Payment": only the fields the sale has. Priced: Subtotal, Paid with (method or Other label), **Total paid** (one order
+     amount, so subtotal = total; there is no discount or tax data). Free: "Total: Free". $0 + Other label or no amount:
+     "Paid with: <label / method>" alone (no $0). An explicit $0 keeps "$0.00";
+  6. "Need help?" "reply to this email and we'll sort it out." (the reply-to route; the address is never shown);
+  7. footer: the Koast logo, the landing page's social icons, "koast · koast.studio".
+  Mobile (<=480px): tighter page and card padding, heading 30px. Previews: `docs/previews/email/*-600.png` / `*-375.png`.
+  **The email never mentions the license**: no license / licence wording, no tier names (Lease, Unlimited, Exclusive), no
+  terms or custom terms, no pdf / txt links, in the subject, the HTML (visible text and alt) or the plain text. Checked by the
+  unit tests in every sale shape and by the e2e tests on every delivered email (`noLicenseMail`). The license (summary,
+  custom terms, pdf / txt, full text) lives on the download page and in the pdf / txt only.
 - **Download page** (`/d/<token>`), same simplification: headline ("your files." / "your license." / "your licenses."), then
   the item(s) (cover, title · tier) with the order on the very next line, then amount + method and date, no header. Then per
   beat (a title only when the order has several): the file rows, then the terms **collapsed**: a one-line summary (name ·
@@ -107,8 +112,8 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   `functions/_lib/license-logo.ts` by `scripts/make-license-logo.py`; rerun it if the logo changes), keeps text selectable, wraps
   long values and never splits a table row or orphans a heading across pages. The .txt starts with a "koast" wordmark line, gives
   the same details one per line ("Order: KST-480"), wraps at 72 columns and has no HTML entities.
-- **License buttons.** pdf / txt pills on the page (44px tall, visible focus ring, `aria-label` "pdf: <beat>") and in the
-  email; in license-only sends they are the page's main actions.
+- **License buttons.** pdf / txt pills on the download page (44px tall, visible focus ring, `aria-label` "pdf: <beat>"); never
+  in the email. In license-only sends they are the page's main actions.
 - **Licensor wording.** The default templates now say "Licensor: Koast." (was "Licensor: Koast (koast.studio)."). Templates
   already saved in the database are not changed; edit them in the admin if they still carry the old line.
 - **Email dark mode**: built to stay black even in Gmail iOS, which inverts colors. Layers (see the comment in
@@ -184,7 +189,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 - **Custom terms per beat** can be added, edited or cleared on an open sale (draft / awaiting payment) from the beat card
   ("add/edit custom terms"). Empty means the standard license, with no custom section anywhere. Saved text is trimmed, control
   characters stripped, capped at 20,000 characters and escaped everywhere it shows. They appear in the license .txt / .pdf
-  (a CUSTOM TERMS section), on the download page and in the email, always with the note that they add to the license and
+  (a CUSTOM TERMS section) and on the download page (never in the email), always with the note that they add to the license and
   win where they differ. Locked once the license is delivered. A sync / custom license can't have its terms emptied.
   Each change is logged in the sale timeline.
 - **Minimize / expand**: each beat card (new-sale form and sale view) has a minimize button (aria-expanded / aria-controls,
@@ -333,5 +338,5 @@ the account that owns the `koast-studio` Pages project.
   customer's name and email on the admin's own device until then.
 - **Default method.** A new sale starts on "stripe link".
 - **License-only wording.** A beat with no files (cover art doesn't count) is marked "license only" on the download
-  page heading and in the email (summary row and license block); a sale with no files at all says "your license(s) stay
-  available" instead of "your files". Mixed sales mark only the beats without files.
+  page heading; the email marks it "no files" in its order row. A sale with no files at all keeps the same email subject
+  and button, with "everything for your order is on your download page." Mixed sales mark only the beats without files.

@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -169,18 +169,19 @@ test('no files: the page and the email mark the same beats with the same words',
   const page = lib.downloadPage(sale, [a, b], [file], 'TOKEN')
   assert.ok(page.includes('<span class="item-title">One</span> <span class="tier">· Lease</span>'))
   assert.ok(page.includes('<span class="item-title">Two</span> <span class="tier">· Lease · no files</span>'))
-  const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_a: 1, i_b: 0 } })
-  assert.ok(mail.text.includes('Beat: One · Lease\n') && mail.text.includes('Beat: Two · Lease · no files'))
-  assert.ok(mail.text.includes('\nTwo · Lease · no files\n') && !mail.text.includes('One · Lease · no files'))
-  assert.ok(mail.html.includes('Lease · no files'))
+  const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_a: 1, i_b: 0 }, contents: { i_a: ['mp3'] } })
+  // the email lists the same beats, what is in each, and marks the bare one the same way (no license names)
+  assert.ok(mail.text.includes('\nOne\nMP3\n') && mail.text.includes('\nTwo\nno files\n'))
+  assert.ok(mail.html.includes('>no files</p>') && !/lease/i.test(mail.html + mail.text))
   assert.ok(mail.text.includes(lib.RETENTION_NOTE) && page.includes('the link works for 1 year'))
   // none has files: nothing to contrast, so no beat is marked and nothing says "files"
   const only = lib.downloadPage(sale, [a, b], [], 'TOKEN')
   assert.ok(only.includes('<h1>your licenses.</h1>') && !only.includes('no files') && !/your files/.test(only))
   const m2 = lib.deliveryEmail({ sale, items: [a], url: 'https://x/d/T', origin: 'https://x', fileCount: 0, fileCounts: { i_a: 0 } })
-  assert.equal(m2.subject, '"One" · your license is ready')
-  assert.ok(m2.text.includes('Item: One · Lease\nOrder: KST-321\n') && m2.text.includes('\ndownload: https://x/d/T\n'))
-  assert.ok(!/your files|no files/.test(m2.text + m2.html))
+  // a sale with no files at all: same subject and button, the item has no contents line, nothing says "no files"
+  assert.equal(m2.subject, 'Your files are ready')
+  assert.ok(m2.text.includes('YOUR ORDER\nOne\n$50.00\n') && m2.text.includes('\nDownload your files: https://x/d/T\n'))
+  assert.ok(m2.text.includes('everything for your order is on your download page.') && !/no files/.test(m2.text + m2.html))
 })
 
 test('license documents name the license without its version; the version stays on the data', () => {
@@ -281,16 +282,20 @@ test('download page: each license is a collapsed summary with licensor/licensee,
   assert.ok(!LABEL.test(visible), 'no version label on the page')
 })
 
-test('email button reads "download" and carries the Gmail dark-mode lock (gradient + blend) in the rendered email', () => {
+test('email button reads "Download your files", full width, and carries the Gmail dark-mode lock (gradient + blend)', () => {
   const item = realItem('lease')
   const mail = lib.deliveryEmail({ sale: realSale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 } })
   const main = mail.html.match(/<a class="btn" href="https:\/\/x\/d\/T" style="([^"]+)">([\s\S]*?)<\/a>/)
   assert.ok(main, 'main button')
   assert.ok(main[1].includes('background-image:linear-gradient(#ffffff,#ffffff) !important'), 'gradient-locked white')
-  assert.equal(main[2], '<span class="bm"><span class="bdf"><span class="bt">download</span></span></span>')
+  assert.ok(main[1].startsWith('display:block;text-align:center;') && main[1].includes('text-transform:none;'), 'full width, the label as written')
+  assert.equal(main[2], '<span class="bm"><span class="bdf"><span class="bt">Download your files</span></span></span>')
+  assert.equal((mail.html.match(/<a class="btn"/g) ?? []).length, 1, 'the only button')
   for (const rule of ['u + .body .bm{background:#ffffff;mix-blend-mode:multiply}', 'u + .body .bdf{background:#000000;mix-blend-mode:difference}', 'u + .body .bt{color:#f9f9f9!important}']) assert.ok(mail.html.includes(rule), rule)
   assert.ok(mail.html.includes(lib.BUTTON_BLEND_CSS))
-  assert.ok(mail.text.includes('\ndownload: https://x/d/T\n'), 'the plain text carries the link')
+  assert.ok(mail.text.includes('\nDownload your files: https://x/d/T\n'), 'the plain text carries the link')
+  // the other pills keep the site's lowercase button style
+  assert.match(lib.emailButton('https://x', 'download'), /text-transform:lowercase;/)
 })
 
 test('email button stays a white pill with dark "download" text under simulated Gmail dark-mode inversion', async () => {
@@ -403,43 +408,77 @@ const shapes = () => {
 }
 const SOC = [{ label: 'instagram', href: 'https://www.instagram.com/koast' }, { label: 'tiktok', href: 'https://www.tiktok.com/@prodbykoast' }, { label: 'youtube', href: 'https://www.youtube.com/@prodbykoast' }]
 
-test('"license" appears at most twice in the email (html and text each) and on the download page, in every sale shape', () => {
+// any license wording, in either spelling, or the license types / terms by name
+const LICENSE_WORDS = /licen[cs]e|licensor|licensee|\bterms?\b|\blease\b|\bunlimited\b|\bexclusive\b|\bnon-exclusive\b/i
+
+test('the email never mentions the license (html and text, every sale shape); the download page still shows it', () => {
   for (const [name, [items, files, counts]] of Object.entries(shapes())) {
     const n = Object.values(counts).reduce((x, y) => x + y, 0)
     const mail = lib.deliveryEmail({ sale: realSale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: n, fileCounts: counts, socials: SOC })
+    const html = mail.html.replace(/<style[\s\S]*?<\/style>/g, ' ') // css class names aside, everything a client could show
+    assert.ok(!LICENSE_WORDS.test(html), `${name}: email html says "${html.match(LICENSE_WORDS)?.[0]}"`)
+    assert.ok(!LICENSE_WORDS.test(mail.text), `${name}: email text says "${mail.text.match(LICENSE_WORDS)?.[0]}"`)
+    assert.ok(!LICENSE_WORDS.test(mail.subject), `${name}: subject`)
+    assert.ok(!/\/(?:pdf|txt)(?:-\d+)?"|license\.(?:pdf|txt)/.test(mail.html + mail.text), `${name}: no license file links`)
+    assert.ok(!mail.text.includes(realCustom) && !mail.html.includes('Split: 50/50'), `${name}: no custom terms`)
+    // the license lives on the download page, where it is unchanged
     const page = lib.downloadPage(realSale, items, files, 'T', {}, SOC)
-    const h = licenseWords(visibleWords(mail.html)), t = licenseWords(mail.text), p = licenseWords(visibleWords(page))
-    assert.ok(h <= 2, `${name}: email html has ${h}`)
-    assert.ok(t <= 2, `${name}: email text has ${t}`)
-    assert.ok(p <= 2, `${name}: page has ${p}`)
+    assert.ok(page.includes('<div class="license">') && page.includes('>pdf</a>') && page.includes('>txt</a>') && page.includes('read the full terms'), `${name}: page keeps the license`)
+    const p = licenseWords(visibleWords(page))
+    assert.ok(p <= 2, `${name}: page says "license" ${p} times`)
   }
-  // the counter counts: a page that said it three times would fail
-  assert.equal(licenseWords(visibleWords('<p>license</p><a aria-label="License pdf">x</a><img alt="licenses">')), 3)
+  assert.ok(LICENSE_WORDS.test('Licence') && LICENSE_WORDS.test('your LICENSE') && LICENSE_WORDS.test('Lease'), 'the check catches it')
 })
 
-test('email: no receipt/order header; the item comes first and the order is on the very next line (html and text)', () => {
-  for (const [name, [items, , counts]] of Object.entries(shapes())) {
-    const n = Object.values(counts).reduce((x, y) => x + y, 0)
-    const mail = lib.deliveryEmail({ sale: realSale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: n, fileCounts: counts, socials: SOC })
-    assert.ok(!/receipt/i.test(mail.text) && !/receipt/i.test(visibleWords(mail.html)), `${name}: no receipt header`)
-    const lines = mail.text.split('\n')
-    const o = lines.indexOf('Order: KST-480')
-    assert.ok(o > 0 && /^(Item|Beat): /.test(lines[o - 1]), `${name}: text order follows an item line directly (got "${lines[o - 1]}")`)
-    assert.equal(lines.filter((l) => /^(Item|Beat): /.test(l)).length, items.length)
-    assert.ok(lines.findIndex((l) => /^(Item|Beat): /.test(l)) === o - items.length, `${name}: all items, then order`)
-    const rows = [...mail.html.matchAll(/<div class="gs"><div class="gd">(Item|Beat|Order|Paid|Date)<\/div><\/div>/g)].map((m) => m[1])
-    const k = rows.indexOf('Order')
-    assert.ok(k === items.length && rows.slice(0, k).every((r) => /^(Item|Beat)/.test(r)), `${name}: html rows ${rows.join(',')}`)
-  }
-})
-
-test('email: pdf / txt buttons per beat on the same token, the main download button stays first and primary', () => {
+test('email: subject, then logo, order confirmed (order + date), items with cover, button, payment, help, footer', () => {
   const [items, , counts] = shapes()['two beats with files']
-  const mail = lib.deliveryEmail({ sale: realSale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: 2, fileCounts: counts, socials: SOC })
-  const labels = [...mail.html.matchAll(/<a class="btn[^"]*" href="([^"]+)"[^>]*>[\s\S]*?<span class="bt">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(labels, [['https://x/d/T', 'download'], ['https://x/d/T/pdf', 'pdf'], ['https://x/d/T/txt', 'txt'], ['https://x/d/T/pdf-2', 'pdf'], ['https://x/d/T/txt-2', 'txt']])
-  for (const u of ['pdf', 'txt', 'pdf-2', 'txt-2']) assert.ok(mail.text.includes(`: https://x/d/T/${u}\n`), u)
-  assert.equal(lib.formatPath(0, 'pdf'), 'pdf'); assert.equal(lib.formatPath(1, 'txt'), 'txt-2')
+  const covers = { i_1: 'https://x/cover/a', i_2: 'https://x/cover/b' }
+  const mail = lib.deliveryEmail({ sale: realSale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: 3, fileCounts: counts, contents: { i_1: ['mp3', 'stems', 'wav'], i_2: ['mp3'] }, covers, socials: SOC })
+  assert.equal(mail.subject, 'Your files are ready')
+  const h = mail.html
+  const at = (x) => { const i = h.indexOf(x); assert.ok(i >= 0, x); return i }
+  const order = [
+    'src="https://x/assets/email-logo.png" width="120"',
+    '>Order KST-480</p>',
+    '>Order confirmed.</h1>',
+    '>May 1, 2026</p>',
+    '>Your order</p>',
+    'alt="cover art: Midnight Coastline"',
+    '>Midnight Coastline</p>',
+    '>WAV + MP3 + Stems</p>',
+    'alt="cover art: Harbor Lights"',
+    '>Harbor Lights</p>',
+    '>Download your files</span>',
+    '>Payment</p>',
+    '>Need help?</p>',
+    'reply to this email and we’ll sort it out.',
+    'src="https://x/assets/email-logo.png" width="96"',
+    'class="social" href="https://www.instagram.com/koast"',
+    '>koast.studio</a>',
+  ]
+  for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`)
+  // payment: only what the sale has (no discount or tax rows), the total last; one order total for two beats
+  const pay = [...h.slice(at('>Payment</p>'), at('>Need help?</p>')).matchAll(/<div class="gd">([^<]+)<\/div>/g)].map((m) => m[1])
+  assert.deepEqual(pay, ['Subtotal', '$75.00', 'Paid with', 'Forearm Tattoo', 'Total paid', '$75.00'])
+  assert.ok(!/discount|tax/i.test(h + mail.text))
+  assert.ok(!h.slice(at('>Your order</p>'), at('>Download your files</span>')).includes('$75.00'), 'no per-beat price on a two-beat order')
+  // text: same parts, same order
+  const t = mail.text
+  const ti = (x) => { const i = t.indexOf(x); assert.ok(i >= 0, x); return i }
+  const tOrder = ['Order confirmed.\nOrder KST-480 · May 1, 2026\n', 'YOUR ORDER\nMidnight Coastline\nWAV + MP3 + Stems\n\nHarbor Lights\nMP3\n', '\nDownload your files: https://x/d/T\n', 'PAYMENT\nSubtotal: $75.00\nPaid with: Forearm Tattoo\nTotal paid: $75.00\n', 'NEED HELP?\nreply to this email', 'instagram: https://www.instagram.com/koast\n', 'koast · koast.studio']
+  for (let i = 1; i < tOrder.length; i++) assert.ok(ti(tOrder[i - 1]) < ti(tOrder[i]), tOrder[i])
+})
+
+test('email payment rows follow the data: free, $0 + label, no amount, priced single beat', () => {
+  const item = realItem('lease')
+  const pay = (sale) => lib.deliveryEmail({ sale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 }, contents: { i_1: ['mp3'] } }).text.split('PAYMENT\n')[1].split('\n\n')[0]
+  assert.equal(pay({ ...realSale, payment_method: 'free', amount_cents: 0 }), 'Total: Free')
+  assert.equal(pay({ ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }), 'Paid with: Forearm Tattoo')
+  assert.equal(pay({ ...realSale, payment_method: 'zelle', amount_omitted: 1, amount_cents: 0 }), 'Paid with: Zelle')
+  assert.equal(pay({ ...realSale, payment_method: 'venmo', amount_cents: 0 }), 'Subtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00', 'an explicit $0 shows $0')
+  assert.equal(pay({ ...realSale, payment_method: 'stripe', payment_label: '' }), 'Subtotal: $75.00\nPaid with: Stripe\nTotal paid: $75.00')
+  const one = lib.deliveryEmail({ sale: { ...realSale, payment_method: 'stripe' }, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 }, contents: { i_1: ['mp3'] } })
+  assert.ok(one.text.includes('YOUR ORDER\nMidnight Coastline\nMP3\n$75.00\n'), 'a single beat shows its price')
 })
 
 test('footers: the email and the download page link the landing page socials, same set, order and addresses', () => {
