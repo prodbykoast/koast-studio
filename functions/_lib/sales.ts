@@ -78,6 +78,8 @@ export type ItemRow = {
   license_version: number
   license_terms: string
   custom_terms: string
+  /** display-only value of a traded beat (migration 0009); null / absent = none */
+  value_cents?: number | null
 }
 
 export type FileRow = {

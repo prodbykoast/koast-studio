@@ -6,7 +6,8 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 ## what it does
 
 - **New sale**: customer name + email, then **one or more beats** (add / remove). Each beat has a title, optional BeatStars id,
-  its own license (lease / unlimited / exclusive / sync / custom), optional custom terms (shown word for word) and three drop
+  its own license (lease / unlimited / exclusive / sync / custom), optional custom terms (shown word for word), an optional
+  **value price** (see below) and three drop
   slots: **MP3**, **STEMS** (zip), **Cover art** (jpg / png, display only). **Every slot is optional.** Drag a file onto a slot or tap it to browse. Then the order
   total, payment method (Stripe, Apple Pay, Zelle, Venmo, Other, Free; **Other needs a short label**, e.g. "Service", max 40
   characters, shown wherever the method is) and private notes. Each beat's license text is filled in and **copied into the
@@ -64,8 +65,10 @@ receipt and the license by email. Separate from the rest of the site: its own ad
      only; the stored name is unchanged). **No order number in the email** (not in the body, preheader or text version);
      it stays on the sale, the download page and the license files;
   3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend layers), "Beat", the title, what it
-     carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and, on a
-     one-beat order, its price;
+     carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and its price
+     line: a beat with a **value price** shows it crossed out, then "$0 / trade" (~~$250.00~~ $0 / trade; plain text:
+     `$250.00 value, $0 / trade`); otherwise, on a one-beat order, the order's price; on a multi-beat order nothing (the
+     total is under Payment). No value price, no crossed-out amount or placeholder;
   4. one full-width primary button reading exactly **"Download your files"** (plain text: `Download your files: <link>`) to
      the same `/d/<token>` link as before, then the retention line. Bulletproof: the white fill (gradient-locked) and the
      999px radius are on the link itself; the cell and table around it are the card's black, so there is no white or grey
@@ -76,11 +79,20 @@ receipt and the license by email. Separate from the rest of the site: its own ad
      "Paid with: <label / method>" alone (no $0). An explicit $0 keeps "$0.00";
   6. "Need help?" "reply to this email and we'll sort it out." (the reply-to route; the address is never shown);
   7. footer: the Koast logo, the landing page's social icons, "koast · koast.studio".
-  Mobile (<=480px): tighter page and card padding, heading 30px. Previews: `docs/previews/email/*-600.png` / `*-375.png`.
+  Mobile (<=480px): tighter page and card padding, heading 30px. Previews: `docs/previews/email/*-600.png` / `*-375.png` / `*.txt` (`trade-*` shows a value price).
   **The email never mentions the license**: no license / licence wording, no tier names (Lease, Unlimited, Exclusive), no
   terms or custom terms, no pdf / txt links, in the subject, the HTML (visible text and alt) or the plain text. Checked by the
   unit tests in every sale shape and by the e2e tests on every delivered email (`noLicenseMail`). The license (summary,
   custom terms, pdf / txt, full text) lives on the download page and in the pdf / txt only.
+- **Value price** (per beat, optional; migration `0009_item_value_price.sql`, `sale_items.value_cents`, nullable): what a
+  traded beat is worth, for the receipt only. Set on the new-sale form ("value price (optional)") or on the sale's beat
+  ("add / edit value price", "clear") while the sale is a draft or awaiting payment (`PATCH {value_price: {<item id>:
+  "250" | ""}}`); locked once the receipt is sent (409). Blank = none (null) and never blocks saving. Entered like the sale
+  amount ("250", "249.99", "$1,250"), non-negative, max $100,000; anything else is refused on that beat's field (422).
+  Display only: it never changes the amount charged, the payment rows, the order total, Stripe, downloads or the license
+  copy, and it is not shown on the download page or in the license .txt / .pdf. The receipt always pairs it with
+  "$0 / trade" (it is meant for trades). Older beats (no column, or the pre-0005 single-beat sales) simply have none.
+  Each change is logged in the sale timeline.
 - **Download page** (`/d/<token>`), same simplification: headline ("your files." / "your license." / "your licenses."), then
   the item(s) (cover, title · tier) with the order on the very next line, then amount + method and date, no header. Then per
   beat (a title only when the order has several): the file rows, then the terms **collapsed**: a one-line summary (name ·
@@ -224,6 +236,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
 | `functions/api/stripe/webhook.ts` | Stripe webhook (signature check, idempotency, ownership check for the shared account, conditional status changes) |
 | `functions/_lib/stripe-owner.ts` | the Koast metadata tag (`app=koast`) and the foreign-app check |
 | `migrations/0008_stripe_event_outcome.sql` | `stripe_events.outcome` (why an event was ignored; new nullable column only) |
+| `migrations/0009_item_value_price.sql` | `sale_items.value_cents` (a beat's display-only value price; new nullable column only) |
 | `functions/d/[token].ts`, `functions/d/[token]/[file].ts` | customer download page + file downloads |
 | `functions/_lib/sales.ts`, `sales-render.ts`, `licenses.ts`, `email.ts` | shared logic, email + page HTML, license templates, Resend sender |
 | `functions/_lib/socials.ts` | the landing page's socials for the email + download page footers |
@@ -273,6 +286,8 @@ the account that owns the `koast-studio` Pages project.
    which wrangler runs once and records; don't run its SQL by hand on top. Keep the backup file out of git. Until `0005` is
    applied, the sales tab says so instead of creating sales. Same for `0006` (`sales.order_no` + its unique index): until it is
    applied, creating a sale answers "apply migrations/0006_order_numbers.sql"; existing sales still list and deliver.
+   `0007`, `0008` and `0009` are additive too (one new column each). Until `0009` is applied, a sale with a value price
+   answers "apply migrations/0009_item_value_price.sql"; a blank value price saves as before.
 
 4. **Secrets** (Pages project `koast-studio`, Production). Each one:
 

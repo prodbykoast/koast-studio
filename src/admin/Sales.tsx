@@ -45,6 +45,8 @@ const day = (iso: string) => {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d).toLowerCase()
 }
+/** Cents as the receipt shows them: "$1,250.00". */
+const usd = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const mb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} gb` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} mb` : `${Math.max(1, Math.round(n / 1024))} kb`)
 const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? n
 const extOf = (name: string) => (name.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase()
@@ -459,7 +461,7 @@ function Slot({
 
 type Draft = NewSaleItem & { key: number; files: Partial<Record<SlotName, File>>; terms: boolean }
 let draftKey = 0
-const blankItem = (): Draft => ({ key: ++draftKey, beat_title: '', beat_ref: '', license_type: 'lease', custom_terms: '', files: {}, terms: false })
+const blankItem = (): Draft => ({ key: ++draftKey, beat_title: '', beat_ref: '', license_type: 'lease', custom_terms: '', value_price: '', files: {}, terms: false })
 // a new sale starts on a stripe link (the usual way to get paid); the other methods are one pick away
 const BLANK = { customer_name: '', customer_email: '', amount: '', payment_method: 'stripe', payment_label: '', notes: '' }
 type Fields = typeof BLANK
@@ -473,7 +475,7 @@ type Saved = {
   v: 1
   at: number
   fields: Fields
-  items: { beat_title: string; beat_ref: string; license_type: string; custom_terms: string; terms: boolean; files: string[] }[]
+  items: { beat_title: string; beat_ref: string; license_type: string; custom_terms: string; value_price?: string; terms: boolean; files: string[] }[]
 }
 
 /** Nothing worth keeping: the blank form (files alone count: their names are kept to say what to add again). */
@@ -484,6 +486,7 @@ const isBlank = (fields: Fields, items: Draft[]) =>
   !items[0].beat_ref.trim() &&
   items[0].license_type === 'lease' &&
   !items[0].custom_terms.trim() &&
+  !items[0].value_price.trim() &&
   !Object.values(items[0].files).some(Boolean)
 
 function readSaved(): Saved | null {
@@ -528,7 +531,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
   const [v, setV] = useState<Fields>(() => (saved ? { ...BLANK, ...saved.fields } : BLANK))
   const [items, setItems] = useState<Draft[]>(() =>
     saved
-      ? saved.items.map((it) => ({ ...blankItem(), beat_title: it.beat_title, beat_ref: it.beat_ref ?? '', license_type: it.license_type, custom_terms: it.custom_terms ?? '', terms: !!it.terms }))
+      ? saved.items.map((it) => ({ ...blankItem(), beat_title: it.beat_title, beat_ref: it.beat_ref ?? '', license_type: it.license_type, custom_terms: it.custom_terms ?? '', value_price: typeof it.value_price === 'string' ? it.value_price : '', terms: !!it.terms }))
       : [blankItem()],
   )
   const lostFiles = saved ? saved.items.flatMap((it) => (Array.isArray(it.files) ? it.files : [])) : []
@@ -555,6 +558,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
         beat_ref: it.beat_ref,
         license_type: it.license_type,
         custom_terms: it.custom_terms,
+        value_price: it.value_price,
         terms: it.terms,
         files: Object.values(it.files)
           .filter((f): f is File => !!f)
@@ -604,7 +608,7 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
     setFields({})
     const payload: NewSale = {
       ...v,
-      items: items.map(({ beat_title, beat_ref, license_type, custom_terms }) => ({ beat_title, beat_ref, license_type, custom_terms })),
+      items: items.map(({ beat_title, beat_ref, license_type, custom_terms, value_price }) => ({ beat_title, beat_ref, license_type, custom_terms, value_price })),
     }
     let d: SaleDetail
     try {
@@ -697,6 +701,17 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
                   <Field label="title" value={it.beat_title} onChange={(x) => setItem(it.key, { beat_title: x })} problem={f('beat_title')} />
                   <Field label="beatstars id" value={it.beat_ref} onChange={(x) => setItem(it.key, { beat_ref: x })} problem={f('beat_ref')} placeholder="optional" />
                   <Select label="license" value={it.license_type} options={LICENSES} onChange={(x) => setItem(it.key, { license_type: x })} />
+                </div>
+                <div className="grid gap-6 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1.9fr)]" data-value-price={i + 1}>
+                  <Field
+                    label="value price (optional)"
+                    inputMode="decimal"
+                    value={it.value_price}
+                    onChange={(x) => setItem(it.key, { value_price: x })}
+                    problem={f('value_price')}
+                    placeholder="e.g. 250"
+                    hint="for a trade: shown crossed out on the receipt, then “$0 / trade”. doesn’t change what’s charged."
+                  />
                 </div>
                 <div className="grid gap-x-4 gap-y-1 sm:grid-cols-3">
                   {SLOTS.map((s) => (
@@ -1268,6 +1283,8 @@ type Act = (label: string, run: () => Promise<SaleDetail>, confirm?: string) => 
 function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act, fail, load }: { sale: SaleDetail['sale']; item: SaleItem; index: number; count: number; open: boolean; canUpload: boolean; busy: string; act: Act; fail: Fail; load: () => void }) {
   const [minimized, toggle] = useMinimized(`${sale.id}:${it.id}`)
   const [terms, setTerms] = useState<string | null>(null)
+  const [value, setValue] = useState<string | null>(null)
+  const [valueProblem, setValueProblem] = useState('')
   // artwork is the cover, not a file the customer gets
   const files = it.files.filter((f) => f.status === 'ready' && f.kind !== 'artwork').length
   const label = count > 1 ? `beat ${pad2(i + 1)}` : 'beat'
@@ -1277,6 +1294,19 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
       const x = await salesApi.patch(sale.id, { custom_terms: { [it.id]: text } })
       setTerms(null)
       return x
+    })
+  const shownValue = it.value_cents === null || it.value_cents === undefined ? '' : usd(it.value_cents)
+  const saveValue = (text: string) =>
+    act('value', async () => {
+      setValueProblem('')
+      try {
+        const x = await salesApi.patch(sale.id, { value_price: { [it.id]: text } })
+        setValue(null)
+        return x
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 422) setValueProblem(Object.values(e.fields)[0] ?? 'check the amount.')
+        throw e
+      }
     })
   return (
     <Block
@@ -1331,6 +1361,47 @@ function SaleBeat({ sale, item: it, index: i, count, open, canUpload, busy, act,
           </>
         )}
       </div>
+
+      {it.id !== 'main' && (
+        <div className="mt-6 grid gap-3" data-value={it.id}>
+          {value !== null ? (
+            <>
+              <Field label={`value price for ${it.beat_title} (optional)`} inputMode="decimal" value={value} onChange={setValue} problem={valueProblem || undefined} placeholder="e.g. 250" hint="blank = none. display only: the receipt shows it crossed out, then “$0 / trade”." />
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className="btn-solid admin-mini" disabled={!!busy} onClick={() => saveValue(value)}>
+                  {busy === 'value' ? 'saving…' : 'save value price'}
+                </button>
+                <button type="button" className="btn-line admin-mini" disabled={!!busy} onClick={() => (setValue(null), setValueProblem(''))}>
+                  cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="t-label">value price</p>
+              {shownValue ? (
+                <p className="t-small" data-value-shown>
+                  <s>{shownValue}</s> <span className="text-mute">$0 / trade on the receipt</span>
+                </p>
+              ) : (
+                <Note>none.</Note>
+              )}
+              {open && (
+                <div className="flex flex-wrap items-center gap-4">
+                  <button type="button" className="sale-link justify-self-start" disabled={!!busy} onClick={() => setValue(shownValue.replace(/^\$/, '').replace(/,/g, ''))}>
+                    {shownValue ? 'edit value price' : 'add value price'}
+                  </button>
+                  {shownValue && (
+                    <button type="button" className="sale-x" disabled={!!busy} onClick={() => saveValue('')}>
+                      clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       <details className="sale-more mt-4">
         <summary>license text</summary>

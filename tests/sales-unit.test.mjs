@@ -529,3 +529,44 @@ test('footers: the email and the download page link the landing page socials, sa
   assert.deepEqual(pageLinks, landing)
   assert.ok(page.includes('<footer>') && page.indexOf('<ul class="socials"') > page.indexOf('<footer>'))
 })
+
+test('value price: a traded beat shows its value crossed out, then "$0 / trade"; no value, no crossed-out line; payment untouched', () => {
+  const a = { ...realItem('lease'), id: 'i_a', beat_title: 'Traded One', value_cents: 25000 }
+  const b = { ...realItem('lease'), id: 'i_b', beat_title: 'Plain Two', value_cents: null }
+  const trade = { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }
+  const args = (items, sale = trade) => ({ sale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: items.length, fileCounts: Object.fromEntries(items.map((i) => [i.id, 1])), contents: Object.fromEntries(items.map((i) => [i.id, ['mp3']])) })
+  const m = lib.deliveryEmail(args([a, b]))
+  // html: the value struck through, then "$0 / trade", on the traded beat only
+  assert.ok(m.html.includes('<s style="text-decoration:line-through;">$250.00</s>&nbsp;&nbsp;$0 / trade</p>'), 'crossed-out value + $0 / trade')
+  assert.equal((m.html.match(/<s\b/g) ?? []).length, 1, 'one crossed-out amount (the beat without a value has none)')
+  const rowOf = (name) => m.html.slice(m.html.indexOf(`>${name}</p>`), m.html.indexOf('</table>', m.html.indexOf(`>${name}</p>`)))
+  assert.ok(rowOf('Traded One').includes('$0 / trade') && !rowOf('Plain Two').includes('trade') && !rowOf('Plain Two').includes('<s'))
+  // text: the same, said in words
+  assert.ok(m.text.includes('YOUR ORDER\nTraded One\nMP3\n$250.00 value, $0 / trade\n\nPlain Two\nMP3\n\n'), m.text)
+  // payment and charge: exactly as without a value price
+  const none = lib.deliveryEmail(args([{ ...a, value_cents: null }, b]))
+  const pay = (x) => x.text.split('PAYMENT\n')[1].split('\n\n')[0]
+  assert.equal(pay(m), pay(none))
+  assert.equal(pay(m), 'Paid with: Forearm Tattoo')
+  assert.ok(!/\$250/.test(m.html.slice(m.html.indexOf('>Payment</p>'))), 'the value is never in the payment rows')
+  assert.equal(m.subject, none.subject)
+  // a single priced beat keeps its normal price line without a value; with one, the trade line takes its place
+  const priced = { ...realSale, payment_method: 'venmo', amount_cents: 0 }
+  assert.ok(lib.deliveryEmail(args([b], priced)).text.includes('YOUR ORDER\nPlain Two\nMP3\n$0.00\n'))
+  const one = lib.deliveryEmail(args([a], priced))
+  assert.ok(one.text.includes('YOUR ORDER\nTraded One\nMP3\n$250.00 value, $0 / trade\n') && one.text.includes('PAYMENT\nSubtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00\n'))
+  // blank / absent (older beats have no column at all) read as none
+  for (const v of [null, undefined]) {
+    const x = lib.deliveryEmail(args([{ ...a, value_cents: v }]))
+    assert.ok(!/<s[\s>]/.test(x.html) && !x.text.includes('value,') && !x.text.includes('trade'), String(v))
+  }
+  // a zero value is still a stated value; commas for thousands
+  assert.ok(lib.deliveryEmail(args([{ ...a, value_cents: 125000 }])).text.includes('$1,250.00 value, $0 / trade'))
+  // the rest of the email keeps its rules: cream only, no order line, lowercase name, no licence words
+  assert.ok(!m.html.includes('KST-480') && m.text.includes('thanks jordan.') && !/#a9a397|#858075/.test(m.html))
+  // the download page shows no value price
+  const page = lib.downloadPage(trade, [a, b], [], 'T', {}, [])
+  assert.ok(!page.includes('$250') && !/trade/.test(page.replace(/<style[\s\S]*?<\/style>/, '')) && !page.includes('<s>'), 'not on the download page')
+  // nor the license copy
+  assert.ok(!lib.licenseText(trade, a, [a, b]).includes('250.00') && !lib.licenseText(trade, a, [a, b]).includes('trade'))
+})

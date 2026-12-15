@@ -136,12 +136,14 @@ export type SaleItem = {
   license_version: number
   license_terms: string
   custom_terms: string
+  /** display-only value of a traded beat, in cents (crossed out on the receipt next to "$0 / trade"); null = none */
+  value_cents: number | null
   files: SaleFile[]
 }
 export type SaleEvent = { at: string; type: string; detail: string }
 export type SaleDetail = { sale: Sale; items: SaleItem[]; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null } }
 export type LicenseTemplate = { type: string; name: string; body: string; version: number; updated_at: string | null; builtIn: boolean }
-export type NewSaleItem = { beat_title: string; beat_ref: string; license_type: string; custom_terms: string }
+export type NewSaleItem = { beat_title: string; beat_ref: string; license_type: string; custom_terms: string; value_price: string }
 export type NewSale = {
   customer_name: string
   customer_email: string
@@ -165,7 +167,7 @@ export const salesApi = {
   },
   create: (v: NewSale) => call<SaleDetail>(S, jsonInit('POST', v)),
   get: (id: string) => call<SaleDetail>(`${S}/${id}`),
-  patch: (id: string, v: { customer_email?: string; notes?: string; custom_terms?: Record<string, string>; amount?: string; payment_method?: string; payment_label?: string }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
+  patch: (id: string, v: { customer_email?: string; notes?: string; custom_terms?: Record<string, string>; value_price?: Record<string, string>; amount?: string; payment_method?: string; payment_label?: string }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
   action: (id: string, action: 'record-payment' | 'stripe-link' | 'resend' | 'new-link' | 'revoke' | 'cancel', data: unknown = {}) =>
     call<SaleDetail>(`${S}/${id}/${action}`, jsonInit('POST', data)),
   licenses: () => call<{ templates: LicenseTemplate[] }>(`${S}/licenses`),

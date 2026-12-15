@@ -298,6 +298,19 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
         ? [['Subtotal', amount], ['Paid with', methodLabel(sale)], ['Total paid', amount]]
         : [['Paid with', methodLabel(sale)]]
   const itemPrice = !many && priced ? amount : !many && sale.payment_method === 'free' ? 'Free' : ''
+  // a beat with a value price (a trade): its value crossed out, then what it cost, "$0 / trade". Display only: the
+  // payment rows and the amount charged are the sale's own, untouched. No value price, no crossed-out line.
+  const TRADE = '$0 / trade'
+  const valueOf = (it: ItemRow) => (typeof it.value_cents === 'number' && it.value_cents >= 0 ? money(it.value_cents, sale.currency) : null)
+  const priceHtml = (it: ItemRow) => {
+    const v = valueOf(it)
+    if (v) return `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}"><s style="text-decoration:line-through;">${esc(v)}</s>&nbsp;&nbsp;${esc(TRADE)}</p>`
+    return itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''
+  }
+  const priceText = (it: ItemRow) => {
+    const v = valueOf(it)
+    return v ? `${v} value, ${TRADE}` : itemPrice
+  }
 
   // Dark mode defenses, in layers, because no single one holds in every client (Gmail iOS fully inverts flat colors
   // and ignores color-scheme):
@@ -345,7 +358,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
     const words = ink(`${eyebrow('Beat')}
 <p class="tx" style="margin:6px 0 0;${t(20, BONE, 'line-height:26px;font-weight:700;letter-spacing:-0.01em;')}">${esc(it.beat_title)}</p>
 ${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
-${itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''}`)
+${priceHtml(it)}`)
     const art = cover
       ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, BONE, 'line-height:14px;')}"></td>
 <td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 20px;${lock(BLACK)}">${words}</td>`
@@ -429,7 +442,7 @@ ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, BONE, 'line-height:18px;')}"
     '---',
     '',
     'YOUR ORDER',
-    ...items.flatMap((it, i) => [...(i ? [''] : []), it.beat_title, ...(what(it) ? [what(it)] : []), ...(itemPrice ? [itemPrice] : [])]),
+    ...items.flatMap((it, i) => [...(i ? [''] : []), it.beat_title, ...(what(it) ? [what(it)] : []), ...(priceText(it) ? [priceText(it)] : [])]),
     '',
     `${cta}: ${url}`,
     retention,

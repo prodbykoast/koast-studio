@@ -2470,6 +2470,83 @@ describe('direct sales', () => {
     for (const q of [`K-${kc}`, kc.toLowerCase()]) assert.deepEqual((await api(`/api/admin/sales?q=${q}`)).data.sales.map((x) => x.id), [k.id], q)
   })
 
+  test('value price: optional per beat, validated, editable until sent; the receipt crosses it out with "$0 / trade"; charge, page and license unchanged', async () => {
+    // blank (and absent) saves, and stores nothing
+    const blank = await newSale({ customer_name: 'Blank Value', customer_email: 'blankvalue@example.com', beat_title: 'No Value Beat', value_price: '' })
+    assert.equal(blank.status, 200, JSON.stringify(blank.data))
+    assert.equal(blank.data.items[0].value_cents, null)
+    assert.equal(d1json(`SELECT value_cents FROM sale_items WHERE id = '${blank.data.items[0].id}'`)[0].value_cents, null)
+    const absent = await newSale({ customer_name: 'Absent Value', customer_email: 'absentvalue@example.com', beat_title: 'Absent Beat' })
+    assert.equal(absent.status, 200)
+    assert.equal(absent.data.items[0].value_cents, null)
+    // validation: non-negative money in the sale amount's format, per beat
+    for (const bad of ['-5', 'abc', '12.345', '100000.01', true]) {
+      const r = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'V', customer_email: 'v@example.com', amount: '0', payment_method: 'free', items: [{ beat_title: 'A', license_type: 'lease' }, { beat_title: 'B', license_type: 'lease', value_price: bad }] } })
+      assert.equal(r.status, 422, String(bad))
+      assert.ok(r.data.fields['items.1.value_price'], JSON.stringify(r.data.fields))
+      assert.ok(!r.data.fields['items.0.value_price'])
+    }
+
+    // a trade: two beats, one with a value price ("$1,250" style input), one without; $0 + Other label
+    const c = await api('/api/admin/sales', {
+      method: 'POST',
+      body: { customer_name: 'Trade Partner', customer_email: 'tradevalue@example.com', amount: '0', payment_method: 'other', payment_label: 'Studio Time', items: [{ beat_title: 'Swap Beat', license_type: 'lease', value_price: '$1,250' }, { beat_title: 'Gift Beat', license_type: 'lease', value_price: '' }] },
+    })
+    assert.equal(c.status, 200, JSON.stringify(c.data))
+    const [swap, gift] = c.data.items
+    assert.equal(swap.value_cents, 125000)
+    assert.equal(gift.value_cents, null)
+    // the charge is the sale's own: unchanged by the value price
+    assert.equal(c.data.sale.amount_cents, 0)
+    assert.equal(c.data.sale.paid_text, 'Studio Time')
+    // editable while draft: change, add, clear (blank), and bad input is refused
+    const sid = c.data.sale.id
+    assert.equal((await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { [swap.id]: '-1' } } })).status, 422)
+    assert.equal((await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { i_nope: '5' } } })).status, 422)
+    let e = await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { [gift.id]: '80' } } })
+    assert.equal(e.status, 200)
+    assert.deepEqual(e.data.items.map((i) => i.value_cents), [125000, 8000])
+    e = await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { [gift.id]: '' } } })
+    assert.deepEqual(e.data.items.map((i) => i.value_cents), [125000, null])
+    e = await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { [swap.id]: '250' } } })
+    assert.deepEqual(e.data.items.map((i) => i.value_cents), [25000, null])
+    assert.ok(e.data.events.some((x) => x.type === 'value_price' && x.detail === 'Swap Beat: value price $250.00'))
+    assert.ok(e.data.events.some((x) => x.type === 'value_price' && x.detail === 'Gift Beat: value price cleared'))
+    assert.equal(e.data.sale.amount_cents, 0, 'still no charge')
+    const termsBefore = e.data.items.map((i) => i.license_terms)
+
+    // send it
+    for (const it of c.data.items) await upload(sid, `${it.beat_title}.mp3`, mp3(), { item_id: it.id, slot: 'mp3' })
+    const p = await api(`/api/admin/sales/${sid}/record-payment`, { method: 'POST', body: { method: 'other', payment_label: 'Studio Time' } })
+    assert.equal(p.status, 200, JSON.stringify(p.data))
+    assert.equal(p.data.sale.amount_cents, 0)
+    assert.equal(p.data.sale.paid_text, 'Studio Time')
+    assert.deepEqual(p.data.items.map((i) => i.license_terms), termsBefore, 'license copy untouched')
+    // locked once the receipt is out
+    assert.equal((await api(`/api/admin/sales/${sid}`, { method: 'PATCH', body: { value_price: { [swap.id]: '999' } } })).status, 409)
+
+    const [m] = emailsTo('tradevalue@example.com')
+    const { html, text } = m.body
+    const url = linkFrom(m) // no license words, button = text link
+    assert.ok(html.includes('<s style="text-decoration:line-through;">$250.00</s>&nbsp;&nbsp;$0 / trade</p>'), 'crossed-out value, then $0 / trade')
+    assert.equal((html.match(/<s\b/g) ?? []).length, 1, 'only the beat with a value price')
+    assert.ok(text.includes('YOUR ORDER\nSwap Beat\nMP3\n$250.00 value, $0 / trade\n\nGift Beat\nMP3\n\n'), text)
+    assert.ok(text.includes('PAYMENT\nPaid with: Studio Time\n\n'), 'payment rows are the sale\'s own')
+    assert.ok(!/\$250/.test(html.slice(html.indexOf('>Payment</p>'))))
+    // prior email rules still hold
+    assert.ok(!html.includes(c.data.sale.order) && !text.includes(c.data.sale.order) && text.includes('thanks trade.') && !/#a9a397|#858075/.test(html) && !html.includes('btn-ring'))
+    // the download page and license files never show it
+    const page = (await fetchText(url)).text
+    assert.ok(!page.includes('$250') && !page.includes('<s>') && !/\$0 \/ trade/.test(page), 'not on the download page')
+    for (const f of ['txt', 'txt-2']) {
+      const t = (await fetchText(`${url}/${f}`)).text
+      assert.ok(t.includes('Studio Time') && !t.includes('250.00') && !t.includes('$0 / trade') && !/value price/i.test(t), f)
+    }
+    // stored as given, on the beat; the sale row unchanged
+    assert.deepEqual(d1json(`SELECT value_cents FROM sale_items WHERE sale_id = '${sid}' ORDER BY position`).map((r) => r.value_cents), [25000, null])
+    assert.equal(d1json(`SELECT amount_cents FROM sales WHERE id = '${sid}'`)[0].amount_cents, 0)
+  })
+
   test('admin login is rate limited after 5 wrong passwords', async () => {
     const tries = []
     for (let i = 0; i < 6; i++) tries.push((await api('/api/admin/login', { method: 'POST', body: { password: 'wrong' }, auth: false })).status)

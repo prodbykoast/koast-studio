@@ -3,12 +3,14 @@
 // GET    /api/admin/sales?q=&status=             list (search by customer name / email / beat / order; status filter:
 //                                                  all | draft | awaiting | paid | revoked | closed) + counts per filter
 // POST   /api/admin/sales                         create a draft sale: {customer, items: [{beat_title, beat_ref,
-//                                                  license_type, custom_terms}], amount, payment_method, payment_label}
+//                                                  license_type, custom_terms, value_price?}], amount, payment_method, payment_label}
+//                                                  (value_price: optional display-only value of a traded beat, see 0009)
 //                                                  (or the older single-beat fields). License text copied in now.
 // GET    /api/admin/sales/licenses                license templates
 // PUT    /api/admin/sales/licenses/<type>         save a template (version + 1; past sales keep their copy)
 // GET    /api/admin/sales/<id>                    sale + files + timeline + links
 // PATCH  /api/admin/sales/<id>                    customer email / notes / a beat's custom terms {custom_terms: {<item id>: text}}
+//                                                  / a beat's value price {value_price: {<item id>: "250" | ""}} (until delivered)
 //                                                  (custom terms: draft or awaiting payment only; empty = the standard license alone)
 // POST   /api/admin/sales/<id>/files              start an upload {filename, size, item_id?, slot?} -> {file, partSize, parts}
 //                                                  slot: mp3 | stems (zip) | artwork (jpg/png); a new file replaces the slot's old one
@@ -105,6 +107,25 @@ async function body(request: Request): Promise<Record<string, unknown> | Respons
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max + 1) : '')
 
 /** "$50", "50.5", 50 -> cents. null if not a sane amount. */
+/**
+ * A beat's optional value price (display only: the receipt shows it crossed out next to "$0 / trade"). Blank = none
+ * (null). Otherwise a non-negative amount in the same format as the sale amount ("250", "$1,200.50"), max $100,000.
+ */
+function readValuePrice(v: unknown): { cents: number | null; error?: string } {
+  const raw = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : v == null ? '' : null
+  if (raw === null) return { cents: null, error: 'enter an amount like 250 or 249.99, or leave it blank.' }
+  if (raw === '') return { cents: null }
+  if (/^-/.test(raw)) return { cents: null, error: "the value price can't be negative." }
+  const cents = toCents(raw)
+  if (cents === null || cents > 100_000_00) return { cents: null, error: 'enter an amount like 250 or 249.99, or leave it blank.' }
+  return { cents }
+}
+
+/** Value prices need migration 0009 (sale_items.value_cents). */
+async function valueUnsupported(db: D1Database): Promise<boolean> {
+  return db.prepare('SELECT value_cents FROM sale_items LIMIT 0').all().then(() => false, (e) => isMissingSchema(e))
+}
+
 function toCents(v: unknown): number | null {
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(/^\$/, '').replace(/,/g, '') : ''
   if (!/^\d{1,7}(\.\d{1,2})?$/.test(s)) return null
@@ -170,6 +191,7 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
       license_version: item.license_version,
       license_terms: item.license_terms,
       custom_terms: item.custom_terms,
+      value_cents: item.value_cents ?? null,
       files,
     })),
     files: pub,
@@ -284,7 +306,7 @@ function paymentLabel(method: unknown, raw: unknown): { label: string; error?: s
   return { label }
 }
 
-type ItemInput = { title: string; ref: string; type: string; custom: string }
+type ItemInput = { title: string; ref: string; type: string; custom: string; value: number | null }
 
 type Money = { method: Method; cents: number; omitted: boolean; label: string }
 
@@ -337,7 +359,9 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
     if (!isLicenseType(type)) errors[at('license_type')] = 'pick a license.'
     if (custom.length > CUSTOM_TERMS_MAX) errors[at('custom_terms')] = 'max 20,000 characters.'
     else if ((type === 'custom' || type === 'sync') && !custom.trim()) errors[at('custom_terms')] = `a ${type} license needs custom terms (the deal, in words).`
-    return { title, ref, type: String(type), custom }
+    const value = readValuePrice(r.value_price)
+    if (value.error) errors[at('value_price')] = value.error
+    return { title, ref, type: String(type), custom, value: value.cents }
   })
 
   if (!name || name.length > 120) errors.customer_name = 'name is required (max 120).'
@@ -347,6 +371,7 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
   if (Object.keys(errors).length || !money_) return bad('invalid', 422, { fields: errors })
   const { method, cents, omitted, label } = money_
   if (omitted && (await omittedUnsupported(db))) return bad('apply migrations/0007_optional_amount.sql to leave the amount blank (or enter one).', 503)
+  if (items.some((it) => it.value !== null) && (await valueUnsupported(db))) return bad('apply migrations/0009_item_value_price.sql to save a value price (or leave it blank).', 503)
 
   const id = newId('s_')
   const at = nowIso()
@@ -391,6 +416,8 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
     }),
   )
   const head = rows[0]
+  // value_cents only when a beat has one: a blank form still saves on a database without migration 0009
+  const valued = rows.some((r) => r.value !== null)
   // the first beat is also copied onto the sale row, so the list and older code read it as before
   await db.batch([
     db
@@ -403,10 +430,10 @@ async function insertSale(env: Env, db: D1Database, origin: string, s: NewSale) 
     ...rows.map((r) =>
       db
         .prepare(
-          `INSERT INTO sale_items (id, sale_id, position, beat_title, beat_ref, beat_key, license_type, license_name, license_version, license_terms, custom_terms, created_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+          `INSERT INTO sale_items (id, sale_id, position, beat_title, beat_ref, beat_key, license_type, license_name, license_version, license_terms, custom_terms, created_at${valued ? ', value_cents' : ''})
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12${valued ? ', ?13' : ''})`,
         )
-        .bind(r.id, id, r.position, r.title, r.ref || null, r.key, r.type, r.tpl.name, r.tpl.version, r.terms, r.custom, at),
+        .bind(...[r.id, id, r.position, r.title, r.ref || null, r.key, r.type, r.tpl.name, r.tpl.version, r.terms, r.custom, at, ...(valued ? [r.value] : [])]),
     ),
   ])
   const shown = paidText(money_)
@@ -449,6 +476,10 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
   }
   if ('custom_terms' in b) {
     const err = await saveCustomTerms(db, sale, b.custom_terms)
+    if (err) return err
+  }
+  if ('value_price' in b) {
+    const err = await saveValuePrices(db, sale, b.value_price)
     if (err) return err
   }
   if ('amount' in b || 'payment_method' in b || 'payment_label' in b) {
@@ -541,6 +572,33 @@ async function saveCustomTerms(db: D1Database, sale: SaleRow, raw: unknown): Pro
     if (item.id === 'main' || item.id === first?.id) await db.prepare('UPDATE sales SET custom_terms = ?1, updated_at = ?2 WHERE id = ?3').bind(text, nowIso(), sale.id).run()
     await logEvent(db, sale.id, 'custom_terms', `${item.beat_title}: ${text ? `${item.custom_terms ? 'edited' : 'added'} (${text.length} chars)` : 'cleared'}`)
   }
+  return null
+}
+
+/**
+ * Set or clear beats' value prices: {<item id>: "250" | ""}. Display only (the receipt line), so it never touches the
+ * amount, payment, downloads or license copy. Editable until the receipt goes out (draft or awaiting payment); a
+ * beat from before multi-beat sales ("main") has no row to hold it.
+ */
+async function saveValuePrices(db: D1Database, sale: SaleRow, raw: unknown): Promise<Response | null> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('invalid', 422, { fields: { value_price: 'expected {item id: amount}.' } })
+  if (sale.status !== 'draft' && sale.status !== 'awaiting_payment')
+    return bad(`the value price is locked once the receipt is sent (this sale is ${sale.status.replace('_', ' ')}).`, 409)
+  const items = await itemsOf(db, sale)
+  const changes: { item: ItemRow; cents: number | null }[] = []
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const item = items.find((i) => i.id === id)
+    if (!item || item.id === 'main') return bad('invalid', 422, { fields: { value_price: 'unknown beat.' } })
+    const value = readValuePrice(v)
+    if (value.error) return bad('invalid', 422, { fields: { [`value_price.${id}`]: value.error } })
+    if (value.cents !== (item.value_cents ?? null)) changes.push({ item, cents: value.cents })
+  }
+  if (changes.some((c) => c.cents !== null) && (await valueUnsupported(db))) return bad('apply migrations/0009_item_value_price.sql to save a value price.', 503)
+  for (const { item, cents } of changes) {
+    await db.prepare('UPDATE sale_items SET value_cents = ?1 WHERE id = ?2 AND sale_id = ?3').bind(cents, item.id, sale.id).run()
+    await logEvent(db, sale.id, 'value_price', `${item.beat_title}: ${cents === null ? 'value price cleared' : `value price ${money(cents, sale.currency)}`}`)
+  }
+  if (changes.length) await db.prepare('UPDATE sales SET updated_at = ?1 WHERE id = ?2').bind(nowIso(), sale.id).run()
   return null
 }
 
