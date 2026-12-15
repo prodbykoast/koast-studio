@@ -211,22 +211,16 @@ export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint
 /* ---------------- email ---------------- */
 
 /**
- * The site's primary button (.btn-solid in src/index.css) as email markup: white pill, 1px white border, #060606
- * text, Inter Tight 600 at 15px, line-height 1, 0 24px side padding, 48px tall, lowercase, normal letter-spacing.
- * The 1px border is a locked (gradient) white ring around an unlocked white pill: in Gmail's forced inversion the
- * pill and its text flip together (light text on black) inside a ring that stays white, so it reads as an outlined
- * pill instead of vanishing into the black page. Everywhere else it renders exactly like the site button.
- */
-export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean } = {}): string {
-  const pill = pillCell(href, text, '15px 24px 16px', 15, opt.keepCase)
-  return `<table role="presentation" ${opt.full ? 'width="100%" ' : ''}cellpadding="0" cellspacing="0" border="0" style="margin:${opt.margin ?? '28px 0 0'};"><tr>
-${opt.full ? pill.replace('style="display:inline-block;', 'style="display:block;text-align:center;') : pill}
-</tr></table>`
-}
-
-/**
- * One pill (ring cell + link), shared by the main button and the smaller license buttons. It stays a white pill with
- * dark text in Gmail's dark mode too:
+ * The site's primary button (.btn-solid in src/index.css) as email markup: white pill, #060606 text, Inter Tight 600
+ * at 15px, line-height 1, 24px side padding, 48px tall (16 + 15 + 17), lowercase unless keepCase, normal letter-spacing.
+ *
+ * Bulletproof: the white fill and the radius are on the link itself and nothing behind it is white or grey. The cell
+ * and table around it are the card's black (gradient-locked like the rest), so no client can show a square cell
+ * background behind the pill's round corners: that square was the grey box Gmail showed (it drops or inverts a
+ * cell's radius and background differently from the link's). Outlook desktop (Word engine, no radius or padding on
+ * links) gets a VML roundrect instead, in an `[if mso]` block; every other client gets the link.
+ *
+ * Dark mode, the link:
  *  - the white fill is a background-image gradient as well as a colour; Gmail's inversion rewrites colours but never
  *    images, so the pill stays white (the "gradient lock");
  *  - the label sits in three spans (.bm > .bdf > .bt). Only in Gmail (`u + .body`, see BUTTON_BLEND_CSS) the label is
@@ -235,25 +229,23 @@ ${opt.full ? pill.replace('style="display:inline-block;', 'style="display:block;
  *    unchanged. Result: dark text on white, inverted or not. Everywhere else the spans carry no style and the label
  *    is the link's own #060606.
  */
-function pillCell(href: string, text: string, pad: string, size: number, keepCase = false): string {
+export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean; width?: number } = {}): string {
   const white = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
-  return `<td class="btn-ring" bgcolor="${WHITE}" style="padding:1px;border-radius:999px;${white}"><a class="btn" href="${esc(href)}" style="display:inline-block;${white}border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:${size}px;font-weight:600;line-height:${size}px;letter-spacing:normal;text-transform:${keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a></td>`
+  const black = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
+  const label = opt.keepCase ? text : text.toLowerCase()
+  const display = opt.full ? 'display:block;text-align:center;' : 'display:inline-block;'
+  const link = `<a class="btn" href="${esc(href)}" style="${display}${white}border-radius:999px;padding:16px 24px 17px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:${opt.keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a>`
+  const vmlWidth = opt.width ?? (opt.full ? 520 : Math.round(label.length * 9 + 48))
+  const vml = `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${esc(href)}" style="height:48px;v-text-anchor:middle;width:${vmlWidth}px;" arcsize="50%" stroke="f" fillcolor="${WHITE}"><w:anchorlock/><center style="color:${INK};font-family:Arial,sans-serif;font-size:15px;font-weight:bold;">${esc(label)}</center></v:roundrect><![endif]-->`
+  return `<table role="presentation" ${opt.full ? 'width="100%" ' : ''}bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${opt.margin ?? '28px 0 0'};${black}"><tr>
+<td class="btn-cell" bgcolor="${BLACK}" style="padding:0;${black}">${vml}<!--[if !mso]><!-->${link}<!--<![endif]--></td>
+</tr></table>`
 }
 
-/** Gmail-only CSS for the pill labels (see pillCell): light text blended to dark on a white ground. */
+/** Gmail-only CSS for the pill labels (see emailButton): light text blended to dark on a white ground. */
 export const BUTTON_BLEND_CSS = `u + .body .bm{background:${WHITE};mix-blend-mode:multiply}
 u + .body .bdf{background:${BLACK};mix-blend-mode:difference}
 u + .body .bt{color:#f9f9f9!important}`
-
-/** The license downloads in the email: two smaller pills side by side, "pdf" and "txt", on the black page. */
-export function emailLicenseButtons(pdf: string, txt: string): string {
-  const lock = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
-  return `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0;${lock}"><tr>
-${pillCell(pdf, 'pdf', '11px 20px 12px', 13)}
-<td width="8" bgcolor="${BLACK}" style="width:8px;font-size:1px;line-height:1px;${lock}">&nbsp;</td>
-${pillCell(txt, 'txt', '11px 20px 12px', 13)}
-</tr></table>`
-}
 
 /** What each kind of delivered file is called on the item line ("MP3 + Stems"). */
 export function contentsLine(kinds: string[]): string {
@@ -275,9 +267,9 @@ export function contentsLine(kinds: string[]): string {
  * address (scoped, image only). socials: the landing page's social links (functions/_lib/socials.ts).
  */
 export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, contents = {}, covers = {}, socials = [] }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; contents?: Record<string, string[]>; covers?: Record<string, string>; socials?: { label: string; href: string }[] }) {
-  const order = orderFor(sale)
   const many = items.length > 1
-  const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
+  // the buyer's first name, lowercase like the rest of the voice (display only; the stored name is untouched)
+  const first = (sale.customer_name.split(/\s+/)[0] || sale.customer_name).toLowerCase()
   const date = longDate(sale.paid_at ?? sale.created_at)
   const noFiles = fileCount === 0
   const bare = (it: ItemRow) => noFiles || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
@@ -319,14 +311,14 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   //     (Gmail-only selector "u + .body"): when Gmail inverts, "difference" against the inverted (white) layer undoes the
   //     inversion exactly; with no inversion both layers are black and change nothing. All text sits on the black card.
   //  6. the logo and social icons have their black background baked in (opaque PNGs).
-  //  7. the button (pillCell) is gradient-locked white with Gmail blend spans for its label: a white pill, dark text.
+  //  7. the button (emailButton) is a gradient-locked white link with Gmail blend spans for its label, on a black cell.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
   const ink = (s: string) => `<div class="gs"><div class="gd">${s}</div></div>`
   const table = (inner: string, extra = '') => `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}${extra}">${inner}</table>`
   const rule = (c = LINE) => `<tr><td height="1" bgcolor="${c}" style="height:1px;font-size:1px;line-height:1px;${lock(c)}">&nbsp;</td></tr>`
-  const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, DIM, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
+  const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, BONE, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
   const section = (pad: string, body: string, cls = 'cpad') => `<tr><td class="${cls}" ${cell(pad)}>${body}</td></tr>`
   // email-logo.png carries its own black margin (27px of 240, so 13.5px at 120 wide, 10.8px at 96): its row is padded
   // that much less so the letters line up with the text edge (.lg1 / .lg2 do the same at phone width)
@@ -338,7 +330,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
           const top = i ? (strong ? 14 : 10) : 0
           const border = strong ? `border-top:1px solid ${BONE};` : ''
           return `<tr>
-<td valign="top" class="${strong ? 'tx' : 'mu'}" bgcolor="${BLACK}" style="padding:${top}px 16px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, strong ? BONE : MUTE, `line-height:22px;white-space:nowrap;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(k))}</td>
+<td valign="top" class="${strong ? 'tx' : 'mu'}" bgcolor="${BLACK}" style="padding:${top}px 16px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, BONE, `line-height:22px;white-space:nowrap;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(k))}</td>
 <td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${top}px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, BONE, `line-height:22px;text-align:right;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(v))}</td>
 </tr>`
         })
@@ -352,10 +344,10 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
     const sub = what(it)
     const words = ink(`${eyebrow('Beat')}
 <p class="tx" style="margin:6px 0 0;${t(20, BONE, 'line-height:26px;font-weight:700;letter-spacing:-0.01em;')}">${esc(it.beat_title)}</p>
-${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, MUTE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
-${itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, MUTE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''}`)
+${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
+${itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''}`)
     const art = cover
-      ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, DIM, 'line-height:14px;')}"></td>
+      ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, BONE, 'line-height:14px;')}"></td>
 <td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 20px;${lock(BLACK)}">${words}</td>`
       : `<td valign="middle" bgcolor="${BLACK}" style="padding:0;${lock(BLACK)}">${words}</td>`
     return `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${i ? 20 : 16}px 0 0;${lock(BLACK)}"><tr>
@@ -368,7 +360,7 @@ ${art}
     ? `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;${lock(BLACK)}"><tr>${socials
         .map(
           (sc, i) =>
-            `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, DIM, 'line-height:24px;')}"></a></td>`,
+            `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, BONE, 'line-height:24px;')}"></a></td>`,
         )
         .join('')}</tr></table>`
     : ''
@@ -376,7 +368,7 @@ ${art}
     `<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="${w}" height="${h}" alt="koast" style="display:block;width:${w}px;height:${h}px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a>`
 
   const PAGE = INK3
-  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
+  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}.tx{color:${BONE}!important}.mu{color:${BONE}!important}.dm{color:${BONE}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${PAGE}" style="color-scheme:dark only;${lock(PAGE)}">
 <head>
@@ -391,7 +383,7 @@ ${art}
 ${reassert}
 @media (prefers-color-scheme:dark){${reassert}}
 [data-ogsc] .btn{color:${INK}!important}[data-ogsb] .btn{background-color:${WHITE}!important}
-[data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${MUTE}!important}[data-ogsc] .dm{color:${DIM}!important}
+[data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${BONE}!important}[data-ogsc] .dm{color:${BONE}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 [data-ogsb] .pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}
 u + .body .gs{background:${BLACK};mix-blend-mode:screen}
@@ -401,27 +393,26 @@ ${BUTTON_BLEND_CSS}
 </style>
 </head>
 <body class="body pg" bgcolor="${PAGE}" style="margin:0;padding:0;${lock(PAGE)}color:${BONE} !important;-webkit-text-size-adjust:100%;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order ${order} confirmed. ${intro}`)}</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order confirmed. ${intro}`)}</div>
 <table role="presentation" class="pg" width="100%" bgcolor="${PAGE}" cellpadding="0" cellspacing="0" border="0" style="${lock(PAGE)}">
 <tr><td align="center" class="pg outer" bgcolor="${PAGE}" style="padding:40px 16px;${lock(PAGE)}">
 <table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:1px solid ${LINE};border-radius:16px;${lock(BLACK)}">
 ${section('40px 40px 0 27px', logoImg(120, 52), 'lg1')}
-${section('40px 40px 0', ink(`${eyebrow(`Order ${order}`)}
-<h1 class="tx h1" style="margin:10px 0 0;${t(36, BONE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
-<p class="dm" style="margin:10px 0 0;${t(13, DIM, 'line-height:18px;')}">${esc(date)}</p>
-<p class="mu" style="margin:20px 0 0;${t(16, MUTE, 'line-height:24px;')}">${esc(intro)}</p>`))}
+${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, BONE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
+<p class="dm" style="margin:10px 0 0;${t(13, BONE, 'line-height:18px;')}">${esc(date)}</p>
+<p class="mu" style="margin:20px 0 0;${t(16, BONE, 'line-height:24px;')}">${esc(intro)}</p>`))}
 ${section('36px 40px 0', `${ink(eyebrow('Your order'))}
 ${items.map(itemRow).join('\n')}`)}
 ${section('32px 40px 0', `${emailButton(url, cta, { keepCase: true, margin: '0', full: true })}
-${ink(`<p class="dm" style="margin:14px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
+${ink(`<p class="dm" style="margin:14px 0 0;${t(12, BONE, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
 ${section('40px 40px 0', `${ink(eyebrow('Payment'))}
 <div style="margin:16px 0 0;">${kv(payment, priced)}</div>`)}
 ${section('40px 40px 0', ink(`${eyebrow('Need help?')}
-<p class="mu" style="margin:12px 0 0;${t(15, MUTE, 'line-height:23px;')}">reply to this email and we’ll sort it out.</p>`))}
+<p class="mu" style="margin:12px 0 0;${t(15, BONE, 'line-height:23px;')}">reply to this email and we’ll sort it out.</p>`))}
 <tr><td class="cpad" ${cell('40px 40px 0')}>${table(rule())}</td></tr>
 ${section('32px 40px 0 29px', logoImg(96, 42), 'lg2')}
 ${section('0 40px 40px', `${icons}
-${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · <a class="dm" href="${esc(origin)}" style="color:${DIM} !important;text-decoration:none;">koast.studio</a></p>`)}`)}
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, BONE, 'line-height:18px;')}">koast · <a class="dm" href="${esc(origin)}" style="color:${BONE} !important;text-decoration:none;">koast.studio</a></p>`)}`)}
 </table>
 </td></tr>
 </table>
@@ -431,7 +422,7 @@ ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">
   // plain text: the same parts, in the same order
   const text = [
     'Order confirmed.',
-    `Order ${order} · ${date}`,
+    date,
     '',
     intro,
     '',
@@ -475,15 +466,15 @@ body{margin:0;background:${INK};color:${BONE};font-family:${FONT};-webkit-font-s
 main{max-width:680px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 20px max(56px,env(safe-area-inset-bottom))}
 .logo{display:inline-block;margin-bottom:56px}
 .logo img{display:block;width:84px;height:auto}
-.label{margin:0;font-size:11px;line-height:16px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:${DIM}}
+.label{margin:0;font-size:11px;line-height:16px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:${BONE}}
 h1{margin:14px 0 0;font-size:clamp(2.6rem,9vw,4.5rem);line-height:.95;font-weight:800;letter-spacing:-.05em;text-transform:lowercase;overflow-wrap:anywhere}
-.meta{margin:18px 0 0;color:${MUTE};font-size:15px}
+.meta{margin:18px 0 0;color:${BONE};font-size:15px}
 .order{margin-top:28px}
 .item{display:flex;align-items:center;gap:16px;margin:0 0 12px}
 .item-line{margin:0;min-width:0;font-size:18px;line-height:1.35;overflow-wrap:anywhere}
 .item-title{font-weight:700;color:${BONE}}
-.tier{color:${MUTE};font-weight:400}
-.meta-line{margin:0;color:${MUTE};font-size:15px;line-height:1.55}
+.tier{color:${BONE};font-weight:400}
+.meta-line{margin:0;color:${BONE};font-size:15px;line-height:1.55}
 .beat{margin-top:44px}
 h2{margin:0;padding-bottom:14px;font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
 .beat ul{border-top:1px solid ${LINE}}
@@ -493,32 +484,32 @@ h2{margin:0;padding-bottom:14px;font-size:20px;line-height:1.2;font-weight:700;l
 ul{list-style:none;margin:0;padding:0}
 .beat li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid ${LINE}}
 .fname{display:block;font-size:15px;overflow-wrap:anywhere}
-.fmeta{display:block;font-size:13px;color:${DIM};margin-top:2px}
+.fmeta{display:block;font-size:13px;color:${BONE};margin-top:2px}
 .btn{flex:none;display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 20px;border-radius:999px;background:#fff;color:${INK};text-decoration:none;font-size:14px;font-weight:600;text-transform:lowercase;transition:transform .15s ease,background-color .15s ease}
 .btn-line{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid ${LINE};color:${BONE};text-decoration:none;font-size:14px;font-weight:500;transition:transform .15s ease,border-color .15s ease}
-@media (hover:hover) and (pointer:fine){.btn:hover{background:${BONE}}.btn-line:hover{border-color:${MUTE}}}
+@media (hover:hover) and (pointer:fine){.btn:hover{background:${BONE}}.btn-line:hover{border-color:${BONE}}}
 .btn:active{transform:scale(.97);background:${BONE}}
-.btn-line:active{transform:scale(.97);border-color:${MUTE}}
+.btn-line:active{transform:scale(.97);border-color:${BONE}}
 .btn:focus-visible,.btn-line:focus-visible,.logo:focus-visible{outline:2px solid ${BONE};outline-offset:3px}
 .license{margin-top:28px}
-.terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${MUTE};white-space:pre-wrap;overflow-wrap:anywhere}
+.terms{margin:10px 0 0;font-size:13px;line-height:1.7;color:${BONE};white-space:pre-wrap;overflow-wrap:anywhere}
 .custom{margin-top:20px}
-.cnote{margin:6px 0 0;font-size:12px;color:${DIM}}
+.cnote{margin:6px 0 0;font-size:12px;color:${BONE}}
 .lic-dl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px}
 .lic-dl .btn{min-width:80px}
 .lic-sum{margin:8px 0 0;font-size:15px;color:${BONE}}
 .lic-facts{margin:14px 0 0;padding:0;display:grid;gap:10px}
 .lic-facts div{display:block}
-.lic-facts dt{font-size:11px;line-height:16px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:${DIM}}
-.lic-facts dd{margin:1px 0 0;font-size:14px;line-height:1.45;color:${MUTE};overflow-wrap:anywhere}
+.lic-facts dt{font-size:11px;line-height:16px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:${BONE}}
+.lic-facts dd{margin:1px 0 0;font-size:14px;line-height:1.45;color:${BONE};overflow-wrap:anywhere}
 .lic-full{margin-top:14px}
 .lic-full summary{list-style:none;cursor:pointer;user-select:none}
 .lic-full summary::-webkit-details-marker{display:none}
 .lic-full .when-open,.lic-full[open] .when-closed{display:none}
 .lic-full[open] .when-open{display:inline}
 .lic-full[open] summary{margin-bottom:6px}
-.note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${DIM}}
-footer{margin-top:28px;font-size:13px;color:${DIM}}
+.note{margin:56px 0 0;padding-top:20px;border-top:1px solid ${LINE};font-size:13px;color:${BONE}}
+footer{margin-top:28px;font-size:13px;color:${BONE}}
 footer p{margin:0}
 .socials{display:flex;align-items:center;gap:8px;list-style:none;margin:0 0 10px -12px;padding:0}
 .socials li{display:block;padding:0;border:0}
@@ -526,7 +517,7 @@ footer p{margin:0}
 @media (hover:hover) and (pointer:fine){.socials a:hover{opacity:1;color:${BONE}}}
 .socials a:active{transform:scale(.92)}
 .socials a:focus-visible{opacity:1;outline:2px solid ${BONE};outline-offset:2px}
-footer a{color:${DIM};text-decoration:none}
+footer a{color:${BONE};text-decoration:none}
 footer a:hover{color:${BONE}}
 @media (prefers-reduced-motion:reduce){.btn,.btn-line{transition:none}.btn:active,.btn-line:active{transform:none}}
 `

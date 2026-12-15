@@ -111,10 +111,16 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.equal(style['line-height'], '15px', 'line-height 1 at 15px')
   assert.equal(style['letter-spacing'], 'normal')
   assert.equal(style['text-transform'], 'lowercase')
-  assert.equal(style.padding, '15px 24px 16px', '0 1.5rem sides; 15 + 15 + 16 + 1px ring top and bottom = 48px tall')
-  // the 1px white border is a locked white ring (table cell) with the same pill radius
-  assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;">/)
+  assert.equal(style.padding, '16px 24px 17px', '0 1.5rem sides; 16 + 15 + 17 = 48px tall')
   assert.ok(html.startsWith('<table role="presentation"'), 'table-based')
+  // bulletproof: the white and the radius live on the link alone; the cell and table behind it are the card's black
+  assert.match(html, /<td class="btn-cell" bgcolor="#000000" style="padding:0;background-color:#000000 !important;background-image:linear-gradient\(#000000,#000000\) !important;">/)
+  assert.ok(!/btn-ring/.test(html), 'no white ring cell (the grey box in Gmail)')
+  assert.deepEqual([...html.matchAll(/bgcolor="([^"]+)"/g)].map((m) => m[1]), ['#000000', '#000000'], 'no white or grey cell / table background')
+  assert.deepEqual([...html.matchAll(/<(td|table)\b[^>]*>/g)].filter((m) => /radius|#ffffff/.test(m[0])), [], 'no radius or white on any cell or table')
+  // Outlook desktop: a VML roundrect to the same link, hidden from every other client
+  assert.ok(html.includes('<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="https://koast.studio/d/abc" style="height:48px;v-text-anchor:middle;'), 'VML fallback')
+  assert.ok(html.includes('arcsize="50%" stroke="f" fillcolor="#ffffff"><w:anchorlock/><center style="color:#060606;') && html.includes('>download</center></v:roundrect><![endif]--><!--[if !mso]><!--><a class="btn"') && html.includes('</a><!--<![endif]--></td>'))
 })
 
 test('amount display: one rule for every combination of method, amount and Other label', () => {
@@ -316,6 +322,7 @@ test('email button stays a white pill with dark "download" text under simulated 
     .replace(/(<body [^>]*>)/, '$1' + control)
     .replace(/ style="([^"]*)"/g, (_, st) => ` style="${invertStyle(st)}"`)
     .replace(/ bgcolor="(#[0-9a-fA-F]{6})"/g, (_, c) => ` bgcolor="${inv(c)}"`)
+    .replace(/(<td\b[^>]*style="[^"]*?)border-radius:[^;"]*;?/g, '$1') // Gmail drops a cell's radius: a white or grey cell would show as a box
     .replace(/<body ([^>]*)>/, '<body><u></u><div $1>')
     .replace('</body>', '</div></body>')
   const browser = await chromium.launch()
@@ -374,6 +381,28 @@ test('email button stays a white pill with dark "download" text under simulated 
     // and the text pixels are the dark ones: no light-on-white (the text would vanish)
     const blend = await page.evaluate(() => getComputedStyle(document.querySelector('a.btn .bdf')).mixBlendMode)
     assert.equal(blend, 'difference', 'the Gmail-only blend applied in the simulation')
+    // no grey / white box around the pill: just outside it (3px off each side) and in its square corners (outside the
+    // round ends) the pixels are the card's black, normal and simulated Gmail dark
+    const halo = async (html) => {
+      const box = (await measure(html)).btn
+      const png = await page.screenshot()
+      return page.evaluate(async ({ b64, b }) => {
+        const img = new Image()
+        img.src = 'data:image/png;base64,' + b64
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.width; c.height = img.height
+        const g = c.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const px = (x, y) => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3))
+        const r = b.x + b.w, btm = b.y + b.h, my = b.y + b.h / 2, mx = b.x + b.w / 2
+        return [px(b.x + 2, b.y + 2), px(r - 3, b.y + 2), px(b.x + 2, btm - 3), px(r - 3, btm - 3), px(b.x - 3, my), px(r + 3, my), px(mx, b.y - 3), px(mx, btm + 3)]
+      }, { b64: png.toString('base64'), b: box })
+    }
+    for (const [label, html] of [['normal', mail.html.replace(/<link[^>]+>/, '')], ['gmail dark sim', dark]]) {
+      const pts = await halo(html)
+      assert.ok(pts.every((p) => p.every((v) => v < 24)), `${label}: corners and edges around the pill are black, no box ${JSON.stringify(pts)}`)
+    }
     if (process.env.SALES_SHOTS) {
       await page.locator('a.btn[href="https://x/d/T"]').screenshot({ path: join(process.env.SALES_SHOTS, 'email-button-gmail-dark-sim.png') })
       await page.locator('#control').screenshot({ path: join(process.env.SALES_SHOTS, 'email-button-control-inverted.png') })
@@ -430,7 +459,7 @@ test('the email never mentions the license (html and text, every sale shape); th
   assert.ok(LICENSE_WORDS.test('Licence') && LICENSE_WORDS.test('your LICENSE') && LICENSE_WORDS.test('Lease'), 'the check catches it')
 })
 
-test('email: subject, then logo, order confirmed (order + date), items with cover, button, payment, help, footer', () => {
+test('email: subject, then logo, order confirmed (date, no order number), lowercase name, items with cover, button, payment, help, footer', () => {
   const [items, , counts] = shapes()['two beats with files']
   const covers = { i_1: 'https://x/cover/a', i_2: 'https://x/cover/b' }
   const mail = lib.deliveryEmail({ sale: realSale, items, url: 'https://x/d/T', origin: 'https://x', fileCount: 3, fileCounts: counts, contents: { i_1: ['mp3', 'stems', 'wav'], i_2: ['mp3'] }, covers, socials: SOC })
@@ -439,7 +468,6 @@ test('email: subject, then logo, order confirmed (order + date), items with cove
   const at = (x) => { const i = h.indexOf(x); assert.ok(i >= 0, x); return i }
   const order = [
     'src="https://x/assets/email-logo.png" width="120"',
-    '>Order KST-480</p>',
     '>Order confirmed.</h1>',
     '>May 1, 2026</p>',
     '>Your order</p>',
@@ -465,7 +493,9 @@ test('email: subject, then logo, order confirmed (order + date), items with cove
   // text: same parts, same order
   const t = mail.text
   const ti = (x) => { const i = t.indexOf(x); assert.ok(i >= 0, x); return i }
-  const tOrder = ['Order confirmed.\nOrder KST-480 · May 1, 2026\n', 'YOUR ORDER\nMidnight Coastline\nWAV + MP3 + Stems\n\nHarbor Lights\nMP3\n', '\nDownload your files: https://x/d/T\n', 'PAYMENT\nSubtotal: $75.00\nPaid with: Forearm Tattoo\nTotal paid: $75.00\n', 'NEED HELP?\nreply to this email', 'instagram: https://www.instagram.com/koast\n', 'koast · koast.studio']
+  assert.ok(!h.includes('KST-480') && !mail.text.includes('KST-480'), 'no order number line in the email')
+  assert.ok(h.includes('thanks jordan.') && mail.text.includes('thanks jordan.') && !/Jordan/.test(h + mail.text), 'the name is lowercase')
+  const tOrder = ['Order confirmed.\nMay 1, 2026\n\nthanks jordan.', 'YOUR ORDER\nMidnight Coastline\nWAV + MP3 + Stems\n\nHarbor Lights\nMP3\n', '\nDownload your files: https://x/d/T\n', 'PAYMENT\nSubtotal: $75.00\nPaid with: Forearm Tattoo\nTotal paid: $75.00\n', 'NEED HELP?\nreply to this email', 'instagram: https://www.instagram.com/koast\n', 'koast · koast.studio']
   for (let i = 1; i < tOrder.length; i++) assert.ok(ti(tOrder[i - 1]) < ti(tOrder[i]), tOrder[i])
 })
 

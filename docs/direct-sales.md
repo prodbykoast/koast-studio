@@ -55,16 +55,22 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     catalog match the product has no image.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
   subject always **"Your files are ready"** (no beat title, no order number). A black card (`max-width:600px`, 1px `#1f1f22`
-  border, 16px radius) on the site's ink-3 page (`#0d0d0e`); Koast palette only (black, bone `#efe7d6`, mute / dim), Inter Tight.
+  border, 16px radius) on the site's ink-3 page (`#0d0d0e`). **All text is the site cream** (`#efe7d6`, no grey): hierarchy
+  comes from size and weight only. The button keeps its dark label on white. Inter Tight.
   Top to bottom, same order in the HTML and the plain text:
   1. the Koast logo (opaque `email-logo.png`);
-  2. "Order KST-480" eyebrow, **"Order confirmed."**, the date, and one line ("thanks Ann. your files are ready to download." /
-     no files at all: "thanks Ann. everything for your order is on your download page.");
+  2. **"Order confirmed."**, the date, and one line ("thanks ann. your files are ready to download." / no files at all:
+     "thanks ann. everything for your order is on your download page."). The buyer's first name is shown lowercase (display
+     only; the stored name is unchanged). **No order number in the email** (not in the body, preheader or text version);
+     it stays on the sale, the download page and the license files;
   3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend layers), "Beat", the title, what it
      carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and, on a
      one-beat order, its price;
-  4. one full-width primary button reading exactly **"Download your files"** (the site's white pill; plain text:
-     `Download your files: <link>`) to the same `/d/<token>` link as before, then the retention line;
+  4. one full-width primary button reading exactly **"Download your files"** (plain text: `Download your files: <link>`) to
+     the same `/d/<token>` link as before, then the retention line. Bulletproof: the white fill (gradient-locked) and the
+     999px radius are on the link itself; the cell and table around it are the card's black, so there is no white or grey
+     cell behind the pill (the old 1px white "ring" cell showed as a grey box in Gmail). Outlook desktop gets a VML
+     `v:roundrect` (`[if mso]`) to the same link; everything else gets the link (`[if !mso]`);
   5. "Payment": only the fields the sale has. Priced: Subtotal, Paid with (method or Other label), **Total paid** (one order
      amount, so subtotal = total; there is no discount or tax data). Free: "Total: Free". $0 + Other label or no amount:
      "Paid with: <label / method>" alone (no $0). An explicit $0 keeps "$0.00";

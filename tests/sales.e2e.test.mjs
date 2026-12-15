@@ -842,7 +842,7 @@ describe('direct sales', () => {
     const { html, text } = m.body
     const url = linkFrom(m)
     for (const x of [html, text]) {
-      assert.ok(x.includes(c.data.sale.order) && x.includes('One') && x.includes('Two') && x.includes('$90.00') && x.includes('Venmo'))
+      assert.ok(!x.includes(c.data.sale.order) && x.includes('One') && x.includes('Two') && x.includes('$90.00') && x.includes('Venmo'))
       assert.ok(!x.includes(short) && !x.includes('clause0'), 'no custom terms in the email')
       assert.ok(!x.includes(`${url}/pdf`) && !x.includes(`${url}/txt`), 'no license file links in the email')
     }
@@ -879,8 +879,8 @@ describe('direct sales', () => {
     assert.ok(!m.body.subject.includes(order) && !/KST-/.test(m.body.subject), 'no order number in the subject')
     // the order number heads the card, right with "Order confirmed."
     assert.ok(!/receipt/i.test(m.body.text) && !/receipt ·/i.test(m.body.html), 'no receipt header')
-    assert.ok(m.body.text.startsWith(`Order confirmed.\nOrder ${order} · `), 'the text opens with the order')
-    assert.ok(m.body.html.indexOf(`>Order ${order}</p>`) < m.body.html.indexOf('>Order confirmed.</h1>'))
+    // the order number stays in the data (sale, license, page) but the email shows no order line
+    assert.ok(m.body.text.startsWith('Order confirmed.\n') && !m.body.text.includes(order) && !m.body.html.includes(order), 'no order number in the email')
     const page = await fetchText(freeLink)
     assert.ok(page.text.includes(`order ${order}`))
     const lic = await fetchText(`${freeLink}/license.txt`)
@@ -984,7 +984,17 @@ describe('direct sales', () => {
     const [m] = emailsTo('free@example.com')
     const { html, text, subject } = m.body
     assert.equal(subject, 'Your files are ready')
-    assert.ok(html.includes(`>Order ${freeSale.order}</p>`) && html.includes('>Order confirmed.</h1>'), 'order number in the heading block')
+    assert.ok(html.includes('>Order confirmed.</h1>') && !html.includes(freeSale.order) && !text.includes(freeSale.order), 'no order number line')
+    // the buyer's name lowercase (display only; stored as entered)
+    assert.equal(freeSale.customer_name, d1json(`SELECT customer_name FROM sales WHERE id = '${freeSale.id}'`)[0].customer_name)
+    const first = freeSale.customer_name.split(/\s+/)[0]
+    assert.ok(/[A-Z]/.test(first), 'fixture name has capitals')
+    for (const x of [html, text]) assert.ok(x.includes(`thanks ${first.toLowerCase()}.`) && !x.includes(`thanks ${first}`), 'name lowercase')
+    // cream text only: no grey text colours anywhere in the email
+    assert.ok(!/#a9a397|#858075/i.test(html), 'no muted / dim greys')
+    const colors = new Set([...html.matchAll(/(?:^|[;"\s{])color:\s*(#[0-9a-f]{6})/gi)].map((x) => x[1].toLowerCase()))
+    assert.deepEqual([...colors].filter((c) => !['#efe7d6', '#060606', '#f9f9f9'].includes(c)), [], 'text colours: cream, plus the button label (dark, and its Gmail blend light)')
+    assert.ok(colors.has('#efe7d6') && colors.has('#060606'))
     assert.match(freeSale.order, /^KST-\d{3}$/)
     noLicenseMail(m)
 
@@ -999,13 +1009,13 @@ describe('direct sales', () => {
     assert.match(html, /<html [^>]*bgcolor="#0d0d0e"/)
     assert.match(html, /<body [^>]*bgcolor="#0d0d0e"/)
     const tables = html.match(/<table\b[^>]*>/g)
-    assert.deepEqual(tables.filter((x) => !/bgcolor="#(000000|0d0d0e)"/.test(x)).length, 1, 'only the button table has no bgcolor')
+    assert.deepEqual(tables.filter((x) => !/bgcolor="#(000000|0d0d0e)"/.test(x)).length, 0, 'every table has the page or card bgcolor, the button table too')
     assert.match(html, /<table [^>]*class="bg card" width="100%" bgcolor="#000000"[^>]*style="max-width:600px;border:1px solid #1f1f22;border-radius:16px;/, 'the dark card')
     const cells = html.match(/<td\b[^>]*>/g)
     assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
-    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22|0d0d0e)"/.test(x)).map((x) => x.match(/class="([^"]+)"/)?.[1]), ['btn-ring'], 'only the button ring is white')
-    // layer 3: every inline color / background-color is !important
-    const decls = [...html.matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
+    assert.deepEqual(cells.filter((x) => !/bgcolor="#(000000|1f1f22|0d0d0e)"/.test(x)), [], 'no white or grey cell anywhere (the button sits on a black cell)')
+    // layer 3: every inline color / background-color is !important (the Outlook-only VML block aside: Outlook doesn't invert)
+    const decls = [...html.replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '').matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
     assert.ok(decls.length > 40)
     assert.deepEqual(decls.filter((d) => !/!important\s*$/.test(d)), [])
     // layer 4: gradient locks on body, the card and the logo cell
@@ -1036,8 +1046,10 @@ describe('direct sales', () => {
     const url = linkFrom(m)
     assert.equal(url, freeLink)
     assert.equal((html.match(/<a class="btn"/g) ?? []).length, 1, 'one button')
-    assert.equal((html.match(/999px/g) ?? []).length, 2, 'only the pill and its ring are fully rounded')
-    assert.match(html, /<td class="btn-ring" bgcolor="#ffffff" style="padding:1px;border-radius:999px;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;"><a class="btn" href="([^"]+)" style="display:block;text-align:center;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:15px 24px 16px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:none;white-space:nowrap;color:#060606 !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">Download your files<\/span><\/span><\/span><\/a><\/td>/)
+    assert.equal((html.match(/999px/g) ?? []).length, 1, 'only the link itself is a pill')
+    assert.ok(!html.includes('btn-ring') && !/bgcolor="#ffffff"/.test(html), 'no white ring cell behind the pill (the grey box in Gmail)')
+    assert.ok(html.includes(`<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${url}" style="height:48px;v-text-anchor:middle;width:520px;" arcsize="50%" stroke="f" fillcolor="#ffffff"><w:anchorlock/>`) && html.includes('>Download your files</center></v:roundrect><![endif]-->'), 'Outlook VML fallback to the same link')
+    assert.match(html, /<td class="btn-cell" bgcolor="#000000" style="padding:0;background-color:#000000 !important;background-image:linear-gradient\(#000000,#000000\) !important;"><!--\[if mso\]>[\s\S]*?<!\[endif\]--><!--\[if !mso\]><!--><a class="btn" href="([^"]+)" style="display:block;text-align:center;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:16px 24px 17px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:none;white-space:nowrap;color:#060606 !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">Download your files<\/span><\/span><\/span><\/a><!--<!\[endif\]--><\/td>/)
     assert.equal(html.match(/<a class="btn" href="([^"]+)"/)[1], url, 'the button links to the download page')
     // the button keeps white / black where clients force their own dark mode, and Inter Tight is loaded where fonts load
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^\n]*\.btn\{background-color:#ffffff!important;color:#060606!important\}\}\n/)
@@ -1076,7 +1088,7 @@ describe('direct sales', () => {
     for (const x of LANDING_SOCIALS) assert.ok(text.includes(`\n${x.label}: ${x.href}\n`), x.label)
     // plain text: same pieces, same order
     const t = (s) => { const i = text.indexOf(s); assert.ok(i >= 0, s); return i }
-    const tseq = [`Order confirmed.\nOrder ${freeSale.order} · `, 'YOUR ORDER\nFree Beat\n', `\nDownload your files: ${url}\n`, 'the link works for 1 year', 'PAYMENT\n', 'NEED HELP?\nreply to this email', 'koast · koast.studio']
+    const tseq = ['Order confirmed.\n', 'YOUR ORDER\nFree Beat\n', `\nDownload your files: ${url}\n`, 'the link works for 1 year', 'PAYMENT\n', 'NEED HELP?\nreply to this email', 'koast · koast.studio']
     for (let i = 1; i < tseq.length; i++) assert.ok(t(tseq[i - 1]) < t(tseq[i]), tseq[i])
     // the link in the email works, and the page it opens still carries the license
     const page = await fetchText(url)
@@ -1760,7 +1772,7 @@ describe('direct sales', () => {
     const [m] = emailsTo('three@example.com')
     assert.equal(m.body.subject, 'Your files are ready')
     assert.ok(!m.body.subject.includes(c.data.sale.order) && !/K-|KS-/.test(m.body.subject))
-    assert.ok(m.body.html.includes(`>Order ${c.data.sale.order}</p>`) && !/receipt ·/i.test(m.body.html))
+    assert.ok(!m.body.html.includes(c.data.sale.order) && !/receipt ·/i.test(m.body.html))
     assert.ok(m.body.text.includes('YOUR ORDER\nAlpha\nMP3\n\nBravo\nMP3\n\nCharlie\nMP3\n'), 'every beat, in order')
   })
 
@@ -1917,7 +1929,7 @@ describe('direct sales', () => {
     assert.equal((await api(`/api/admin/sales/${one.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
     const [m] = emailsTo('liconly@example.com')
     assert.equal(m.body.subject, 'Your files are ready')
-    assert.ok(m.body.text.includes('thanks Lic. everything for your order is on your download page.'), m.body.text.slice(0, 120))
+    assert.ok(m.body.text.includes('thanks lic. everything for your order is on your download page.'), m.body.text.slice(0, 120))
     assert.ok(m.body.text.includes('YOUR ORDER\nPaper Plane\n$30.00\n'), 'the beat and its price, no tier')
     assert.ok(!/no files/.test(m.body.text + m.body.html), 'nothing says no files')
     const url = linkFrom(m)
@@ -2442,7 +2454,7 @@ describe('direct sales', () => {
     assert.equal(p.status, 200)
     const [m] = emailsTo('old@example.com')
     assert.equal(m.body.subject, 'Your files are ready')
-    assert.ok(m.body.text.startsWith(`Order confirmed.\nOrder KS-${code} · `) && m.body.text.includes('YOUR ORDER\nVintage\n'), 'the older order number heads the email')
+    assert.ok(m.body.text.startsWith('Order confirmed.\n') && !m.body.text.includes(`KS-${code}`) && m.body.text.includes('YOUR ORDER\nVintage\n'), 'no order line; the older order number stays on the page')
     const page = await fetchText(linkFrom(m))
     assert.equal(page.status, 200)
     for (const t of [`order KS-${code}`, 'vintage.mp3', '<span class="item-title">Vintage</span>', 'alt="cover art for Vintage"']) assert.ok(page.text.includes(t), t)
