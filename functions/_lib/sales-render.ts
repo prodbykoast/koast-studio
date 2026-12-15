@@ -101,7 +101,8 @@ export function licensePdf(sale: SaleRow, item: ItemRow, count: number): Uint8Ar
 export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string }) {
   const order = orderFor(sale)
   const many = items.length > 1
-  const subject = many ? `your files · ${items.length} beats · ${order}` : `your files for "${items[0].beat_title}" · ${order}`
+  // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
+  const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · your files are ready`
   const first = sale.customer_name.split(/\s+/)[0] || sale.customer_name
   const date = longDate(sale.paid_at ?? sale.created_at)
   const intro = many
@@ -115,15 +116,32 @@ export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; ite
     ['Date', date],
   ]
 
-  const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color};${extra}`
-  const hr = `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" bgcolor="${LINE}" style="height:1px;line-height:1px;font-size:1px;background:${LINE};">&nbsp;</td></tr></table></td></tr>`
-  const label = (s: string) => `<p style="margin:0;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">${esc(s)}</p>`
+  // Dark mode defenses, in layers, because no single one holds in every client (Gmail iOS fully inverts flat colors
+  // and ignores color-scheme):
+  //  1. color-scheme "dark only" metas + :root, a prefers-color-scheme block and Outlook.com's [data-ogsc]/[data-ogsb]
+  //     hooks re-asserting the colors (clients that honor them leave the email alone).
+  //  2. bgcolor="#000000" on html, body and every wrapper table / row / cell.
+  //  3. inline color / background-color with !important on every element (head styles get stripped in places).
+  //  4. a black linear-gradient background-image next to the solid black: inverting clients flip flat colors but leave
+  //     background images, so the ground stays black. The solid color is the fallback where gradients are dropped.
+  //  5. Gmail inverts text colors too, which would put dark text on that locked black. Text sits in two blend layers
+  //     (Gmail-only selector "u + .body"): when Gmail inverts, "difference" against the inverted (white) layer undoes the
+  //     inversion exactly; with no inversion both layers are black and change nothing.
+  //  6. the logo has its black background baked in (opaque PNG): no white-on-transparent art that can vanish on white.
+  //  7. the button is NOT locked: its cream ground and black text invert together, so it stays readable either way.
+  const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
+  const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
+  const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
+  const ink = (s: string) => `<div class="gs"><div class="gd">${s}</div></div>`
+  const rule = `<tr><td height="1" bgcolor="${LINE}" style="height:1px;font-size:1px;line-height:1px;${lock(LINE)}">&nbsp;</td></tr>`
+  const label = (s: string) => `<p class="dm" style="margin:0;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">${esc(s)}</p>`
+  const link = (href: string, s: string) => `<a class="tx" href="${esc(href)}" style="color:${BONE} !important;text-decoration:underline;">${s}</a>`
 
   const rows = summary
     .map(
       ([k, v], i) => `<tr>
-<td valign="top" style="padding:${i ? 10 : 0}px 16px 0 0;${t(12, DIM, 'line-height:18px;white-space:nowrap;')}">${esc(k)}</td>
-<td valign="top" align="right" style="padding:${i ? 10 : 0}px 0 0;${t(13, BONE, 'line-height:18px;text-align:right;')}">${esc(v)}</td>
+<td valign="top" class="dm" bgcolor="${BLACK}" style="padding:${i ? 10 : 0}px 16px 0 0;${lock(BLACK)}${t(12, DIM, 'line-height:18px;white-space:nowrap;')}">${ink(esc(k))}</td>
+<td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${i ? 10 : 0}px 0 0;${lock(BLACK)}${t(13, BONE, 'line-height:18px;text-align:right;')}">${ink(esc(v))}</td>
 </tr>`,
     )
     .join('')
@@ -131,57 +149,58 @@ export function deliveryEmail({ sale, items, url, origin }: { sale: SaleRow; ite
   const licenses = items
     .map((it, i) => {
       const custom = it.custom_terms.trim()
-        ? `<p style="margin:20px 0 6px;${t(11, DIM, 'letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
-<div style="${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</div>`
+        ? `<p class="dm" style="margin:20px 0 6px;${t(11, DIM, 'line-height:16px;letter-spacing:0.14em;text-transform:uppercase;font-weight:600;')}">custom terms</p>
+<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.custom_terms)}</p>`
         : ''
-      const link = (ext: 'txt' | 'pdf') => `<a href="${esc(`${url}/${licensePath(i, ext)}`)}" style="color:${BONE};text-decoration:underline;">.${ext}</a>`
-      return `${hr}
-<tr><td style="padding:32px 0;">
-${label(many ? `license ${i + 1} of ${items.length}` : 'license')}
-<p style="margin:10px 0 0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
-<p style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>
-<div style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</div>
+      return `${rule}
+<tr><td ${cell('32px 0')}>${ink(`${label(many ? `license ${i + 1} of ${items.length}` : 'license')}
+<p class="tx" style="margin:10px 0 0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
+<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>
+<p class="mu" style="margin:18px 0 0;${t(12, MUTE, 'line-height:19px;')}">${verbatim(it.license_terms)}</p>
 ${custom}
-<p style="margin:22px 0 0;${t(12, DIM, 'line-height:18px;')}">download license&nbsp;&nbsp;${link('txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link('pdf')}</p>
-</td></tr>`
+<p class="dm" style="margin:22px 0 0;${t(12, DIM, 'line-height:18px;')}">download license&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'txt')}`, '.txt')}&nbsp;&nbsp;·&nbsp;&nbsp;${link(`${url}/${licensePath(i, 'pdf')}`, '.pdf')}</p>`)}</td></tr>`
     })
     .join('\n')
 
+  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.tx{color:${BONE}!important}.mu{color:${MUTE}!important}.dm{color:${DIM}!important}`
   const html = `<!DOCTYPE html>
-<html lang="en" style="color-scheme:dark;background:${BLACK};">
+<html lang="en" bgcolor="${BLACK}" style="color-scheme:dark only;${lock(BLACK)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="supported-color-schemes" content="dark">
+<meta name="color-scheme" content="dark only">
+<meta name="supported-color-schemes" content="dark only">
 <title>${esc(subject)}</title>
-<style>:root{color-scheme:dark;supported-color-schemes:dark}body,table,td{background:${BLACK}}a{color:${BONE}}@media (max-width:480px){.pad{padding:32px 20px !important}}</style>
+<style>
+:root{color-scheme:dark only;supported-color-schemes:dark only}
+${reassert}
+@media (prefers-color-scheme:dark){${reassert}}
+[data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${MUTE}!important}[data-ogsc] .dm{color:${DIM}!important}
+[data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
+u + .body .gs{background:${BLACK};mix-blend-mode:screen}
+u + .body .gd{background:${BLACK};mix-blend-mode:difference}
+@media (max-width:480px){.pad{padding:32px 20px!important}}
+</style>
 </head>
-<body bgcolor="${BLACK}" style="margin:0;padding:0;background:${BLACK};color:${BONE};-webkit-text-size-adjust:100%;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:${BLACK};">${esc(intro)}</div>
-<table role="presentation" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="background:${BLACK};">
-<tr><td align="center" class="pad" bgcolor="${BLACK}" style="padding:48px 24px;background:${BLACK};">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
-<tr><td style="padding:0 0 40px;">
-<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/koast.studio-logo.png" width="88" alt="koast" style="display:block;width:88px;height:auto;border:0;${t(18, BONE, 'font-weight:800;')}"></a>
-</td></tr>
-<tr><td style="padding:0 0 32px;">
-${label(`receipt · ${order}`)}
-<h1 style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">your files are ready.</h1>
-<p style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>
+<body class="body bg" bgcolor="${BLACK}" style="margin:0;padding:0;${lock(BLACK)}color:${BONE} !important;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(intro)}</div>
+<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">
+<tr><td align="center" class="bg pad" ${cell('48px 24px')}>
+<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;${lock(BLACK)}">
+<tr><td ${cell('0 0 40px')}><a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="120" height="52" alt="koast" style="display:block;width:120px;height:52px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a></td></tr>
+<tr><td ${cell('0 0 32px')}>${ink(`${label(`receipt · ${order}`)}
+<h1 class="tx" style="margin:14px 0 0;${t(24, BONE, 'line-height:30px;font-weight:700;letter-spacing:-0.01em;')}">your files are ready.</h1>
+<p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;"><tr>
-<td bgcolor="${BONE}" style="background:${BONE};border-radius:3px;"><a href="${esc(url)}" style="display:inline-block;padding:13px 22px;${t(14, INK, 'line-height:18px;font-weight:600;text-decoration:none;')}">download your files</a></td>
+<td bgcolor="${BONE}" style="background-color:${BONE} !important;border-radius:3px;"><a href="${esc(url)}" style="display:inline-block;padding:13px 22px;${t(14, INK, 'line-height:18px;font-weight:600;text-decoration:none;')}">download your files</a></td>
 </tr></table>
-<p style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>
-</td></tr>
-${hr}
-<tr><td style="padding:28px 0 32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table></td></tr>
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
+${rule}
+<tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
 ${licenses}
-${hr}
-<tr><td style="padding:28px 0 0;">
-<p style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions or trouble downloading? reply to this email.</p>
-<p style="margin:12px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · <a href="${esc(origin)}" style="color:${DIM};text-decoration:none;">koast.studio</a></p>
-</td></tr>
+${rule}
+<tr><td ${cell('28px 0 0')}>${ink(`<p class="mu" style="margin:0;${t(12, MUTE, 'line-height:18px;')}">questions or trouble downloading? reply to this email.</p>
+<p class="dm" style="margin:12px 0 0;${t(12, DIM, 'line-height:18px;')}">koast · ${link(origin, 'koast.studio').replace(`color:${BONE}`, `color:${DIM}`).replace('underline', 'none').replace('class="tx"', 'class="dm"')}</p>`)}</td></tr>
 </table>
 </td></tr>
 </table>

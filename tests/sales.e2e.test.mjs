@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -575,7 +575,7 @@ describe('direct sales', () => {
     assert.equal(d.sale.order, order)
     assert.ok(d.sale.license_terms.includes(`Order ${order},`))
     const [m] = emailsTo('free@example.com')
-    assert.ok(m.body.subject.endsWith(order))
+    assert.ok(!m.body.subject.includes(order), 'no order number in the subject')
     assert.ok(m.body.text.includes(`RECEIPT · ${order}`))
     assert.ok(m.body.html.includes(`receipt · ${order}`))
     const page = await fetchText(freeLink)
@@ -636,12 +636,45 @@ describe('direct sales', () => {
   test('delivery email: dark, minimal receipt with one button and license downloads; text in sync', async () => {
     const [m] = emailsTo('free@example.com')
     const { html, text, subject } = m.body
-    assert.equal(subject, `your files for "Free Beat" · K-${freeSale.id.slice(2, 10).toUpperCase()}`)
-    // stays dark in mail clients
-    assert.ok(html.includes('<meta name="color-scheme" content="dark">'))
-    assert.ok(html.includes('<meta name="supported-color-schemes" content="dark">'))
-    assert.ok(html.includes('<body bgcolor="#000000"'))
-    assert.match(html, /<table role="presentation" width="100%" bgcolor="#000000"/)
+    assert.equal(subject, '"Free Beat" · your files are ready')
+    assert.ok(!/K-[0-9A-F]{8}/.test(subject), 'no order number in the subject')
+    assert.ok(html.includes(`receipt · K-${freeSale.id.slice(2, 10).toUpperCase()}`), 'order number stays in the body')
+
+    // layer 1: dark only, declared every way clients read it
+    assert.ok(html.includes('<meta name="color-scheme" content="dark only">'))
+    assert.ok(html.includes('<meta name="supported-color-schemes" content="dark only">'))
+    assert.ok(html.includes(':root{color-scheme:dark only;'))
+    assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*background-color:#000000!important/)
+    assert.match(html, /\[data-ogsc\] \.tx\{color:#efe7d6!important\}/)
+    assert.match(html, /\[data-ogsb\] \.bg/)
+    // layer 2: bgcolor on html, body and every table / cell (the button cell is the one cream cell)
+    assert.match(html, /<html [^>]*bgcolor="#000000"/)
+    assert.match(html, /<body [^>]*bgcolor="#000000"/)
+    const tables = html.match(/<table\b[^>]*>/g)
+    assert.deepEqual(tables.filter((x) => !x.includes('bgcolor="#000000"')).length, 1, 'only the button table has no black bgcolor')
+    const cells = html.match(/<td\b[^>]*>/g)
+    assert.ok(cells.every((x) => /bgcolor="#[0-9a-f]{6}"/.test(x)), 'every cell has a bgcolor')
+    assert.equal(cells.filter((x) => !/bgcolor="#(000000|1f1f22)"/.test(x)).length, 1, 'only the button cell is not black / divider')
+    // layer 3: every inline color / background-color is !important
+    const decls = [...html.matchAll(/style="([^"]*)"/g)].flatMap(([, st]) => st.split(';')).filter((d) => /^\s*(color|background-color)\s*:/.test(d))
+    assert.ok(decls.length > 40)
+    assert.deepEqual(decls.filter((d) => !/!important\s*$/.test(d)), [])
+    // layer 4: black gradient next to the solid black on body, the main wrappers and the logo cell
+    const grad = 'background-color:#000000 !important;background-image:linear-gradient(#000000,#000000) !important;'
+    assert.ok(/<body [^>]*style="[^"]*background-image:linear-gradient\(#000000,#000000\) !important/.test(html))
+    assert.ok(tables.filter((x) => x.includes(grad)).length >= 2, 'outer + content tables')
+    assert.match(html, new RegExp(`<td bgcolor="#000000" style="padding:0 0 40px;${grad.replace(/[()]/g, '\\$&')}"><a [^>]*><img `), 'logo cell is locked')
+    // layer 5: text sits in the Gmail blend layers
+    assert.ok(html.includes('u + .body .gs{background:#000000;mix-blend-mode:screen}'))
+    assert.ok(html.includes('u + .body .gd{background:#000000;mix-blend-mode:difference}'))
+    assert.ok(html.includes('<div class="gs"><div class="gd">'))
+    // layer 6: the logo is the opaque email logo, never the white-on-transparent site logo
+    assert.ok(html.includes(`src="${site.base}/assets/email-logo.png" width="120" height="52"`))
+    assert.ok(!html.includes('koast.studio-logo.png'))
+    const png = readFileSync(join(ROOT, 'public', 'assets', 'email-logo.png'))
+    assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR')
+    assert.equal(png[25], 2, 'email logo is RGB with no alpha channel (black baked in)')
+    assert.equal((await fetch(`${site.base}/assets/email-logo.png`)).status, 200)
     // one button, no pills or panels
     assert.equal((html.match(/download your files<\/a>/g) ?? []).length, 1)
     assert.ok(!html.includes('999px'))
@@ -803,7 +836,8 @@ describe('direct sales', () => {
     const mails = emailsTo('multi@example.com')
     assert.equal(mails.length, 1, 'one email for the whole order')
     const { subject, html, text } = mails[0].body
-    assert.equal(subject, `your files · 2 beats · ${multi.order}`)
+    assert.equal(subject, '"Sunset Loop" + 1 more · your files are ready')
+    assert.ok(!subject.includes(multi.order), 'no order number in the subject')
     const url = linkFrom(mails[0])
     for (const s of ['Beat: Sunset Loop · Lease', 'Beat: Harbor Lights · Unlimited', 'Paid: $120.00 · Service', 'LICENSE 1 OF 2', 'LICENSE 2 OF 2', custom, `${url}/license.txt (.txt)`, `${url}/license-2.pdf (.pdf)`]) assert.ok(text.includes(s), s)
     assert.ok(text.indexOf('LICENSE 1 OF 2') < text.indexOf('LICENSE 2 OF 2') && text.indexOf('LICENSE 2 OF 2') < text.indexOf(custom))
@@ -863,6 +897,20 @@ describe('direct sales', () => {
     assert.ok(two.data.warnings.some((w) => /already has an exclusive/.test(w) && w.includes(one.data.sale.order)))
   })
 
+  test('subject: "BEAT" + N more · your files are ready, never the order number', async () => {
+    const c = await api('/api/admin/sales', {
+      method: 'POST',
+      body: { customer_name: 'Three Beats', customer_email: 'three@example.com', items: ['Alpha', 'Bravo', 'Charlie'].map((t) => ({ beat_title: t, license_type: 'lease' })), amount: '0', payment_method: 'free' },
+    })
+    assert.equal(c.status, 200)
+    for (const it of c.data.items) await upload(c.data.sale.id, `${it.beat_title}.mp3`, mp3(), { item_id: it.id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${c.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'free' } })).status, 200)
+    const [m] = emailsTo('three@example.com')
+    assert.equal(m.body.subject, '"Alpha" + 2 more · your files are ready')
+    assert.ok(!m.body.subject.includes(c.data.sale.order) && !/K-|KS-/.test(m.body.subject))
+    assert.ok(m.body.html.includes(`receipt · ${c.data.sale.order}`))
+  })
+
   test('older sales keep working: no beat rows, no slots, KS- order number', async () => {
     // a sale exactly as it was stored before migration 0005 (and before the K- prefix)
     const s = (await newSale({ customer_name: 'Old Timer', customer_email: 'old@example.com', beat_title: 'Vintage' })).data.sale
@@ -882,7 +930,8 @@ describe('direct sales', () => {
     const p = await api(`/api/admin/sales/${s.id}/record-payment`, { method: 'POST', body: { method: 'free' } })
     assert.equal(p.status, 200)
     const [m] = emailsTo('old@example.com')
-    assert.ok(m.body.subject.endsWith(`KS-${code}`))
+    assert.equal(m.body.subject, '"Vintage" · your files are ready')
+    assert.ok(m.body.text.includes(`RECEIPT · KS-${code}`))
     const page = await fetchText(linkFrom(m))
     assert.equal(page.status, 200)
     for (const t of [`order KS-${code}`, 'vintage.mp3', 'vintage.png', '<h2>Vintage</h2>']) assert.ok(page.text.includes(t), t)

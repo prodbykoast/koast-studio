@@ -24,12 +24,17 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     or "text it (imessage)" (prefilled `sms:` message). Files unlock only when Stripe's signed webhook says the checkout is paid
     and the amount + currency match the sale. Visiting the success page unlocks nothing.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
+  subject `"BEAT" · your files are ready` (or `"BEAT" + 2 more · your files are ready`; the order number is in the body only),
   black, receipt-style (order, each beat + tier, amount + method, date), one "download your files" button, then each beat's
   license and custom terms with **.txt / .pdf** license links. The button opens `/d/<token>`: files grouped by beat, each beat's
   license and its .txt / .pdf downloads. Files download from `/d/<token>/<fileId>` (attachments, resumable, never cached, not
   indexed). Licenses download from `/d/<token>/license.txt|pdf` (beat 1) and `/d/<token>/license-<n>.txt|pdf` (beat n): built on
   request from the stored copy, with order, product, tier, licensee and date on top, behind the same token checks. The PDF is a
   small built-in writer (`functions/_lib/pdf.ts`, no dependency).
+- **Email dark mode**: built to stay black even in Gmail iOS, which inverts colors. Layers (see the comment in
+  `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
+  every black ground (inverters leave background images alone), Gmail-only blend layers that undo text inversion, and a logo
+  with its black background baked in (`public/assets/email-logo.png`, opaque). If a client inverts anyway, it still reads.
 - **Older sales** (made before `0005`) have no beat rows: they show as one beat, read from the sale itself, and work as before.
   Access, revoke, refund and cancel always apply to the whole order.
 - **After the sale**: resend email (same link), new link (old one dies at once), revoke access, cancel (switches the Stripe link
