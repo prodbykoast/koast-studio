@@ -73,6 +73,7 @@ export type SaleSummary = {
   customer_name: string
   customer_email: string
   beat_title: string
+  beats: number
   license_name: string
   amount: string
   method_label: string
@@ -88,6 +89,7 @@ export type Sale = SaleSummary & {
   notes: string
   amount_cents: number
   payment_method: string
+  payment_label: string
   payment_ref: string
   paid_at: string | null
   stripe_link_id: string | null
@@ -98,19 +100,42 @@ export type Sale = SaleSummary & {
   payment_url: string | null
   warnings: string[]
 }
-export type SaleFile = { id: string; kind: string; filename: string; size: number; status: 'uploading' | 'ready'; downloads: number; last_download_at: string | null; created_at: string }
+export type SlotName = 'mp3' | 'stems' | 'artwork'
+export type SaleFile = {
+  id: string
+  kind: string
+  filename: string
+  size: number
+  status: 'uploading' | 'ready'
+  downloads: number
+  last_download_at: string | null
+  created_at: string
+  item_id: string | null
+  slot: SlotName | null
+}
+export type SaleItem = {
+  id: string
+  position: number
+  beat_title: string
+  beat_ref: string | null
+  license_type: string
+  license_name: string
+  license_version: number
+  license_terms: string
+  custom_terms: string
+  files: SaleFile[]
+}
 export type SaleEvent = { at: string; type: string; detail: string }
-export type SaleDetail = { sale: Sale; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null } }
+export type SaleDetail = { sale: Sale; items: SaleItem[]; files: SaleFile[]; events: SaleEvent[]; config: SalesConfig; warnings?: string[]; email?: { sent: boolean; error: string | null } }
 export type LicenseTemplate = { type: string; name: string; body: string; version: number; updated_at: string | null; builtIn: boolean }
+export type NewSaleItem = { beat_title: string; beat_ref: string; license_type: string; custom_terms: string }
 export type NewSale = {
   customer_name: string
   customer_email: string
-  beat_title: string
-  beat_ref: string
-  license_type: string
+  items: NewSaleItem[]
   amount: string
   payment_method: string
-  custom_terms: string
+  payment_label: string
   notes: string
 }
 
@@ -129,8 +154,8 @@ export const salesApi = {
   deleteFile: (id: string, fid: string) => call<{ ok: true }>(`${S}/${id}/files/${fid}`, { method: 'DELETE' }),
 
   /** Chunked upload: start, send each part (raw bytes), then complete. onProgress gets 0..1. */
-  upload: async (id: string, file: File, onProgress: (p: number) => void) => {
-    const start = await call<{ file: { id: string }; partSize: number; parts: number }>(`${S}/${id}/files`, jsonInit('POST', { filename: file.name, size: file.size }))
+  upload: async (id: string, file: File, onProgress: (p: number) => void, to: { item_id?: string; slot?: SlotName } = {}) => {
+    const start = await call<{ file: { id: string }; partSize: number; parts: number }>(`${S}/${id}/files`, jsonInit('POST', { filename: file.name, size: file.size, ...to }))
     const fid = start.file.id
     const parts: { partNumber: number; etag: string }[] = []
     try {

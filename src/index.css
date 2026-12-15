@@ -874,6 +874,161 @@ textarea.field-line {
   accent-color: var(--color-bone);
 }
 
+/* admin > sales: hairlines, small labels, no boxes. Same tokens as the public site. */
+.sale-block {
+  border-top: 1px solid var(--color-line);
+  padding-top: 1.25rem;
+}
+.sale-title {
+  font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  text-transform: lowercase;
+  overflow-wrap: anywhere;
+}
+.sale-beat {
+  font-size: 1.25rem;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.sale-link,
+.sale-x {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  color: var(--color-mute);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-transform: lowercase;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  transition:
+    color var(--dur-hover) var(--ease-hover),
+    text-decoration-color var(--dur-hover) var(--ease-hover);
+}
+.sale-x {
+  min-height: 32px;
+  padding: 0;
+  color: var(--color-dim);
+  font-size: 0.8125rem;
+}
+.sale-link:hover,
+.sale-x:hover,
+.sale-link:focus-visible,
+.sale-x:focus-visible {
+  color: var(--color-bone);
+  text-decoration-color: currentColor;
+}
+.sale-x:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.sale-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.25rem;
+  width: 100%;
+  min-height: 64px;
+  padding: 0.875rem 0;
+  text-align: left;
+  transition: opacity var(--dur-hover) var(--ease-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sale-row:hover {
+    opacity: 0.72;
+  }
+}
+.sale-row:focus-visible {
+  outline: 1px solid var(--color-bone);
+  outline-offset: 4px;
+}
+/* a drop slot: drag a file in or tap to browse */
+.sale-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 76px;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-btn);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-hover) var(--ease-hover),
+    background-color var(--dur-hover) var(--ease-hover);
+}
+@media (min-width: 640px) {
+  .sale-slot {
+    min-height: 92px;
+    padding: 0.875rem 1rem;
+  }
+}
+.sale-slot[data-filled] {
+  border-style: solid;
+}
+.sale-slot[data-over],
+.sale-slot:focus-within {
+  border-color: var(--color-bone);
+  background: color-mix(in srgb, var(--color-bone) 4%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sale-slot:hover:not([data-disabled]) {
+    border-color: var(--color-mute);
+  }
+}
+.sale-slot[data-disabled] {
+  cursor: default;
+}
+.sale-bar {
+  display: block;
+  height: 2px;
+  margin-top: 0.5rem;
+  background: var(--color-line);
+}
+.sale-bar > span {
+  display: block;
+  height: 2px;
+  background: var(--color-bone);
+}
+.sale-more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--color-mute);
+  font-size: 0.875rem;
+  text-transform: lowercase;
+}
+.sale-more > summary::-webkit-details-marker {
+  display: none;
+}
+.sale-more > summary::after {
+  content: "+";
+  margin-left: 0.5rem;
+  color: var(--color-dim);
+}
+.sale-more[open] > summary::after {
+  content: "\2212";
+}
+.sale-more > summary:hover,
+.sale-more > summary:focus-visible {
+  color: var(--color-bone);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sale-slot,
+  .sale-row,
+  .sale-link,
+  .sale-x {
+    transition: none;
+  }
+}
+
 /* admin shell: one section at a time. Phones + tablets: the tabs ride along at the top, a row you
    swipe; desktop: a sticky sidebar (search over the section list). */
 .admin-shell {

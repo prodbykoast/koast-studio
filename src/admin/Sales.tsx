@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useState } from 'react'
-import { ApiError, salesApi, type LicenseTemplate, type NewSale, type SaleDetail, type SaleSummary, type SalesConfig } from './api.ts'
-import { Field, Group, Hint, labelClass, Pair, Problem, Select } from './ui.tsx'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { ApiError, salesApi, type LicenseTemplate, type NewSale, type NewSaleItem, type SaleDetail, type SaleFile, type SaleItem, type SaleSummary, type SalesConfig, type SlotName } from './api.ts'
+import { Field, labelClass, Pair, Problem, Select } from './ui.tsx'
 
-// admin > sales: direct sales / beat delivery. Not a content section: no save bar. Server: functions/api/admin/sales.
-// Docs: docs/direct-sales.md
+// admin > sales: direct sales / beat delivery. Several beats per sale, each with its own files (MP3, stems,
+// artwork) and license. Not a content section: no save bar. Server: functions/api/admin/sales. Docs: docs/direct-sales.md
 
 const LICENSES = [
   { value: 'lease', label: 'lease' },
@@ -13,11 +13,11 @@ const LICENSES = [
   { value: 'custom', label: 'custom' },
 ]
 const METHODS = [
-  { value: 'stripe', label: 'stripe (send a payment link)' },
-  { value: 'apple_pay', label: 'apple pay (already paid)' },
-  { value: 'zelle', label: 'zelle (already paid)' },
-  { value: 'venmo', label: 'venmo (already paid)' },
-  { value: 'other', label: 'other (already paid)' },
+  { value: 'stripe', label: 'stripe link' },
+  { value: 'apple_pay', label: 'apple pay' },
+  { value: 'zelle', label: 'zelle' },
+  { value: 'venmo', label: 'venmo' },
+  { value: 'other', label: 'other' },
   { value: 'free', label: 'free' },
 ]
 const STATUS: Record<string, string> = {
@@ -28,34 +28,55 @@ const STATUS: Record<string, string> = {
   refunded: 'refunded',
   disputed: 'disputed',
 }
+const SLOTS: { slot: SlotName; label: string; accept: string; exts: string[]; optional?: boolean }[] = [
+  { slot: 'mp3', label: 'mp3', accept: '.mp3,audio/mpeg', exts: ['mp3'] },
+  { slot: 'stems', label: 'stems', accept: '.zip,application/zip', exts: ['zip'] },
+  { slot: 'artwork', label: 'artwork', accept: '.jpg,.jpeg,.png,image/jpeg,image/png', exts: ['jpg', 'jpeg', 'png'], optional: true },
+]
+const LABEL_MAX = 40
 
 const when = (iso: string | null) => {
   if (!iso) return ''
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d).toLowerCase()
 }
+const day = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d).toLowerCase()
+}
 const mb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} gb` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} mb` : `${Math.max(1, Math.round(n / 1024))} kb`)
 const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? n
+const extOf = (name: string) => (name.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase()
+const pad2 = (n: number) => String(n).padStart(2, '0')
 
 type View = { kind: 'list' } | { kind: 'new' } | { kind: 'sale'; id: string; flash?: string[] } | { kind: 'licenses' }
+type Fail = (e: unknown, set: (m: string) => void) => void
 
 export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpired: () => void }) {
   const [view, setView] = useState<View>({ kind: 'list' })
-  const fail = useCallback((e: unknown, set: (m: string) => void) => {
-    if (e instanceof ApiError && e.status === 401) return onExpired()
-    set(e instanceof Error ? e.message : 'request failed')
-  }, [onExpired])
+  const fail = useCallback<Fail>(
+    (e, set) => {
+      if (e instanceof ApiError && e.status === 401) return onExpired()
+      set(e instanceof Error ? e.message : 'request failed')
+    },
+    [onExpired],
+  )
 
   return (
     <section id="admin-sales" data-tab="sales" hidden={hidden} aria-labelledby="admin-sales-h" className="admin-section">
-      <div className="mb-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-3">
+      <div className="mb-10 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <h2 id="admin-sales-h" className="t-headline" tabIndex={-1}>
-          sales.
+          {view.kind === 'new' ? 'new sale.' : view.kind === 'licenses' ? 'licenses.' : 'sales.'}
         </h2>
-        <div className="flex flex-wrap gap-2">
+        <nav className="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="sales">
           {view.kind !== 'list' && (
-            <button type="button" className="btn-line admin-mini" onClick={() => setView({ kind: 'list' })}>
-              ← all sales
+            <button type="button" className="sale-link" onClick={() => setView({ kind: 'list' })}>
+              all sales
+            </button>
+          )}
+          {view.kind !== 'licenses' && (
+            <button type="button" className="sale-link" onClick={() => setView({ kind: 'licenses' })}>
+              licenses
             </button>
           )}
           {view.kind !== 'new' && (
@@ -63,12 +84,7 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
               new sale
             </button>
           )}
-          {view.kind !== 'licenses' && (
-            <button type="button" className="btn-line admin-mini" onClick={() => setView({ kind: 'licenses' })}>
-              licenses
-            </button>
-          )}
-        </div>
+        </nav>
       </div>
       {!hidden && view.kind === 'list' && <SalesList fail={fail} open={(id) => setView({ kind: 'sale', id })} />}
       {!hidden && view.kind === 'new' && <NewSaleForm fail={fail} created={(id, flash) => setView({ kind: 'sale', id, flash })} />}
@@ -78,28 +94,39 @@ export default function Sales({ hidden, onExpired }: { hidden: boolean; onExpire
   )
 }
 
-type Fail = (e: unknown, set: (m: string) => void) => void
+/* ---- building blocks: a hairline, a small label, then the content ---- */
+
+function Block({ label, aside, children }: { label: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="sale-block">
+      <div className="mb-5 flex items-baseline justify-between gap-4">
+        <h3 className="t-label">{label}</h3>
+        {aside}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return <p className="t-small text-dim lowercase">{children}</p>
+}
 
 /* ---- what still needs setting up ---- */
 
 function Setup({ config }: { config: SalesConfig }) {
   const missing: string[] = []
-  if (!config.bucket) missing.push('file storage (DELIVERIES_BUCKET binding)')
-  if (!config.links) missing.push('download links (DELIVERY_LINK_SECRET, 32+ characters)')
-  if (!config.email) missing.push('delivery email (RESEND_API_KEY): sales still work, share the link yourself')
-  if (!config.stripe) missing.push('stripe payment links (STRIPE_SECRET_KEY)')
-  if (config.stripe && !config.webhook) missing.push('stripe payment confirmation (STRIPE_WEBHOOK_SECRET)')
+  if (!config.bucket) missing.push('DELIVERIES_BUCKET')
+  if (!config.links) missing.push('DELIVERY_LINK_SECRET')
+  if (!config.email) missing.push('RESEND_API_KEY')
+  if (!config.stripe) missing.push('STRIPE_SECRET_KEY')
+  if (config.stripe && !config.webhook) missing.push('STRIPE_WEBHOOK_SECRET')
   if (!missing.length) return null
   return (
-    <div className="panel mb-8 p-4 sm:p-5">
-      <p className="t-label">not set up yet</p>
-      <ul className="t-small mt-2 grid gap-1 text-mute">
-        {missing.map((m) => (
-          <li key={m}>· {m}</li>
-        ))}
-      </ul>
-      <Hint>see docs/direct-sales.md. manual and free sales need file storage and download links; stripe also needs both stripe keys.</Hint>
-    </div>
+    <p className="t-small mb-8 border-l-2 border-line pl-3 text-dim">
+      <span className="lowercase">not set up: </span>
+      {missing.join(' · ')}
+    </p>
   )
 }
 
@@ -131,27 +158,29 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
     <div>
       {data && <Setup config={data.config} />}
       <label htmlFor={id} className={labelClass}>
-        search by customer
+        search
       </label>
-      <input id={id} type="search" value={q} placeholder="name or email" autoComplete="off" spellCheck={false} onChange={(e) => setQ(e.target.value)} className="field" />
+      <input id={id} type="search" value={q} placeholder="name, email, beat or order" autoComplete="off" spellCheck={false} onChange={(e) => setQ(e.target.value)} className="field max-w-xl" />
       {err && <Problem>{err}</Problem>}
-      {!data && !err && <p className="mt-4 text-mute lowercase">loading sales…</p>}
-      {data && data.sales.length === 0 && <p className="mt-6 text-mute lowercase">{q ? 'no sales match.' : 'no sales yet. hit new sale to make the first one.'}</p>}
+      {!data && !err && <p className="mt-6 text-mute lowercase">loading…</p>}
+      {data && data.sales.length === 0 && <p className="mt-8 text-mute lowercase">{q ? 'nothing matches.' : 'no sales yet.'}</p>}
       {data && data.sales.length > 0 && (
-        <ul className="mt-6 border-t border-line" aria-label="sales">
+        <ul className="mt-8 border-t border-line" aria-label="sales">
           {data.sales.map((s) => (
             <li key={s.id} className="border-b border-line">
-              <button type="button" className="grid w-full gap-1 py-4 text-left" onClick={() => open(s.id)} aria-label={`open sale ${s.order}, ${s.customer_name}, ${s.beat_title}`}>
-                <span className="flex flex-wrap items-baseline justify-between gap-x-4">
-                  <span className="font-bold text-bone">{s.customer_name}</span>
-                  <span className="t-small text-dim tabular-nums">
-                    {s.amount} · {STATUS[s.status] ?? s.status}
-                    {s.access === 'revoked' ? ' · revoked' : ''}
+              <button type="button" className="sale-row" onClick={() => open(s.id)} aria-label={`open ${s.order}, ${s.customer_name}`}>
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold text-bone">{s.customer_name}</span>
+                  <span className="t-small block truncate text-mute">
+                    {s.beat_title}
+                    {s.beats > 1 ? ` + ${s.beats - 1} more` : ''} · {s.license_name.toLowerCase()}
                   </span>
                 </span>
-                <span className="t-small break-all text-mute">{s.customer_email}</span>
-                <span className="t-small text-dim">
-                  “{s.beat_title}” · {s.license_name.toLowerCase()} · {s.method_label.toLowerCase()} · {s.order} · {when(s.created_at)}
+                <span className="text-right">
+                  <span className="block text-bone tabular-nums">{s.amount}</span>
+                  <span className="t-small block whitespace-nowrap text-dim">
+                    {s.access === 'revoked' ? 'revoked' : (STATUS[s.status] ?? s.status)} · {day(s.created_at)}
+                  </span>
                 </span>
               </button>
             </li>
@@ -162,80 +191,257 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
   )
 }
 
+/* ---- drop slots: drag a file in, or click to browse ---- */
+
+function Slot({
+  label,
+  optional,
+  accept,
+  exts,
+  name,
+  meta,
+  progress,
+  disabled,
+  onFile,
+  onClear,
+}: {
+  label: string
+  optional?: boolean
+  accept: string
+  exts: string[]
+  name?: string
+  meta?: string
+  progress?: number | null
+  disabled?: boolean
+  onFile: (f: File) => void
+  onClear?: () => void
+}) {
+  const id = useId()
+  const [over, setOver] = useState(false)
+  const [bad, setBad] = useState('')
+  const busy = progress !== undefined && progress !== null
+  const take = (f: File | undefined) => {
+    if (!f || disabled || busy) return
+    if (!exts.includes(extOf(f.name))) {
+      setBad(`${exts.map((e) => `.${e}`).join(' / ')} only`)
+      return
+    }
+    setBad('')
+    onFile(f)
+  }
+  return (
+    <div className="min-w-0">
+      <label
+        htmlFor={id}
+        className="sale-slot"
+        data-slot={label}
+        data-over={over || undefined}
+        data-filled={name ? true : undefined}
+        data-disabled={disabled || busy || undefined}
+        onDragOver={(e) => {
+          e.preventDefault()
+          if (!disabled) setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          take(e.dataTransfer.files?.[0])
+        }}
+      >
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="t-label text-mute">{label}</span>
+          {optional && !name && <span className="t-small text-dim">optional</span>}
+        </span>
+        <span className="mt-auto block min-w-0">
+          {busy ? (
+            <>
+              <span className="t-small block truncate text-bone">{name}</span>
+              <span className="sale-bar" aria-hidden="true">
+                <span style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+              </span>
+            </>
+          ) : name ? (
+            <>
+              <span className="t-small block truncate text-bone">{name}</span>
+              {meta && <span className="t-small block text-dim">{meta}</span>}
+            </>
+          ) : (
+            <span className="t-small block text-dim">drop or browse</span>
+          )}
+        </span>
+        <input
+          id={id}
+          type="file"
+          accept={accept}
+          className="sr-only"
+          disabled={disabled || busy}
+          aria-label={`${label} file${name ? `: ${name}` : ''}`}
+          onChange={(e) => {
+            take(e.currentTarget.files?.[0])
+            e.currentTarget.value = ''
+          }}
+        />
+      </label>
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        {bad ? <span className="t-small text-bone lowercase">{bad}</span> : busy ? <span className="t-small text-dim tabular-nums">{Math.round((progress ?? 0) * 100)}%</span> : <span />}
+        {name && onClear && !busy && !disabled && (
+          <button type="button" className="sale-x" onClick={onClear} aria-label={`remove ${name}`}>
+            remove
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /* ---- new sale ---- */
 
-const EMPTY: NewSale = { customer_name: '', customer_email: '', beat_title: '', beat_ref: '', license_type: 'lease', amount: '', payment_method: 'stripe', custom_terms: '', notes: '' }
+type Draft = NewSaleItem & { key: number; files: Partial<Record<SlotName, File>>; terms: boolean }
+let draftKey = 0
+const blankItem = (): Draft => ({ key: ++draftKey, beat_title: '', beat_ref: '', license_type: 'lease', custom_terms: '', files: {}, terms: false })
 
 function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flash: string[]) => void }) {
-  const [v, setV] = useState<NewSale>(EMPTY)
+  const [v, setV] = useState({ customer_name: '', customer_email: '', amount: '', payment_method: 'stripe', payment_label: '', notes: '' })
+  const [items, setItems] = useState<Draft[]>(() => [blankItem()])
   const [fields, setFields] = useState<Record<string, string>>({})
   const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
-  const set = (k: keyof NewSale) => (x: string) => setV((o) => ({ ...o, [k]: x, ...(k === 'payment_method' && x === 'free' ? { amount: '0' } : {}) }))
+  const [busy, setBusy] = useState('')
+  const [prog, setProg] = useState<Record<string, number>>({})
+  const set = (k: keyof typeof v) => (x: string) => setV((o) => ({ ...o, [k]: x, ...(k === 'payment_method' && x === 'free' ? { amount: '0' } : {}) }))
+  const setItem = (key: number, patch: Partial<Draft>) => setItems((list) => list.map((it) => (it.key === key ? { ...it, ...patch } : it)))
 
   const submit = async () => {
-    setBusy(true)
+    setBusy('creating…')
     setErr('')
     setFields({})
+    const payload: NewSale = {
+      ...v,
+      items: items.map(({ beat_title, beat_ref, license_type, custom_terms }) => ({ beat_title, beat_ref, license_type, custom_terms })),
+    }
+    let d: SaleDetail
     try {
-      const d = await salesApi.create(v)
-      created(d.sale.id, d.warnings ?? [])
+      d = await salesApi.create(payload)
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
-        setErr('fix the fields marked below.')
+        setErr('check the marked fields.')
         setFields(e.fields)
       } else fail(e, setErr)
-      setBusy(false)
+      setBusy('')
+      return
     }
+    // the sale exists now: send each staged file to its beat and slot
+    const problems: string[] = []
+    for (const [i, it] of items.entries()) {
+      const target = d.items[i]
+      if (!target) continue
+      for (const { slot } of SLOTS) {
+        const f = it.files[slot]
+        if (!f) continue
+        const k = `${it.key}:${slot}`
+        setBusy('uploading…')
+        try {
+          await salesApi.upload(d.sale.id, f, (p) => setProg((o) => ({ ...o, [k]: p })), { item_id: target.id, slot })
+        } catch (e) {
+          fail(e, (m) => problems.push(`${f.name}: ${m}`))
+        }
+      }
+    }
+    created(d.sale.id, [...(d.warnings ?? []), ...problems])
   }
 
-  const needsTerms = v.license_type === 'custom' || v.license_type === 'sync'
+  const other = v.payment_method === 'other'
   return (
     <form
-      className="grid gap-8"
+      className="grid gap-12"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
         if (!busy) submit()
       }}
     >
-      <Group title="customer">
+      <Block label="customer">
         <Pair>
-          <Field label="artist / customer name" value={v.customer_name} onChange={set('customer_name')} problem={fields.customer_name} />
-          <Field label="email" type="email" inputMode="email" value={v.customer_email} onChange={set('customer_email')} problem={fields.customer_email} hint="the receipt and download link go here." />
+          <Field label="name" value={v.customer_name} onChange={set('customer_name')} problem={fields.customer_name} />
+          <Field label="email" type="email" inputMode="email" value={v.customer_email} onChange={set('customer_email')} problem={fields.customer_email} />
         </Pair>
-      </Group>
-      <Group title="the beat">
-        <Pair>
-          <Field label="beat title" value={v.beat_title} onChange={set('beat_title')} problem={fields.beat_title} />
-          <Field label="beatstars id (optional)" value={v.beat_ref} onChange={set('beat_ref')} problem={fields.beat_ref} hint="used to spot a second exclusive of the same beat. without it, the title is used." />
-        </Pair>
-      </Group>
-      <Group title="license and payment">
-        <Pair>
-          <Select label="license" value={v.license_type} options={LICENSES} onChange={set('license_type')} hint="the license text is copied into this sale now. editing the template later doesn't change it." />
-          <Select label="payment" value={v.payment_method} options={METHODS} onChange={set('payment_method')} />
-        </Pair>
-        <Pair>
-          <Field label="amount (usd)" inputMode="decimal" value={v.amount} onChange={set('amount')} problem={fields.amount} placeholder="50" hint={v.payment_method === 'free' ? 'free sales are 0.' : undefined} />
-          <div />
-        </Pair>
-        <Field
-          label={needsTerms ? 'custom terms (required)' : 'custom terms (optional)'}
-          textarea
-          rows={5}
-          value={v.custom_terms}
-          onChange={set('custom_terms')}
-          problem={fields.custom_terms}
-          hint="shown word for word to the customer, under the license. if they conflict with the license, these win."
-        />
-        <Field label="private notes" textarea rows={3} value={v.notes} onChange={set('notes')} problem={fields.notes} hint="only you see these." />
-      </Group>
-      {err && <Problem>{err}</Problem>}
-      <div>
-        <button type="submit" className="btn-solid" disabled={busy}>
-          {busy ? 'creating…' : 'create sale'}
+      </Block>
+
+      <div className="grid gap-12">
+        {items.map((it, i) => {
+          const f = (k: string) => fields[`items.${i}.${k}`]
+          const needsTerms = it.license_type === 'custom' || it.license_type === 'sync'
+          return (
+            <Block
+              key={it.key}
+              label={`beat ${pad2(i + 1)}`}
+              aside={
+                items.length > 1 ? (
+                  <button type="button" className="sale-x" disabled={!!busy} onClick={() => setItems((l) => l.filter((x) => x.key !== it.key))} aria-label={`remove beat ${i + 1}`}>
+                    remove
+                  </button>
+                ) : undefined
+              }
+            >
+              <div className="grid gap-6" data-beat={i + 1}>
+                <div className="grid gap-6 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)]">
+                  <Field label="title" value={it.beat_title} onChange={(x) => setItem(it.key, { beat_title: x })} problem={f('beat_title')} />
+                  <Field label="beatstars id" value={it.beat_ref} onChange={(x) => setItem(it.key, { beat_ref: x })} problem={f('beat_ref')} placeholder="optional" />
+                  <Select label="license" value={it.license_type} options={LICENSES} onChange={(x) => setItem(it.key, { license_type: x })} />
+                </div>
+                <div className="grid gap-x-4 gap-y-1 sm:grid-cols-3">
+                  {SLOTS.map((s) => (
+                    <Slot
+                      key={s.slot}
+                      label={s.label}
+                      optional={s.optional}
+                      accept={s.accept}
+                      exts={s.exts}
+                      name={it.files[s.slot]?.name}
+                      meta={it.files[s.slot] ? mb(it.files[s.slot]!.size) : undefined}
+                      progress={prog[`${it.key}:${s.slot}`] ?? null}
+                      disabled={!!busy && busy !== 'uploading…'}
+                      onFile={(file) => setItem(it.key, { files: { ...it.files, [s.slot]: file } })}
+                      onClear={() => setItem(it.key, { files: { ...it.files, [s.slot]: undefined } })}
+                    />
+                  ))}
+                </div>
+                {needsTerms || it.terms ? (
+                  <Field label={needsTerms ? 'custom terms' : 'custom terms (optional)'} textarea rows={4} value={it.custom_terms} onChange={(x) => setItem(it.key, { custom_terms: x })} problem={f('custom_terms')} />
+                ) : (
+                  <button type="button" className="sale-link justify-self-start" onClick={() => setItem(it.key, { terms: true })}>
+                    + custom terms
+                  </button>
+                )}
+              </div>
+            </Block>
+          )
+        })}
+        {fields.items && <Problem>{fields.items}</Problem>}
+        {items.length < 10 && (
+          <button type="button" className="btn-line admin-mini justify-self-start" disabled={!!busy} onClick={() => setItems((l) => [...l, blankItem()])}>
+            + add beat
+          </button>
+        )}
+      </div>
+
+      <Block label="payment">
+        <div className="grid gap-6 sm:grid-cols-3">
+          <Select label="method" value={v.payment_method} options={METHODS} onChange={set('payment_method')} />
+          <Field label={items.length > 1 ? 'order total (usd)' : 'amount (usd)'} inputMode="decimal" value={v.amount} onChange={set('amount')} problem={fields.amount} placeholder="50" />
+          {other && <Field label="paid as" value={v.payment_label} onChange={(x) => set('payment_label')(x.slice(0, LABEL_MAX))} problem={fields.payment_label} placeholder="service" />}
+        </div>
+      </Block>
+
+      <Block label="notes">
+        <Field label="private" textarea rows={3} value={v.notes} onChange={set('notes')} problem={fields.notes} />
+      </Block>
+
+      <div className="flex flex-wrap items-center gap-4 border-t border-line pt-8">
+        <button type="submit" className="btn-solid" disabled={!!busy}>
+          {busy || 'create sale'}
         </button>
-        <Hint>next: upload the files, then send the payment link or record the payment.</Hint>
+        {err && <span className="t-small text-bone lowercase">{err}</span>}
       </div>
     </form>
   )
@@ -270,18 +476,94 @@ function LinkBox({ label, url, message }: { label: string; url: string; message:
               .catch(() => undefined)
           }
         >
-          {copied ? 'copied' : 'copy link'}
+          {copied ? 'copied' : 'copy'}
         </button>
         {canShare && (
           <button type="button" className="btn-line admin-mini" onClick={() => share(message, url)}>
-            share…
+            share
           </button>
         )}
         <a className="btn-line admin-mini" href={`sms:?&body=${encodeURIComponent(body)}`}>
-          text it (imessage)
+          imessage
         </a>
       </div>
-      <Hint>message: {body}</Hint>
+    </div>
+  )
+}
+
+function BeatFiles({ saleId, item, editable, canUpload, fail, done }: { saleId: string; item: SaleItem; editable: boolean; canUpload: boolean; fail: Fail; done: () => void }) {
+  const [prog, setProg] = useState<Partial<Record<SlotName, { name: string; p: number }>>>({})
+  const [err, setErr] = useState('')
+  const ready = item.files.filter((f) => f.status === 'ready')
+  const loose = item.files.filter((f) => !f.slot || f.status !== 'ready')
+  const inSlot = (s: SlotName) => ready.filter((f) => f.slot === s).at(-1)
+
+  const upload = async (slot: SlotName, file: File) => {
+    setErr('')
+    setProg((o) => ({ ...o, [slot]: { name: file.name, p: 0 } }))
+    try {
+      await salesApi.upload(saleId, file, (p) => setProg((o) => ({ ...o, [slot]: { name: file.name, p } })), { item_id: item.id, slot })
+    } catch (e) {
+      fail(e, (m) => setErr(`${file.name}: ${m}`))
+    }
+    setProg((o) => ({ ...o, [slot]: undefined }))
+    done()
+  }
+  const remove = async (f: SaleFile) => {
+    if (!window.confirm(`remove ${f.filename}?`)) return
+    try {
+      await salesApi.deleteFile(saleId, f.id)
+      done()
+    } catch (e) {
+      fail(e, setErr)
+    }
+  }
+
+  return (
+    <div className="grid gap-3">
+      <div className="grid gap-x-4 gap-y-1 sm:grid-cols-3">
+        {SLOTS.map((s) => {
+          const f = inSlot(s.slot)
+          const p = prog[s.slot]
+          return (
+            <Slot
+              key={s.slot}
+              label={s.label}
+              optional={s.optional}
+              accept={s.accept}
+              exts={s.exts}
+              name={p?.name ?? f?.filename}
+              meta={f ? `${mb(f.size)}${f.downloads ? ` · ${f.downloads}× downloaded` : ''}` : undefined}
+              progress={p ? p.p : null}
+              disabled={!canUpload}
+              onFile={(file) => upload(s.slot, file)}
+              onClear={f && editable ? () => remove(f) : undefined}
+            />
+          )
+        })}
+      </div>
+      {loose.length > 0 && (
+        <ul className="border-t border-line">
+          {loose.map((f) => (
+            <li key={f.id} className="flex items-center justify-between gap-3 border-b border-line py-3">
+              <span className="min-w-0">
+                <span className="t-small block truncate text-bone">{f.filename}</span>
+                <span className="t-small text-dim">
+                  {f.kind} · {mb(f.size)}
+                  {f.status === 'uploading' ? ' · unfinished' : ''}
+                  {f.downloads ? ` · ${f.downloads}× downloaded` : ''}
+                </span>
+              </span>
+              {(editable || f.status === 'uploading') && (
+                <button type="button" className="sale-x" onClick={() => remove(f)} aria-label={`remove ${f.filename}`}>
+                  remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <Problem>{err}</Problem>}
     </div>
   )
 }
@@ -291,8 +573,6 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const [err, setErr] = useState('')
   const [note, setNote] = useState<string[]>(flash ?? [])
   const [busy, setBusy] = useState('')
-  const [method, setMethod] = useState('')
-  const [ref, setRef] = useState('')
   const [notes, setNotes] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
 
@@ -311,9 +591,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
     try {
       const x = await run()
       setD(x)
-      const msgs: string[] = []
-      if (x.email) msgs.push(x.email.sent ? `email sent to ${x.sale.customer_email}.` : `email not sent: ${x.email.error}`)
-      setNote(msgs)
+      setNote(x.email ? [x.email.sent ? `emailed ${x.sale.customer_email}.` : `email not sent: ${x.email.error}`] : [])
     } catch (e) {
       fail(e, setErr)
     } finally {
@@ -321,180 +599,160 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
     }
   }
 
-  if (!d) return err ? <Problem>{err}</Problem> : <p className="text-mute lowercase">loading sale…</p>
-  const { sale, files, config } = d
-  const ready = files.filter((f) => f.status === 'ready')
-  const manual = method || (sale.payment_method === 'stripe' ? 'zelle' : sale.payment_method)
+  if (!d) return err ? <Problem>{err}</Problem> : <p className="text-mute lowercase">loading…</p>
+  const { sale, items, config } = d
   const first = firstName(sale.customer_name)
   const open = sale.status === 'draft' || sale.status === 'awaiting_payment'
+  const allReady = items.every((it) => it.files.some((f) => f.status === 'ready'))
+  const what = items.length > 1 ? `${items.length} beats` : `“${items[0]?.beat_title ?? sale.beat_title}”`
+  const paidWith = sale.payment_method === 'free' ? 'free' : `${sale.amount} · ${sale.method_label.toLowerCase()}`
 
   return (
-    <div className="grid gap-8">
-      <Setup config={config} />
+    <div className="grid gap-12">
       <div>
+        <Setup config={config} />
         <p className="t-label">
-          {sale.order} · {STATUS[sale.status] ?? sale.status}
-          {sale.access === 'revoked' ? ' · access revoked' : ''}
+          {sale.order} · {sale.access === 'revoked' ? 'access revoked' : (STATUS[sale.status] ?? sale.status)}
         </p>
-        <p className="t-title mt-3">
-          {sale.customer_name} · “{sale.beat_title}”
+        <p className="sale-title mt-3">{sale.customer_name}</p>
+        <p className="mt-2 text-mute">
+          {paidWith}
+          {sale.payment_ref ? ` · ref ${sale.payment_ref}` : ''}
         </p>
-        <p className="t-small mt-1 text-mute">
-          {sale.license_name.toLowerCase()} license (v{sale.license_version}) · {sale.amount} · {sale.method_label.toLowerCase()}
-          {sale.payment_ref ? ` · ref ${sale.payment_ref}` : ''} · created {when(sale.created_at)}
+        <p className="t-small mt-1 text-dim">
+          <span className="break-all">{sale.customer_email}</span> · created {when(sale.created_at)}
           {sale.paid_at ? ` · paid ${when(sale.paid_at)}` : ''}
         </p>
       </div>
 
-      {[...sale.warnings, ...note].map((w) => (
-        <Problem key={w}>{w}</Problem>
-      ))}
-      {err && <Problem>{err}</Problem>}
-
-      <Group title="files" hint="mp3, wav, zip (stems), jpg or png. up to 2 gb each. stored privately: only the customer's link can download them, and only after payment.">
-        {files.length > 0 && (
-          <ul className="border-t border-line">
-            {files.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line py-3">
-                <span className="min-w-0">
-                  <span className="block break-all text-bone">{f.filename}</span>
-                  <span className="t-small text-dim">
-                    {f.kind} · {mb(f.size)}
-                    {f.status === 'uploading' ? ' · unfinished upload' : ''}
-                    {f.downloads ? ` · downloaded ${f.downloads}×` : ''}
-                  </span>
-                </span>
-                {(open || f.status === 'uploading') && (
-                  <button
-                    type="button"
-                    className="btn-line admin-mini"
-                    aria-label={`remove ${f.filename}`}
-                    disabled={!!busy}
-                    onClick={async () => {
-                      if (!window.confirm(`remove ${f.filename}?`)) return
-                      try {
-                        await salesApi.deleteFile(sale.id, f.id)
-                        load()
-                      } catch (e) {
-                        fail(e, setErr)
-                      }
-                    }}
-                  >
-                    remove
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {(open || sale.status === 'paid') && config.bucket && <Uploader saleId={sale.id} fail={fail} done={load} />}
-        {sale.status === 'paid' && <Hint>files added after delivery show up on the customer's page right away. resend the email to let them know.</Hint>}
-      </Group>
+      {(sale.warnings.length > 0 || note.length > 0 || err) && (
+        <div className="grid gap-1">
+          {[...sale.warnings, ...note].map((w) => (
+            <Problem key={w}>{w}</Problem>
+          ))}
+          {err && <Problem>{err}</Problem>}
+        </div>
+      )}
 
       {sale.status === 'draft' && (
-        <Group title="get paid">
+        <Block label="get paid">
           {sale.payment_method === 'stripe' ? (
-            <div className="grid gap-3">
-              <button type="button" className="btn-solid justify-self-start" disabled={!!busy || !ready.length} onClick={() => act('stripe', () => salesApi.action(sale.id, 'stripe-link'))}>
-                {busy === 'stripe' ? 'making link…' : `create stripe payment link · ${sale.amount}`}
-              </button>
-              <Hint>{ready.length ? 'one-time link. the files unlock and email themselves the moment stripe confirms the payment.' : 'upload the files first.'}</Hint>
-            </div>
+            <button type="button" className="btn-solid" disabled={!!busy || !allReady} onClick={() => act('stripe', () => salesApi.action(sale.id, 'stripe-link'))}>
+              {busy === 'stripe' ? 'making link…' : `stripe link · ${sale.amount}`}
+            </button>
           ) : (
-            <RecordPayment sale={sale} manual={manual} setMethod={setMethod} refValue={ref} setRef={setRef} busy={busy} ready={ready.length} act={act} />
+            <RecordPayment sale={sale} busy={busy} ready={allReady} act={act} />
           )}
-        </Group>
+          {!allReady && (
+            <div className="mt-3">
+              <Note>add files to every beat first.</Note>
+            </div>
+          )}
+        </Block>
       )}
 
       {sale.status === 'awaiting_payment' && (
-        <Group title="waiting for payment" hint="the files stay locked until stripe confirms the payment. opening the link or its success page does not unlock anything.">
-          {sale.payment_url && <LinkBox label="stripe payment link" url={sale.payment_url} message={`hey ${first}, here's the payment link for “${sale.beat_title}” (${sale.license_name.toLowerCase()}, ${sale.amount}). once it goes through, your files hit your email:`} />}
-          <details className="panel p-4">
-            <summary className="t-label cursor-pointer">paid another way instead?</summary>
-            <div className="mt-4">
-              <RecordPayment sale={sale} manual={manual} setMethod={setMethod} refValue={ref} setRef={setRef} busy={busy} ready={ready.length} act={act} note="the stripe link is switched off first, so they can't pay twice." />
-            </div>
-          </details>
-        </Group>
+        <Block label="waiting for payment">
+          <div className="grid gap-8">
+            {sale.payment_url && (
+              <LinkBox label="payment link" url={sale.payment_url} message={`hey ${first}, here's the payment link for ${what} (${sale.amount}). once it clears, your files hit your email:`} />
+            )}
+            <details className="sale-more">
+              <summary>paid another way</summary>
+              <div className="mt-5">
+                <RecordPayment sale={sale} busy={busy} ready={allReady} act={act} />
+              </div>
+            </details>
+          </div>
+        </Block>
       )}
 
       {sale.status === 'paid' && (
-        <Group title="delivery">
-          {sale.download_url ? (
-            <LinkBox label="customer download link" url={sale.download_url} message={`hey ${first}, your files for “${sale.beat_title}” are ready:`} />
-          ) : (
-            <Hint>{sale.access === 'revoked' ? 'access is revoked. make a new link to open it again.' : 'no working link yet. make a new link.'}</Hint>
-          )}
-          <p className="t-small text-mute">
-            {sale.email_count ? `emailed ${sale.email_count}× · last ${when(sale.email_sent_at)}` : 'not emailed yet'}
-            {sale.email_error ? ` · last error: ${sale.email_error}` : ''}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-line admin-mini" disabled={!!busy || sale.access !== 'open'} onClick={() => act('resend', () => salesApi.action(sale.id, 'resend'))}>
-              {busy === 'resend' ? 'sending…' : 'resend email'}
-            </button>
-            <button
-              type="button"
-              className="btn-line admin-mini"
-              disabled={!!busy}
-              onClick={() => act('new-link', () => salesApi.action(sale.id, 'new-link'), 'make a new link? the current link stops working right away.')}
-            >
-              new link
-            </button>
-            <button
-              type="button"
-              className="btn-line admin-mini"
-              disabled={!!busy || sale.access !== 'open'}
-              onClick={() => act('revoke', () => salesApi.action(sale.id, 'revoke'), 'revoke access? the customer can no longer download anything until you make a new link.')}
-            >
-              revoke access
-            </button>
+        <Block label="delivery" aside={<span className="t-small text-dim">{sale.email_count ? `emailed ${sale.email_count}× · ${when(sale.email_sent_at)}` : 'not emailed'}</span>}>
+          <div className="grid gap-5">
+            {sale.download_url ? <LinkBox label="download link" url={sale.download_url} message={`hey ${first}, your files for ${what} are ready:`} /> : <Note>{sale.access === 'revoked' ? 'access revoked.' : 'no working link.'}</Note>}
+            {sale.email_error && <Problem>last email error: {sale.email_error}</Problem>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-line admin-mini" disabled={!!busy || sale.access !== 'open'} onClick={() => act('resend', () => salesApi.action(sale.id, 'resend'))}>
+                {busy === 'resend' ? 'sending…' : 'resend email'}
+              </button>
+              <button type="button" className="btn-line admin-mini" disabled={!!busy} onClick={() => act('new-link', () => salesApi.action(sale.id, 'new-link'), 'make a new link? the current one stops working.')}>
+                new link
+              </button>
+              <button
+                type="button"
+                className="btn-line admin-mini"
+                disabled={!!busy || sale.access !== 'open'}
+                onClick={() => act('revoke', () => salesApi.action(sale.id, 'revoke'), 'revoke access? downloads stop until you make a new link.')}
+              >
+                revoke
+              </button>
+            </div>
           </div>
-          {sale.license_type === 'exclusive' && <Hint>exclusive: take this beat down from beatstars if you haven't.</Hint>}
-        </Group>
+        </Block>
       )}
 
-      <Group title="customer and notes">
-        <Pair>
-          <Field label="customer email" type="email" inputMode="email" value={email ?? sale.customer_email} onChange={setEmail} hint="fix a typo, then resend." />
-          <Field label="private notes" textarea rows={3} value={notes ?? sale.notes} onChange={setNotes} />
-        </Pair>
-        <button
-          type="button"
-          className="btn-line admin-mini justify-self-start"
-          disabled={!!busy || (email === null && notes === null)}
-          onClick={() =>
-            act('save', async () => {
-              const x = await salesApi.patch(sale.id, { ...(email !== null ? { customer_email: email } : {}), ...(notes !== null ? { notes } : {}) })
-              setEmail(null)
-              setNotes(null)
-              return x
-            })
+      {items.map((it, i) => (
+        <Block
+          key={it.id}
+          label={items.length > 1 ? `beat ${pad2(i + 1)}` : 'beat'}
+          aside={
+            <span className="t-small text-dim">
+              {it.license_name.toLowerCase()} · v{it.license_version}
+            </span>
           }
         >
-          {busy === 'save' ? 'saving…' : 'save'}
-        </button>
-      </Group>
-
-      <Group title="license" hint="the copy saved with this sale. this exact text is what the customer gets.">
-        <details className="panel p-4">
-          <summary className="t-label cursor-pointer">
-            {sale.license_name.toLowerCase()} · v{sale.license_version}
-          </summary>
-          <pre className="t-small mt-4 font-sans break-words whitespace-pre-wrap text-bone">{sale.license_terms}</pre>
-        </details>
-        {sale.custom_terms.trim() && (
-          <div>
-            <p className={labelClass}>custom terms</p>
-            <pre className="t-small mt-2 font-sans break-words whitespace-pre-wrap text-bone">{sale.custom_terms}</pre>
+          <p className="sale-beat">{it.beat_title}</p>
+          {it.beat_ref && <p className="t-small mt-1 text-dim">beatstars {it.beat_ref}</p>}
+          <div className="mt-6">
+            <BeatFiles saleId={sale.id} item={it} editable={open} canUpload={config.bucket && (open || sale.status === 'paid')} fail={fail} done={load} />
           </div>
-        )}
-      </Group>
+          <details className="sale-more mt-4">
+            <summary>license text</summary>
+            <pre className="t-small mt-4 font-sans break-words whitespace-pre-wrap text-mute">{it.license_terms}</pre>
+            {it.custom_terms.trim() && (
+              <>
+                <p className="t-label mt-6">custom terms</p>
+                <pre className="t-small mt-2 font-sans break-words whitespace-pre-wrap text-mute">{it.custom_terms}</pre>
+              </>
+            )}
+          </details>
+          {sale.status === 'paid' && it.license_type === 'exclusive' && (
+            <div className="mt-3">
+              <Note>exclusive: take it down from beatstars.</Note>
+            </div>
+          )}
+        </Block>
+      ))}
 
-      <Group title="timeline">
+      <Block label="customer">
+        <div className="grid gap-5">
+          <Pair>
+            <Field label="email" type="email" inputMode="email" value={email ?? sale.customer_email} onChange={setEmail} />
+            <Field label="private notes" textarea rows={2} value={notes ?? sale.notes} onChange={setNotes} />
+          </Pair>
+          <button
+            type="button"
+            className="btn-line admin-mini justify-self-start"
+            disabled={!!busy || (email === null && notes === null)}
+            onClick={() =>
+              act('save', async () => {
+                const x = await salesApi.patch(sale.id, { ...(email !== null ? { customer_email: email } : {}), ...(notes !== null ? { notes } : {}) })
+                setEmail(null)
+                setNotes(null)
+                return x
+              })
+            }
+          >
+            {busy === 'save' ? 'saving…' : 'save'}
+          </button>
+        </div>
+      </Block>
+
+      <Block label="timeline">
         <ol className="grid gap-2">
           {d.events.map((e, i) => (
-            <li key={i} className="t-small grid gap-x-4 sm:grid-cols-[11rem_1fr]">
+            <li key={i} className="t-small grid gap-x-6 sm:grid-cols-[10rem_1fr]">
               <span className="text-dim tabular-nums">{when(e.at)}</span>
               <span className="text-mute">
                 {e.type.replace(/_/g, ' ')}
@@ -503,22 +761,22 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
             </li>
           ))}
         </ol>
-      </Group>
+      </Block>
 
       {sale.status !== 'cancelled' && sale.status !== 'refunded' && (
         <div className="border-t border-line pt-6">
           <button
             type="button"
-            className="btn-line admin-mini"
+            className="sale-x"
             disabled={!!busy}
             onClick={() =>
               act(
                 'cancel',
                 () => salesApi.action(sale.id, 'cancel'),
                 sale.status === 'paid'
-                  ? 'cancel this paid sale? downloads stop right away. this does not refund anyone: refund stripe payments in stripe, manual ones yourself.'
+                  ? 'cancel this paid sale? downloads stop now. nobody is refunded: do that in stripe or yourself.'
                   : sale.status === 'awaiting_payment'
-                    ? 'cancel this sale? the stripe link is switched off first.'
+                    ? 'cancel? the stripe link is switched off first.'
                     : 'cancel this draft?',
               )
             }
@@ -531,89 +789,40 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   )
 }
 
-function RecordPayment({
-  sale,
-  manual,
-  setMethod,
-  refValue,
-  setRef,
-  busy,
-  ready,
-  act,
-  note,
-}: {
-  sale: SaleDetail['sale']
-  manual: string
-  setMethod: (v: string) => void
-  refValue: string
-  setRef: (v: string) => void
-  busy: string
-  ready: number
-  act: (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void>
-  note?: string
-}) {
+function RecordPayment({ sale, busy, ready, act }: { sale: SaleDetail['sale']; busy: string; ready: boolean; act: (label: string, run: () => Promise<SaleDetail>, confirm?: string) => Promise<void> }) {
   const free = sale.amount_cents === 0
-  const options = free ? [{ value: 'free', label: 'free' }] : METHODS.filter((m) => m.value !== 'stripe' && m.value !== 'free').map((m) => ({ value: m.value, label: m.label.replace(' (already paid)', '') }))
-  const method = free ? 'free' : manual === 'free' ? 'zelle' : manual
+  const options = METHODS.filter((m) => m.value !== 'stripe' && m.value !== 'free')
+  const [method, setMethod] = useState(free ? 'free' : sale.payment_method === 'stripe' || sale.payment_method === 'free' ? 'zelle' : sale.payment_method)
+  const [label, setLabel] = useState(sale.payment_label ?? '')
+  const [ref, setRef] = useState('')
+  const [problem, setProblem] = useState('')
+  const other = method === 'other'
+  const named = other ? label.trim() || 'other' : (options.find((o) => o.value === method)?.label ?? method)
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-6">
       {!free && (
-        <Pair>
+        <div className="grid gap-6 sm:grid-cols-3">
           <Select label="paid with" value={method} options={options} onChange={setMethod} />
-          <Field label="payment reference (optional)" value={refValue} onChange={setRef} hint="e.g. the zelle or venmo confirmation." />
-        </Pair>
+          {other && <Field label="paid as" value={label} onChange={(x) => setLabel(x.slice(0, LABEL_MAX))} problem={problem} placeholder="service" />}
+          <Field label="reference" value={ref} onChange={setRef} placeholder="optional" />
+        </div>
       )}
       <button
         type="button"
         className="btn-solid justify-self-start"
         disabled={!!busy || !ready}
-        onClick={() =>
-          act('pay', () => salesApi.action(sale.id, 'record-payment', { method, payment_ref: refValue }), free ? undefined : `confirm you received ${sale.amount} by ${method.replace('_', ' ')}? the files are released right away.`)
-        }
+        onClick={() => {
+          if (other && !label.trim()) return setProblem('name the payment.')
+          setProblem('')
+          act(
+            'pay',
+            () => salesApi.action(sale.id, 'record-payment', { method, payment_ref: ref, ...(other ? { payment_label: label.trim() } : {}) }),
+            free ? undefined : `got ${sale.amount} by ${named.toLowerCase()}? the files go out now.`,
+          )
+        }}
       >
-        {busy === 'pay' ? 'sending…' : free ? 'send free files' : `mark paid · ${sale.amount} · send files`}
+        {busy === 'pay' ? 'sending…' : free ? 'send files' : 'paid · send files'}
       </button>
-      <Hint>{ready ? (note ?? 'releases the files and emails the receipt, link and license.') : 'upload the files first.'}</Hint>
-    </div>
-  )
-}
-
-function Uploader({ saleId, fail, done }: { saleId: string; fail: Fail; done: () => void }) {
-  const id = useId()
-  const [prog, setProg] = useState<{ name: string; p: number } | null>(null)
-  const [err, setErr] = useState('')
-  const onFiles = async (input: HTMLInputElement) => {
-    const list = [...(input.files ?? [])]
-    input.value = ''
-    setErr('')
-    for (const f of list) {
-      setProg({ name: f.name, p: 0 })
-      try {
-        await salesApi.upload(saleId, f, (p) => setProg({ name: f.name, p }))
-      } catch (e) {
-        fail(e, (m) => setErr(`${f.name}: ${m}`))
-      }
-    }
-    setProg(null)
-    done()
-  }
-  return (
-    <div>
-      <label htmlFor={id} className={`btn-line cursor-pointer ${prog ? 'pointer-events-none opacity-50' : ''}`}>
-        {prog ? 'uploading…' : 'add files'}
-      </label>
-      <input id={id} type="file" multiple accept=".mp3,.wav,.zip,.jpg,.jpeg,.png,audio/mpeg,audio/wav,application/zip,image/jpeg,image/png" className="sr-only" disabled={!!prog} onChange={(e) => onFiles(e.currentTarget)} />
-      {prog && (
-        <div className="mt-3" role="status" aria-live="polite">
-          <p className="t-small truncate text-mute">
-            {prog.name} · {Math.round(prog.p * 100)}%
-          </p>
-          <div className="mt-2 h-1 w-full max-w-sm bg-line">
-            <div className="h-1 bg-bone" style={{ width: `${Math.round(prog.p * 100)}%` }} />
-          </div>
-        </div>
-      )}
-      {err && <Problem>{err}</Problem>}
     </div>
   )
 }
@@ -629,12 +838,10 @@ function Licenses({ fail }: { fail: Fail }) {
       .then((r) => setList(r.templates))
       .catch((e) => fail(e, setErr))
   }, [fail])
-  if (!list) return err ? <Problem>{err}</Problem> : <p className="text-mute lowercase">loading licenses…</p>
+  if (!list) return err ? <Problem>{err}</Problem> : <p className="text-mute lowercase">loading…</p>
   return (
-    <div className="grid gap-8">
-      <Hint>
-        koast's own license wording, from the tiers on the site. placeholders: {'{{customer}} {{beat}} {{date}} {{amount}} {{order}}'}. saving makes a new version: past sales keep the exact text they were sold with. have a music lawyer read these before relying on them.
-      </Hint>
+    <div className="grid gap-12">
+      <Note>placeholders: {'{{customer}} {{beat}} {{date}} {{amount}} {{order}}'}. past sales keep their copy.</Note>
       {list.map((t) => (
         <LicenseEditor key={t.type} t={t} fail={fail} saved={setList} />
       ))}
@@ -649,32 +856,42 @@ function LicenseEditor({ t, fail, saved }: { t: LicenseTemplate; fail: Fail; sav
   const [busy, setBusy] = useState(false)
   const dirty = name !== t.name || body !== t.body
   return (
-    <Group title={t.type} hint={`v${t.version}${t.builtIn ? ' · built-in default' : ` · saved ${when(t.updated_at)}`}`}>
-      <Field label="name" value={name} onChange={setName} />
-      <Field label="license text" textarea rows={14} value={body} onChange={setBody} />
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className="btn-line admin-mini"
-          disabled={!dirty || busy}
-          onClick={async () => {
-            setBusy(true)
-            setMsg('')
-            try {
-              const r = await salesApi.saveLicense(t.type, name, body)
-              saved(r.templates)
-              setMsg('saved. new sales use this version.')
-            } catch (e) {
-              fail(e, setMsg)
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          {busy ? 'saving…' : `save ${t.type}`}
-        </button>
-        {msg && <span className="t-small text-mute lowercase">{msg}</span>}
+    <Block
+      label={t.type}
+      aside={
+        <span className="t-small text-dim">
+          v{t.version}
+          {t.builtIn ? ' · default' : ` · ${when(t.updated_at)}`}
+        </span>
+      }
+    >
+      <div className="grid gap-5">
+        <Field label="name" value={name} onChange={setName} />
+        <Field label="text" textarea rows={12} value={body} onChange={setBody} />
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="btn-line admin-mini"
+            disabled={!dirty || busy}
+            onClick={async () => {
+              setBusy(true)
+              setMsg('')
+              try {
+                const r = await salesApi.saveLicense(t.type, name, body)
+                saved(r.templates)
+                setMsg('saved.')
+              } catch (e) {
+                fail(e, setMsg)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'saving…' : 'save'}
+          </button>
+          {msg && <span className="t-small text-mute lowercase">{msg}</span>}
+        </div>
       </div>
-    </Group>
+    </Block>
   )
 }
