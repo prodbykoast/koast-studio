@@ -60,11 +60,11 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   comes from size and weight only. (The download page keeps the site cream.) The button keeps its dark label on white. Inter Tight.
   Top to bottom, same order in the HTML and the plain text:
   1. the Koast logo (opaque `email-logo.png`);
-  2. **"Order confirmed."**, the date, and one line ("thanks ann. your files are ready to download." / no files at all:
+  2. **"ORDER CONFIRMED."** (headers are all caps), the date in lowercase ("december 6, 2026"), and one line ("thanks ann. your files are ready to download." / no files at all:
      "thanks ann. everything for your order is on your download page."). The buyer's first name is shown lowercase (display
      only; the stored name is unchanged). **No order number in the email** (not in the body, preheader or text version);
      it stays on the sale, the download page and the license files;
-  3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail text lock), "Beat", the title, what it
+  3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend wrappers), "Beat", the title, what it
      carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and its price
      line: on a **$0 receipt** (free, an explicit $0, a $0 + Other label, or no amount) a beat with a **value price** shows
      it crossed out, then "$0 / trade" (~~$250.00~~ $0 / trade; plain text: `$250.00 value, $0 / trade`). On a paid
@@ -75,9 +75,10 @@ receipt and the license by email. Separate from the rest of the site: its own ad
      999px radius are on the link itself; the cell and table around it are the card's black, so there is no white or grey
      cell behind the pill (the old 1px white "ring" cell showed as a grey box in Gmail). Outlook desktop gets a VML
      `v:roundrect` (`[if mso]`) to the same link; everything else gets the link (`[if !mso]`);
-  5. "Payment": only the fields the sale has. Priced: Subtotal, Paid with (method or Other label), **Total paid** (one order
-     amount, so subtotal = total; there is no discount or tax data). Free: "Total: Free". $0 + Other label or no amount:
-     "Paid with: <label / method>" alone (no $0). An explicit $0 keeps "$0.00";
+  5. "Payment": only the fields the sale has, labels lowercase. Priced: subtotal, paid with (method or Other label),
+     **total paid** (one order amount, so subtotal = total; there is no discount or tax data). Free: "total: free". $0 +
+     Other label or no amount: "paid with: <label / method>" alone (no $0). Method names and Other labels keep their own
+     casing. An explicit $0 keeps "$0.00";
   6. "Need help?" "reply to this email and we'll sort it out." (the reply-to route; the address is never shown);
   7. footer: the Koast logo, the landing page's social icons, "koast · koast.studio".
   Mobile (<=480px): tighter page and card padding, heading 30px. Previews: `docs/previews/email/*-600.png` / `*-375.png` / `*.txt` (`trade-*` shows a value price).
@@ -140,25 +141,30 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
   every black ground (inverters leave background images alone), and a logo with its black background baked in
   (`public/assets/email-logo.png`, opaque).
-- **White text in Gmail** (`TEXT_WHITE_CSS`): Gmail inverts inline colours (cream `#efe7d6` came out navy, white goes
-  dark), so a plain white colour is not enough. Every heading and line sits in a `<div class="tc">`; a Gmail-only rule
-  (`u + .body .tc`) paints the text with a white `linear-gradient` clipped to the glyphs (`background-clip:text`,
-  transparent fill). Gmail recolours colours, not images, so the white survives. The rule also sets
-  `color:#ffffff!important` and white strike/underline colours. Fallbacks: clients without the rule (Outlook, Apple Mail,
-  anything that drops `<style>`) show the inline white on the black card; the transparent fill and the clip only exist
-  together inside that one rule, never inline, so text can't go invisible. Known gap: a Gmail client that strips the whole
-  `<style>` block (Gmail app with a non-Google account) only has the inline white and may still invert it; nothing
-  CSS-based can run there.
+- **White text in Gmail: dk / gs / gd blend wrappers** (`GMAIL_BLEND_CSS`). Every block of text is wrapped
+  `<div class="dk"><div class="gs"><div class="gd">…</div></div></div>`. The surfaces are painted: `.dk` inline
+  (`background-color:#000000` + a black `linear-gradient`, `color:#ffffff`, all `!important`); `.gs` and `.gd` in the
+  stylesheet, Gmail only (`u + .body .gs{background:#000000;mix-blend-mode:screen}`,
+  `u + .body .gd{background:#000000;mix-blend-mode:difference}`). With no recoloring both layers are black and change
+  nothing. When Gmail's dark mode recolors the text and the layers' grounds, difference against the recolored ground
+  undoes the text's flip and screen lays it back on the black: white on black. Other clients never match `u + .body` and
+  show plain white on black. The earlier gradient-clip lock (`background-clip:text`, transparent fill) is gone entirely:
+  it showed outline-only text in real Gmail. **Not verified in real Gmail**: this is the same blend structure the email
+  had when cream text first showed blue in Gmail, so check it on a device. A Gmail client that strips the whole `<style>`
+  block (Gmail app with a non-Google account) only has the inline white.
 - **No frame**: the card has no border (`border:0`), outline or shadow in any client; the only lines left are the
   content dividers (total row, footer). The card is still black on the site's ink-3 page, so a faint tone step shows at
   its edge; that is the background, not a border.
-- **Buttons** stay a white pill with dark text in Gmail: the white fill is also a `linear-gradient` image, and the label is
-  one `<span class="bl">` that the same Gmail-only clip lock paints dark (`BUTTON_TEXT_CSS`, `#060606`). **No highlight**:
-  the old blend spans (`.bm`/`.bdf`/`.bt`, white `multiply` + black `difference` backgrounds) painted a box behind the label
-  and are gone, there are no hover/press styles in the email, and the link sets `-webkit-tap-highlight-color:transparent`.
-  Outlook gets a VML `roundrect` (no stroke).
-- **Checks**: tests render the email under a simulated Gmail inversion (inline colours and bgcolor inverted, images and the
-  style block left alone) and read the pixels: text white, no line on the card edge, button white with a dark label and no box behind it. Previews of that
+- **Buttons** stay a white pill with dark text in Gmail: the white fill is also a `linear-gradient` image, and the
+  **label is an image** (`public/assets/email-btn-download-your-files.png`, drawn by `scripts/make-email-button.mjs`
+  from Inter Tight 600 15px `#060606` on opaque white, 2x file shown at 133x20). Gmail recolors live text, never an
+  image, and nothing sits behind it to paint a box. Alt text is the label, set in the same type and dark ink for clients
+  that block images; same link; padding 14px so the pill stays 48px. **No highlight**: no blend spans in the button, no
+  hover/press styles in the email, `-webkit-tap-highlight-color:transparent` on the link. Outlook gets a VML `roundrect`
+  (no stroke) with its live-text label, unchanged. Rerun the script if the label changes (`BUTTON_LABELS` holds the width).
+- **Checks**: tests render the email under a simulated Gmail dark mode as the blend technique assumes it (flat colours
+  recolored inline, in bgcolor and in the style block; background images and pictures left alone) and read the pixels:
+  text white on black with no box, no line on the card edge, button white with a dark label and no box behind it. Previews of that
   simulation: `docs/previews/email/trade-gmail-sim-600.png` / `-375.png`. It is a simulation, not Gmail itself.
 - **Older sales** (made before `0005`) have no beat rows: they show as one beat, read from the sale itself, and work as before.
   Access, revoke, refund and cancel always apply to the whole order.

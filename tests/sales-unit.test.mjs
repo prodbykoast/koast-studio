@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_TEXT_CSS, TEXT_WHITE_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, GMAIL_BLEND_CSS, BUTTON_LABELS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -98,7 +98,7 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.match(css, /--font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif/)
 
   const html = lib.emailButton('https://koast.studio/d/abc', 'download')
-  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)"><span class="bl">download<\/span><\/a>/)?.[1]
+  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)">download<\/a>/)?.[1]
   assert.ok(a, html)
   const style = Object.fromEntries(a.split(';').filter(Boolean).map((d) => d.split(/:(.*)/s).slice(0, 2).map((x) => x.trim())))
   assert.equal(style['background-color'], '#ffffff !important')
@@ -289,20 +289,25 @@ test('download page: each license is a collapsed summary with licensor/licensee,
   assert.ok(!LABEL.test(visible), 'no version label on the page')
 })
 
-test('email button reads "Download your files", full width, and carries the Gmail dark-mode lock (gradient fill, clipped dark label, no highlight)', () => {
+test('email button reads "Download your files", full width, and carries the Gmail dark-mode lock (gradient fill, label as an image, no highlight)', () => {
   const item = realItem('lease')
   const mail = lib.deliveryEmail({ sale: realSale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 } })
   const main = mail.html.match(/<a class="btn" href="https:\/\/x\/d\/T" style="([^"]+)">([\s\S]*?)<\/a>/)
   assert.ok(main, 'main button')
   assert.ok(main[1].includes('background-image:linear-gradient(#ffffff,#ffffff) !important'), 'gradient-locked white')
   assert.ok(main[1].startsWith('display:block;text-align:center;') && main[1].includes('text-transform:none;'), 'full width, the label as written')
-  assert.equal(main[2], '<span class="bl">Download your files</span>')
+  // the label is an image: dark on opaque white, retina (2x file, 1x box), alt = the label in the same type and ink
+  assert.equal(main[2], `<img src="https://x/assets/email-btn-download-your-files.png" width="133" height="20" alt="Download your files" style="display:block;margin:0 auto;width:133px;height:20px;border:0;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:20px;color:#060606 !important;">`)
+  assert.ok(main[1].includes('padding:14px 24px;'), '14 + 20 + 14 = 48px tall')
+  assert.deepEqual(lib.BUTTON_LABELS['Download your files'], { file: 'email-btn-download-your-files.png', w: 133 })
+  const png = readFileSync(join(ROOT, 'public', 'assets', 'email-btn-download-your-files.png'))
+  assert.equal(png.readUInt32BE(16), 266, '2x width')
+  assert.equal(png.readUInt32BE(20), 40, '2x height')
+  assert.ok(!/class="bl"|\.bl\{|background-clip|text-fill-color/.test(mail.html), 'no live-text label lock')
   assert.equal((mail.html.match(/<a class="btn"/g) ?? []).length, 1, 'the only button')
-  assert.equal(lib.BUTTON_TEXT_CSS, 'u + .body .bl{color:#060606!important;background-image:linear-gradient(#060606,#060606)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}')
-  // the highlight is gone: no blend layers, no span backgrounds behind the label, no hover/active/focus effects
-  assert.ok(!/mix-blend-mode|class="b(m|df|t)"|\.b(m|df|t)\{/.test(mail.html), 'no blend highlight spans')
+  // the highlight is gone: no blend spans in the button, no span backgrounds behind the label, no hover/active/focus effects
+  assert.ok(!/class="b(m|df|t)"|\.b(m|df|t)\{/.test(mail.html) && !/<a class="btn"[^>]*>[\s\S]*?(mix-blend|<span)[\s\S]*?<\/a>/.test(mail.html), 'no blend highlight spans')
   assert.ok(!/\.btn:(hover|active|focus)|a:hover/.test(mail.html), 'no hover / press highlight')
-  assert.ok(mail.html.includes(lib.BUTTON_TEXT_CSS))
   assert.ok(mail.text.includes('\nDownload your files: https://x/d/T\n'), 'the plain text carries the link')
   // the other pills keep the site's lowercase button style
   assert.match(lib.emailButton('https://x', 'download'), /text-transform:lowercase;/)
@@ -332,7 +337,10 @@ test('email button stays a white pill with dark "download" text under simulated 
   const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 600, height: 900 } })
-    await page.route(/^https?:/, (r) => r.abort()) // fixture addresses only: nothing leaves the machine
+    await page.route(/^https?:/, (r) => { // fixture addresses only: nothing leaves the machine; the label image is served from public/
+      const m = r.request().url().match(/^https:\/\/x\/assets\/(email-btn-[a-z-]+\.png)$/)
+      return m ? r.fulfill({ contentType: 'image/png', body: readFileSync(join(ROOT, 'public', 'assets', m[1])) }) : r.abort()
+    })
     const measure = async (html) => {
       await page.setContent(html)
       return page.evaluate(async () => {
@@ -383,10 +391,9 @@ test('email button stays a white pill with dark "download" text under simulated 
     assert.ok(g.light > 0.6, `mostly white ${JSON.stringify(g)}`)
     assert.ok(g.dark > 0.03, `with dark text on it ${JSON.stringify(g)}`)
     // and the text pixels are the dark ones: no light-on-white (the text would vanish)
-    const fill = await page.evaluate(() => getComputedStyle(document.querySelector('a.btn .bl')).webkitTextFillColor)
-    assert.equal(fill, 'rgba(0, 0, 0, 0)', 'the Gmail-only clip lock applied in the simulation')
-    // no highlight box: the label's own box (where the old blend spans painted) is the pill's white outside the glyphs
-    const lb = await page.evaluate(() => { const r = document.querySelector('a.btn .bl').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
+    assert.ok(await page.evaluate(() => document.querySelector('a.btn img').naturalWidth === 266), 'the label image loaded')
+    // no highlight box: just outside the label image and at its corners, the pill's plain white
+    const lb = await page.evaluate(() => { const r = document.querySelector('a.btn img').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
     const ring = await page.evaluate(async ({ b64, b }) => {
       const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
       const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
@@ -482,15 +489,15 @@ test('email: subject, then logo, order confirmed (date, no order number), lowerc
   const at = (x) => { const i = h.indexOf(x); assert.ok(i >= 0, x); return i }
   const order = [
     'src="https://x/assets/email-logo.png" width="120"',
-    '>Order confirmed.</h1>',
-    '>May 1, 2026</p>',
+    '>ORDER CONFIRMED.</h1>',
+    '>may 1, 2026</p>',
     '>Your order</p>',
     'alt="cover art: Midnight Coastline"',
     '>Midnight Coastline</p>',
     '>WAV + MP3 + Stems</p>',
     'alt="cover art: Harbor Lights"',
     '>Harbor Lights</p>',
-    '>Download your files</span>',
+    'alt="Download your files"',
     '>Payment</p>',
     '>Need help?</p>',
     'reply to this email and we’ll sort it out.',
@@ -500,27 +507,27 @@ test('email: subject, then logo, order confirmed (date, no order number), lowerc
   ]
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`)
   // payment: only what the sale has (no discount or tax rows), the total last; one order total for two beats
-  const pay = [...h.slice(at('>Payment</p>'), at('>Need help?</p>')).matchAll(/<div class="tc">([^<]+)<\/div>/g)].map((m) => m[1])
-  assert.deepEqual(pay, ['Subtotal', '$75.00', 'Paid with', 'Forearm Tattoo', 'Total paid', '$75.00'])
+  const pay = [...h.slice(at('>Payment</p>'), at('>Need help?</p>')).matchAll(/<div class="gd">([^<]+)<\/div>/g)].map((m) => m[1])
+  assert.deepEqual(pay, ['subtotal', '$75.00', 'paid with', 'Forearm Tattoo', 'total paid', '$75.00'])
   assert.ok(!/discount|tax/i.test(h + mail.text))
-  assert.ok(!h.slice(at('>Your order</p>'), at('>Download your files</span>')).includes('$75.00'), 'no per-beat price on a two-beat order')
+  assert.ok(!h.slice(at('>Your order</p>'), at('alt="Download your files"')).includes('$75.00'), 'no per-beat price on a two-beat order')
   // text: same parts, same order
   const t = mail.text
   const ti = (x) => { const i = t.indexOf(x); assert.ok(i >= 0, x); return i }
   assert.ok(!h.includes('KST-480') && !mail.text.includes('KST-480'), 'no order number line in the email')
   assert.ok(h.includes('thanks jordan.') && mail.text.includes('thanks jordan.') && !/Jordan/.test(h + mail.text), 'the name is lowercase')
-  const tOrder = ['Order confirmed.\nMay 1, 2026\n\nthanks jordan.', 'YOUR ORDER\nMidnight Coastline\nWAV + MP3 + Stems\n\nHarbor Lights\nMP3\n', '\nDownload your files: https://x/d/T\n', 'PAYMENT\nSubtotal: $75.00\nPaid with: Forearm Tattoo\nTotal paid: $75.00\n', 'NEED HELP?\nreply to this email', 'instagram: https://www.instagram.com/koast\n', 'koast · koast.studio']
+  const tOrder = ['ORDER CONFIRMED.\nmay 1, 2026\n\nthanks jordan.', 'YOUR ORDER\nMidnight Coastline\nWAV + MP3 + Stems\n\nHarbor Lights\nMP3\n', '\nDownload your files: https://x/d/T\n', 'PAYMENT\nsubtotal: $75.00\npaid with: Forearm Tattoo\ntotal paid: $75.00\n', 'NEED HELP?\nreply to this email', 'instagram: https://www.instagram.com/koast\n', 'koast · koast.studio']
   for (let i = 1; i < tOrder.length; i++) assert.ok(ti(tOrder[i - 1]) < ti(tOrder[i]), tOrder[i])
 })
 
 test('email payment rows follow the data: free, $0 + label, no amount, priced single beat', () => {
   const item = realItem('lease')
   const pay = (sale) => lib.deliveryEmail({ sale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 }, contents: { i_1: ['mp3'] } }).text.split('PAYMENT\n')[1].split('\n\n')[0]
-  assert.equal(pay({ ...realSale, payment_method: 'free', amount_cents: 0 }), 'Total: Free')
-  assert.equal(pay({ ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }), 'Paid with: Forearm Tattoo')
-  assert.equal(pay({ ...realSale, payment_method: 'zelle', amount_omitted: 1, amount_cents: 0 }), 'Paid with: Zelle')
-  assert.equal(pay({ ...realSale, payment_method: 'venmo', amount_cents: 0 }), 'Subtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00', 'an explicit $0 shows $0')
-  assert.equal(pay({ ...realSale, payment_method: 'stripe', payment_label: '' }), 'Subtotal: $75.00\nPaid with: Stripe\nTotal paid: $75.00')
+  assert.equal(pay({ ...realSale, payment_method: 'free', amount_cents: 0 }), 'total: free')
+  assert.equal(pay({ ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }), 'paid with: Forearm Tattoo')
+  assert.equal(pay({ ...realSale, payment_method: 'zelle', amount_omitted: 1, amount_cents: 0 }), 'paid with: Zelle')
+  assert.equal(pay({ ...realSale, payment_method: 'venmo', amount_cents: 0 }), 'subtotal: $0.00\npaid with: Venmo\ntotal paid: $0.00', 'an explicit $0 shows $0')
+  assert.equal(pay({ ...realSale, payment_method: 'stripe', payment_label: '' }), 'subtotal: $75.00\npaid with: Stripe\ntotal paid: $75.00')
   const one = lib.deliveryEmail({ sale: { ...realSale, payment_method: 'stripe' }, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 }, contents: { i_1: ['mp3'] } })
   assert.ok(one.text.includes('YOUR ORDER\nMidnight Coastline\nMP3\n$75.00\n'), 'a single beat shows its price')
 })
@@ -561,14 +568,14 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
   const none = lib.deliveryEmail(args([{ ...a, value_cents: null }, b]))
   const pay = (x) => x.text.split('PAYMENT\n')[1].split('\n\n')[0]
   assert.equal(pay(m), pay(none))
-  assert.equal(pay(m), 'Paid with: Forearm Tattoo')
+  assert.equal(pay(m), 'paid with: Forearm Tattoo')
   assert.ok(!/\$250/.test(m.html.slice(m.html.indexOf('>Payment</p>'))), 'the value is never in the payment rows')
   assert.equal(m.subject, none.subject)
   // a single priced beat keeps its normal price line without a value; with one, the trade line takes its place
   const priced = { ...realSale, payment_method: 'venmo', amount_cents: 0 }
   assert.ok(lib.deliveryEmail(args([b], priced)).text.includes('YOUR ORDER\nPlain Two\nMP3\n$0.00\n'))
   const one = lib.deliveryEmail(args([a], priced))
-  assert.ok(one.text.includes('YOUR ORDER\nTraded One\nMP3\n$250.00 value, $0 / trade\n') && one.text.includes('PAYMENT\nSubtotal: $0.00\nPaid with: Venmo\nTotal paid: $0.00\n'))
+  assert.ok(one.text.includes('YOUR ORDER\nTraded One\nMP3\n$250.00 value, $0 / trade\n') && one.text.includes('PAYMENT\nsubtotal: $0.00\npaid with: Venmo\ntotal paid: $0.00\n'))
   // a paid receipt (total > $0) keeps its own price line: no crossed-out value, no "$0 / trade", same totals
   for (const paid of [{ ...realSale, payment_method: 'venmo', amount_cents: 7500 }, { ...realSale, payment_method: 'stripe', amount_cents: 7500 }, { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 7500 }]) {
     const withValue = lib.deliveryEmail(args([a], paid))
@@ -576,10 +583,10 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
     assert.ok(!/<s[\s>]/.test(withValue.html) && !withValue.html.includes('trade') && !withValue.text.includes('trade') && !withValue.text.includes('value,') && !withValue.html.includes('$250'), paid.payment_method)
     assert.equal(withValue.html, without.html, `${paid.payment_method}: html identical to no value price`)
     assert.equal(withValue.text, without.text, `${paid.payment_method}: text identical to no value price`)
-    assert.ok(withValue.text.includes('YOUR ORDER\nTraded One\nMP3\n$75.00\n') && withValue.text.includes('Total paid: $75.00'))
+    assert.ok(withValue.text.includes('YOUR ORDER\nTraded One\nMP3\n$75.00\n') && withValue.text.includes('total paid: $75.00'))
   }
   const paidMulti = lib.deliveryEmail(args([a, b], { ...realSale, payment_method: 'zelle', amount_cents: 12000 }))
-  assert.ok(!paidMulti.text.includes('trade') && !/<s[\s>]/.test(paidMulti.html) && paidMulti.text.includes('Total paid: $120.00'))
+  assert.ok(!paidMulti.text.includes('trade') && !/<s[\s>]/.test(paidMulti.html) && paidMulti.text.includes('total paid: $120.00'))
   // every $0 shape still shows it: free, no amount, explicit $0 (above), $0 + label (above)
   for (const zero of [{ ...realSale, payment_method: 'free', amount_cents: 0 }, { ...realSale, payment_method: 'zelle', amount_cents: 0, amount_omitted: 1 }])
     assert.ok(lib.deliveryEmail(args([a], zero)).text.includes('$250.00 value, $0 / trade'), zero.payment_method)
@@ -599,26 +606,33 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
   assert.ok(!lib.licenseText(trade, a, [a, b]).includes('250.00') && !lib.licenseText(trade, a, [a, b]).includes('trade'))
 })
 
-test('email text: every heading and line sits in the Gmail white lock (gradient clipped to the text) with an inline white fallback, and reads white under a simulated Gmail inversion', async () => {
+test('email text: every heading and line sits in the dk / gs / gd Gmail blend wrappers, surfaces painted, no gradient clip, and reads white on black normal and under simulated Gmail dark mode', async () => {
   const { chromium } = createRequire(import.meta.url)('playwright')
-  const CREAM = [0xff, 0xff, 0xff] // the email text colour: white
+  const WHITE = [255, 255, 255]
   const a = { ...realItem('lease'), id: 'i_a', beat_title: 'Traded One', value_cents: 25000 }
   const b = { ...realItem('lease'), id: 'i_b', beat_title: 'Plain Two', value_cents: null }
   const sale = { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }
   const SOC = lib.landingSocials({})
   const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 2, fileCounts: { i_a: 1, i_b: 1 }, contents: { i_a: ['mp3'], i_b: ['wav'] }, socials: SOC })
-  // markup: the Gmail rule (clip + transparent fill together, one rule), no leftover blend layers, inline white everywhere
-  assert.ok(mail.html.includes(lib.TEXT_WHITE_CSS))
-  assert.match(lib.TEXT_WHITE_CSS, /^u \+ \.body \.tc\{color:#ffffff!important;background-image:linear-gradient\(#ffffff,#ffffff\)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important\}/)
-  assert.ok(!/class="g[sd]"|\.gs\{|\.gd\{/.test(mail.html), 'the old blend layers are gone')
-  const inline = mail.html.replace(/<style[\s\S]*?<\/style>/, '').replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '')
-  assert.ok(!/-webkit-text-fill-color|background-clip/.test(inline), 'never transparent inline: the fill and clip live only in the Gmail rule')
+  // markup: the blend layers, painted; the clip lock gone without a trace
+  assert.equal(lib.GMAIL_BLEND_CSS, 'u + .body .gs{background:#000000;mix-blend-mode:screen}\nu + .body .gd{background:#000000;mix-blend-mode:difference}')
+  assert.ok(mail.html.includes(lib.GMAIL_BLEND_CSS))
+  assert.ok(!/background-clip|text-fill-color|class="tc"|\.tc\{|class="bl"|\.bl\{/.test(mail.html), 'no gradient-clip remnants')
+  assert.equal(lib.TEXT_WHITE_CSS, undefined)
+  assert.equal(lib.BUTTON_TEXT_CSS, undefined)
+  const wrappers = mail.html.match(/<div class="dk" style="[^"]*"><div class="gs"><div class="gd">/g) ?? []
+  assert.ok(wrappers.length >= 8, `dk/gs/gd wrappers: ${wrappers.length}`)
+  for (const w of wrappers) assert.ok(w.includes('style="background-color:#000000 !important;background-image:linear-gradient(#000000,#000000) !important;color:#ffffff !important;"'), 'dk painted black (colour + gradient), white text')
+  assert.equal((mail.html.match(/<div class="gs">/g) ?? []).length, wrappers.length, 'every gs inside a dk')
 
   const inv = (hex) => '#' + [1, 3, 5].map((i) => (255 - parseInt(hex.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')
-  const invertStyle = (st) => st.replace(/(^|;)(\s*(?:color|background-color|background)\s*:\s*)(#[0-9a-fA-F]{6})\b/g, (_, x, y, c) => x + y + inv(c))
+  const invertDecls = (st) => st.replace(/(^|[;{])(\s*(?:color|background-color|background)\s*:\s*)(#[0-9a-fA-F]{6})\b/g, (_, x, y, c) => x + y + inv(c))
+  // Gmail dark mode as this technique assumes it: flat colours are recoloured (inline and the style block's, the blend
+  // layers' grounds included), background images are not; body after <u>. A simulation, not Gmail itself.
   const gmail = (html) => html
     .replace(/<link[^>]+>/, '')
-    .replace(/ style="([^"]*)"/g, (_, st) => ` style="${invertStyle(st)}"`)
+    .replace(/<style>([\s\S]*?)<\/style>/, (_, css) => `<style>${invertDecls(css)}</style>`)
+    .replace(/ style="([^"]*)"/g, (_, st) => ` style="${invertDecls(st)}"`)
     .replace(/ bgcolor="(#[0-9a-fA-F]{6})"/g, (_, c) => ` bgcolor="${inv(c)}"`)
     .replace(/<body ([^>]*)>/, '<body><u></u><div $1>')
     .replace('</body>', '</div></body>')
@@ -626,7 +640,7 @@ test('email text: every heading and line sits in the Gmail white lock (gradient 
   try {
     const page = await browser.newPage({ viewport: { width: 600, height: 1200 } })
     await page.route(/^https?:/, (r) => r.abort())
-    // coverage: every visible text node is inside .tc, except the button label (its own lock) and the hidden preheader
+    // coverage: every visible text node is inside a .gd, except the button (an image) and the hidden preheader
     await page.setContent(mail.html.replace(/<link[^>]+>/, ''))
     const loose = await page.evaluate(() => {
       const out = []
@@ -634,22 +648,19 @@ test('email text: every heading and line sits in the Gmail white lock (gradient 
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         if (!n.textContent.trim()) continue
         const el = n.parentElement
-        if (el.closest('.tc') || el.closest('a.btn') || el.closest('[style*="display:none"]')) continue
+        if (el.closest('.dk > .gs > .gd') || el.closest('a.btn') || el.closest('[style*="display:none"]')) continue
         out.push(n.textContent.trim())
       }
       return out
     })
-    assert.deepEqual(loose, [], 'text outside the white lock')
-    const texts = await page.evaluate(() => [...document.querySelectorAll('.tc')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()))
-    for (const t of ['Order confirmed.', 'thanks jordan.', 'Your order', 'Traded One', '$250.00', '$0 / trade', 'Payment', 'Paid with', 'Forearm Tattoo', 'Need help?', 'the link works for 1 year', 'koast.studio']) assert.ok(texts.some((x) => x.includes(t)), t)
-    // every element with text inside .tc keeps an inline white color (the fallback)
-    const colors = await page.evaluate(() => [...new Set([...document.querySelectorAll('.tc *')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).color))])
-    assert.deepEqual(colors, ['rgb(255, 255, 255)'], 'fallback colour is white')
+    assert.deepEqual(loose, [], 'text outside the blend wrappers')
+    const texts = await page.evaluate(() => [...document.querySelectorAll('.gd')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()))
+    for (const t of ['ORDER CONFIRMED.', 'thanks jordan.', 'Your order', 'Traded One', '$250.00', '$0 / trade', 'Payment', 'paid with', 'Forearm Tattoo', 'Need help?', 'the link works for 1 year', 'koast.studio']) assert.ok(texts.some((x) => x.includes(t)), t)
+    const colors = await page.evaluate(() => [...new Set([...document.querySelectorAll('.gd *')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).color))])
+    assert.deepEqual(colors, ['rgb(255, 255, 255)'], 'white text everywhere')
 
-    // brightest pixel of an element's text: white, not blue
     const ink = async (sel) => {
-      const el = page.locator(sel).first()
-      const png = await el.screenshot()
+      const png = await page.locator(sel).first().screenshot()
       return page.evaluate(async (b64) => {
         const img = new Image()
         img.src = 'data:image/png;base64,' + b64
@@ -659,29 +670,27 @@ test('email text: every heading and line sits in the Gmail white lock (gradient 
         const g = c.getContext('2d')
         g.drawImage(img, 0, 0)
         const d = g.getImageData(0, 0, c.width, c.height).data
-        let best = [0, 0, 0]
-        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > best[0] + best[1] + best[2]) best = [d[i], d[i + 1], d[i + 2]]
-        return best
+        let best = [0, 0, 0], worst = [255, 255, 255]
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i] + d[i + 1] + d[i + 2] > best[0] + best[1] + best[2]) best = [d[i], d[i + 1], d[i + 2]]
+          if (d[i] + d[i + 1] + d[i + 2] < worst[0] + worst[1] + worst[2]) worst = [d[i], d[i + 1], d[i + 2]]
+        }
+        return { best, worst }
       }, png.toString('base64'))
     }
-    const near = (px) => px.every((v, i) => Math.abs(v - CREAM[i]) <= 6)
+    // white glyphs on a black ground: no box, no highlight behind the text
+    const ok = ({ best, worst }) => best.every((v, i) => Math.abs(v - WHITE[i]) <= 6) && worst.every((v) => v <= 6)
     const targets = ['h1', 'p:has-text("thanks jordan")', 'p:has-text("Your order")', 'p:has-text("Traded One")', 's', 'td:has-text("Forearm Tattoo") >> nth=-1', 'p:has-text("reply to this email")', 'a:has-text("koast.studio")']
-    // normal render: inline white
-    for (const t of targets) assert.ok(near(await ink(t)), `normal ${t}: ${await ink(t)}`)
-    // simulated Gmail: inline colours inverted (white -> black), stylesheet left alone, body after <u>
+    for (const t of targets) assert.ok(ok(await ink(t)), `normal ${t}: ${JSON.stringify(await ink(t))}`)
     await page.setContent(gmail(mail.html))
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.gd')).mixBlendMode), 'difference', 'the Gmail-only layers apply in the simulation')
     for (const t of targets) {
       const px = await ink(t)
-      assert.ok(near(px), `gmail ${t}: ${px} is not white`)
+      assert.ok(ok(px), `gmail ${t}: ${JSON.stringify(px)} is not white on black`)
     }
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.tc')).webkitTextFillColor), 'rgba(0, 0, 0, 0)', 'the clip is what paints it')
-    // the same simulation without the lock shows the bug it fixes: inverted white goes dark (invisible on black)
-    await page.setContent(gmail(mail.html.replace(lib.TEXT_WHITE_CSS, '')))
-    const bug = await ink('h1')
-    assert.ok(Math.max(...bug) < 40, `control: inverted white text goes dark ${bug}`)
-    // fallback: a client that drops the rule (or can't clip) never gets transparent text, it shows the inline colour
-    await page.setContent(mail.html.replace(/<link[^>]+>/, '').replace(lib.TEXT_WHITE_CSS, ''))
-    assert.ok(near(await ink('h1')) && near(await ink('s')))
+    // the same simulation without the layers shows what they fix: the recoloured text goes dark on the black
+    await page.setContent(gmail(mail.html.replace(lib.GMAIL_BLEND_CSS, '')))
+    assert.ok(Math.max(...(await ink('h1')).best) < 40, 'control: recoloured white text goes dark')
     if (process.env.SALES_SHOTS) {
       await page.setContent(gmail(mail.html))
       await page.screenshot({ path: join(process.env.SALES_SHOTS, 'email-text-gmail-sim.png'), fullPage: true })

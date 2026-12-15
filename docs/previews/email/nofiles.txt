@@ -1,5 +1,5 @@
-Order confirmed.
-December 6, 2026
+ORDER CONFIRMED.
+december 6, 2026
 
 thanks jordan. everything for your order is on your download page.
 
@@ -15,9 +15,9 @@ the link works for 1 year from purchase. after that, reply and we’ll re-send i
 ---
 
 PAYMENT
-Subtotal: $75.00
-Paid with: Stripe
-Total paid: $75.00
+subtotal: $75.00
+paid with: Stripe
+total paid: $75.00
 
 ---
 

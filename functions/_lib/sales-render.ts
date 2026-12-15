@@ -223,17 +223,28 @@ export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint
  * Dark mode, the link:
  *  - the white fill is a background-image gradient as well as a colour; Gmail's inversion rewrites colours but never
  *    images, so the pill stays white (the "gradient lock");
- *  - the label is one span (.bl). Only in Gmail (`u + .body`, see BUTTON_TEXT_CSS) it is painted the same way: a dark
- *    gradient clipped to the glyphs with a transparent fill, so it stays dark on the white pill. No blend layers and no
- *    span backgrounds, so there is no box or highlight behind the label. Everywhere else the span carries no style and
- *    the label is the link's own #060606. No tap highlight either (-webkit-tap-highlight-color: transparent).
+ *  - the label is an image (BUTTON_LABELS, drawn by scripts/make-email-button.mjs): the site type in #060606 on opaque
+ *    white, 2x, shown at its 1x size in a 20px box (14 + 20 + 14 = 48px tall). Gmail recolors live text, never an
+ *    image, and there is no span or blend layer to paint a box around it. The alt text is the label, set in the same
+ *    type and dark ink for clients that block images. A label with no image falls back to live text.
+ *    No tap highlight either (-webkit-tap-highlight-color: transparent).
  */
-export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean; width?: number } = {}): string {
+/** Button labels drawn as images (scripts/make-email-button.mjs): file under /assets and its 1x width; 20px tall. */
+export const BUTTON_LABELS: Record<string, { file: string; w: number }> = {
+  'Download your files': { file: 'email-btn-download-your-files.png', w: 133 },
+}
+
+export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean; width?: number; origin?: string } = {}): string {
   const white = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
   const black = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
   const label = opt.keepCase ? text : text.toLowerCase()
   const display = opt.full ? 'display:block;text-align:center;' : 'display:inline-block;'
-  const link = `<a class="btn" href="${esc(href)}" style="${display}${white}border-radius:999px;padding:16px 24px 17px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:${opt.keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;-webkit-tap-highlight-color:transparent;"><span class="bl">${esc(text)}</span></a>`
+  const img = opt.origin && opt.keepCase ? BUTTON_LABELS[text] : undefined
+  const pad = img ? '14px 24px' : '16px 24px 17px'
+  const labelHtml = img
+    ? `<img src="${esc(opt.origin!)}/assets/${img.file}" width="${img.w}" height="20" alt="${esc(text)}" style="display:${opt.full ? 'block;margin:0 auto' : 'inline-block;vertical-align:top'};width:${img.w}px;height:20px;border:0;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:20px;color:${INK} !important;">`
+    : esc(text)
+  const link = `<a class="btn" href="${esc(href)}" style="${display}${white}border-radius:999px;padding:${pad};font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:${opt.keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;-webkit-tap-highlight-color:transparent;">${labelHtml}</a>`
   const vmlWidth = opt.width ?? (opt.full ? 520 : Math.round(label.length * 9 + 48))
   const vml = `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${esc(href)}" style="height:48px;v-text-anchor:middle;width:${vmlWidth}px;" arcsize="50%" stroke="f" fillcolor="${WHITE}"><w:anchorlock/><center style="color:${INK};font-family:Arial,sans-serif;font-size:15px;font-weight:bold;">${esc(label)}</center></v:roundrect><![endif]-->`
   return `<table role="presentation" ${opt.full ? 'width="100%" ' : ''}bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${opt.margin ?? '28px 0 0'};${black}"><tr>
@@ -242,15 +253,14 @@ export function emailButton(href: string, text: string, opt: { keepCase?: boolea
 }
 
 /**
- * Gmail-only CSS that keeps all email text white (see deliveryEmail, layer 5): .tc paints its text with a white
- * gradient clipped to the glyphs. The fill is transparent only here, next to the clip, so a client that drops this
- * rule shows the inline white color instead. Lines (strike-through, Gmail's own auto-link underlines) get white too.
+ * Gmail-only blend layers for the email text (see deliveryEmail, layer 5). Each block of text is wrapped
+ * .dk > .gs > .gd: .dk is painted black inline (colour + gradient) with white text; .gs (screen) and .gd (difference)
+ * are painted black here. With no inversion both layers are black and change nothing. When Gmail's dark mode
+ * recolors, it flips the inverted text and the layers' grounds together, and difference against the flipped ground
+ * undoes the text's flip, screen lays the result back on the black: white on black.
  */
-export const TEXT_WHITE_CSS = `u + .body .tc{color:${WHITE}!important;background-image:linear-gradient(${WHITE},${WHITE})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}
-u + .body .tc s,u + .body .tc a{text-decoration-color:${WHITE}!important}`
-
-/** Gmail-only CSS for the pill label (see emailButton): the same clip lock, in the button's dark ink. */
-export const BUTTON_TEXT_CSS = `u + .body .bl{color:${INK}!important;background-image:linear-gradient(${INK},${INK})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}`
+export const GMAIL_BLEND_CSS = `u + .body .gs{background:${BLACK};mix-blend-mode:screen}
+u + .body .gd{background:${BLACK};mix-blend-mode:difference}`
 
 /** What each kind of delivered file is called on the item line ("MP3 + Stems"). */
 export function contentsLine(kinds: string[]): string {
@@ -263,7 +273,7 @@ export function contentsLine(kinds: string[]): string {
 
 /**
  * The order confirmation sent when a sale is paid (or resent). Laid out like a store receipt, top to bottom: logo,
- * "Order confirmed." with the order number and date, each item (cover art, title, what's in it, price), the one
+ * "ORDER CONFIRMED." with the order number and date, each item (cover art, title, what's in it, price), the one
  * button ("Download your files", to the token download page), payment, help, footer (logo, socials, site line).
  * It never mentions the license: the license, its terms and its pdf / txt live on the download page only.
  *
@@ -275,7 +285,8 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   const many = items.length > 1
   // the buyer's first name, lowercase like the rest of the voice (display only; the stored name is untouched)
   const first = (sale.customer_name.split(/\s+/)[0] || sale.customer_name).toLowerCase()
-  const date = longDate(sale.paid_at ?? sale.created_at)
+  // headers stay ALL CAPS; sentence labels (the date, the payment labels, "free") are all lowercase
+  const date = longDate(sale.paid_at ?? sale.created_at).toLowerCase()
   const noFiles = fileCount === 0
   const bare = (it: ItemRow) => noFiles || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
   // the item's second line: what's in it ("MP3 + Stems"); a beat without files in a sale that has some says so
@@ -298,11 +309,11 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   const amount = money(sale.amount_cents, sale.currency)
   const payment: [string, string][] =
     sale.payment_method === 'free'
-      ? [['Total', 'Free']]
+      ? [['total', 'free']]
       : priced
-        ? [['Subtotal', amount], ['Paid with', methodLabel(sale)], ['Total paid', amount]]
-        : [['Paid with', methodLabel(sale)]]
-  const itemPrice = !many && priced ? amount : !many && sale.payment_method === 'free' ? 'Free' : ''
+        ? [['subtotal', amount], ['paid with', methodLabel(sale)], ['total paid', amount]]
+        : [['paid with', methodLabel(sale)]]
+  const itemPrice = !many && priced ? amount : !many && sale.payment_method === 'free' ? 'free' : ''
   // a beat with a value price on a $0 receipt (a trade: free, an explicit $0, a $0 + Other label, or no amount): its
   // value crossed out, then "$0 / trade". On a paid receipt (total > $0) the stored value is kept but not shown: "$0 /
   // trade" next to a paid total would be false. Display only: the payment rows and the amount charged are the sale's
@@ -328,21 +339,18 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   //  3. inline color / background-color with !important on every element (head styles get stripped in places).
   //  4. a linear-gradient background-image next to each solid ground: inverting clients flip flat colors but leave
   //     background images, so the grounds stay dark. The solid color is the fallback where gradients are dropped.
-  //  5. Gmail rewrites text colors (its inversion flips the inline color, e.g. cream came out navy-blue, white would go
-  //     dark, and leaves the stylesheet alone). Every piece of text sits in a .tc wrapper. In Gmail (selector
-  //     "u + .body", Gmail only) .tc paints its text with a white linear-gradient clipped to the glyphs
-  //     (background-clip: text, text-fill transparent, inherited by everything inside): an image, which Gmail never
-  //     recolors, so the text stays white however Gmail treats colors. Underlines and strike-throughs get white from the
-  //     same stylesheet. The inline white color stays on every element as the fallback (no style block, no clip
-  //     support: plain white, never transparent, since the transparent fill only exists inside the same rule as the
-  //     clip). All text sits on the black card.
+  //  5. Gmail recolors text in dark mode. Every block of text sits in the dk / gs / gd blend wrappers: .dk painted
+  //     black (bgcolor-style inline colour + gradient) with white text, then .gs (screen) and .gd (difference), painted
+  //     black in GMAIL_BLEND_CSS under the Gmail-only selector "u + .body". When Gmail inverts, difference against the
+  //     inverted layer undoes the inversion; with no inversion the black layers change nothing. Other clients never
+  //     match "u + .body": they see plain white text on black. All text sits on the black card.
   //  6. the logo and social icons are white with their black background baked in (opaque PNGs).
-  //  7. the button (emailButton) is a gradient-locked white link on a black cell; its label uses the same clip lock in
-  //     dark ink (BUTTON_TEXT_CSS), with no blend layers or span backgrounds, so nothing highlights behind it.
+  //  7. the button (emailButton) is a gradient-locked white link on a black cell; its label is an image (dark on
+  //     opaque white), so Gmail can't recolor it or paint anything around it.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
-  const ink = (s: string) => `<div class="tc">${s}</div>`
+  const ink = (s: string) => `<div class="dk" style="${lock(BLACK)}color:${WHITE} !important;"><div class="gs"><div class="gd">${s}</div></div></div>`
   const table = (inner: string, extra = '') => `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}${extra}">${inner}</table>`
   const rule = (c = LINE) => `<tr><td height="1" bgcolor="${c}" style="height:1px;font-size:1px;line-height:1px;${lock(c)}">&nbsp;</td></tr>`
   const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, WHITE, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
@@ -413,23 +421,22 @@ ${reassert}
 [data-ogsc] .tx{color:${WHITE}!important}[data-ogsc] .mu{color:${WHITE}!important}[data-ogsc] .dm{color:${WHITE}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 [data-ogsb] .pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}
-${TEXT_WHITE_CSS}
-${BUTTON_TEXT_CSS}
+${GMAIL_BLEND_CSS}
 @media (max-width:480px){.outer{padding:16px 10px!important}.cpad{padding-left:22px!important;padding-right:22px!important}.lg1{padding-left:9px!important;padding-right:22px!important}.lg2{padding-left:11px!important;padding-right:22px!important}.h1{font-size:30px!important;line-height:34px!important}}
 </style>
 </head>
 <body class="body pg" bgcolor="${PAGE}" style="margin:0;padding:0;${lock(PAGE)}color:${WHITE} !important;-webkit-text-size-adjust:100%;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order confirmed. ${intro}`)}</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`ORDER CONFIRMED. ${intro}`)}</div>
 <table role="presentation" class="pg" width="100%" bgcolor="${PAGE}" cellpadding="0" cellspacing="0" border="0" style="${lock(PAGE)}">
 <tr><td align="center" class="pg outer" bgcolor="${PAGE}" style="padding:40px 16px;${lock(PAGE)}">
 <table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:0;border-radius:16px;${lock(BLACK)}">
 ${section('40px 40px 0 27px', logoImg(120, 52), 'lg1')}
-${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, WHITE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
+${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, WHITE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">ORDER CONFIRMED.</h1>
 <p class="dm" style="margin:10px 0 0;${t(13, WHITE, 'line-height:18px;')}">${esc(date)}</p>
 <p class="mu" style="margin:20px 0 0;${t(16, WHITE, 'line-height:24px;')}">${esc(intro)}</p>`))}
 ${section('36px 40px 0', `${ink(eyebrow('Your order'))}
 ${items.map(itemRow).join('\n')}`)}
-${section('32px 40px 0', `${emailButton(url, cta, { keepCase: true, margin: '0', full: true })}
+${section('32px 40px 0', `${emailButton(url, cta, { keepCase: true, margin: '0', full: true, origin })}
 ${ink(`<p class="dm" style="margin:14px 0 0;${t(12, WHITE, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
 ${section('40px 40px 0', `${ink(eyebrow('Payment'))}
 <div style="margin:16px 0 0;">${kv(payment, priced)}</div>`)}
@@ -447,7 +454,7 @@ ${ink(`<p class="dm" style="margin:16px 0 0;${t(12, WHITE, 'line-height:18px;')}
 
   // plain text: the same parts, in the same order
   const text = [
-    'Order confirmed.',
+    'ORDER CONFIRMED.',
     date,
     '',
     intro,
