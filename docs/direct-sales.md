@@ -224,3 +224,23 @@ the account that owns the `koast-studio` Pages project.
 - **Exclusive takedown on BeatStars is manual.** The site's beat list comes from BeatStars.
 - **Cancelling a paid sale moves no money.** Refund Stripe payments in Stripe (the webhook then marks it refunded) and manual ones yourself.
 - **One admin password** still guards everything (now rate limited). Use a long one.
+
+## admin: filters, draft edits, autosave (round F)
+
+- **Filters.** `GET /api/admin/sales?status=all|draft|awaiting|paid|revoked|closed` (with or without `q`). "paid" is a
+  paid sale whose downloads are on, "revoked" a paid one switched off, "closed" cancelled / refunded / disputed. The
+  response carries `counts` per filter (within the search) and each row's `filter` and `cover_url` (the first beat's
+  cover art through the admin-only preview route, or null). The admin shows them as a row of pills, kept for the session.
+- **Editing a draft's amount / method.** `PATCH /api/admin/sales/<id>` with `amount`, `payment_method`,
+  `payment_label` (any of them; the rest keep the sale's own). Validation is the new-sale rule (`readMoney`): blank =
+  no amount, "0" = $0, Stripe at least $0.50, free is 0, Other needs a label. Each beat's license copy gets its
+  `Fee: X.` sentence restated (`restateFee`: swapped, put back after the `Beat: "..."` line when an amount appears,
+  dropped when it goes). Draft only: 409 once a Stripe link exists or the payment is recorded.
+- **Autosave.** The new-sale form is kept in `localStorage` under `koast-sales-new:v1` (debounced, and flushed when
+  the form closes or the page is hidden). Restored with a notice; files are never stored (only their names, to say what
+  to add again). Removed on create, on discard, when blank, when older than 7 days or in an unknown shape. It holds a
+  customer's name and email on the admin's own device until then.
+- **Default method.** A new sale starts on "stripe link".
+- **License-only wording.** A beat with no files (cover art doesn't count) is marked "license only" on the download
+  page heading and in the email (summary row and license block); a sale with no files at all says "your license(s) stay
+  available" instead of "your files". Mixed sales mark only the beats without files.

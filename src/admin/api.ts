@@ -82,6 +82,14 @@ export type SaleSummary = {
   status: SaleStatus
   access: 'open' | 'revoked' | 'closed'
 }
+/** The list's status filters (server: FILTERS in functions/api/admin/sales). */
+export type SaleFilter = 'all' | 'draft' | 'awaiting' | 'paid' | 'revoked' | 'closed'
+export type SaleListRow = SaleSummary & {
+  filter: Exclude<SaleFilter, 'all'>
+  /** the first beat's cover art as an admin-only thumbnail (display only), or null */
+  cover_url: string | null
+}
+export type SaleList = { config: SalesConfig; status: SaleFilter; counts: Record<SaleFilter, number>; sales: SaleListRow[] }
 export type Sale = SaleSummary & {
   beat_ref: string | null
   license_type: string
@@ -148,10 +156,16 @@ const jsonInit = (method: string, data: unknown): RequestInit => ({ method, head
 const S = '/api/admin/sales'
 
 export const salesApi = {
-  list: (q: string) => call<{ config: SalesConfig; sales: SaleSummary[] }>(`${S}${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  list: (q: string, status: SaleFilter = 'all') => {
+    const p = new URLSearchParams()
+    if (q) p.set('q', q)
+    if (status !== 'all') p.set('status', status)
+    const qs = p.toString()
+    return call<SaleList>(`${S}${qs ? `?${qs}` : ''}`)
+  },
   create: (v: NewSale) => call<SaleDetail>(S, jsonInit('POST', v)),
   get: (id: string) => call<SaleDetail>(`${S}/${id}`),
-  patch: (id: string, v: { customer_email?: string; notes?: string; custom_terms?: Record<string, string> }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
+  patch: (id: string, v: { customer_email?: string; notes?: string; custom_terms?: Record<string, string>; amount?: string; payment_method?: string; payment_label?: string }) => call<SaleDetail>(`${S}/${id}`, jsonInit('PATCH', v)),
   action: (id: string, action: 'record-payment' | 'stripe-link' | 'resend' | 'new-link' | 'revoke' | 'cancel', data: unknown = {}) =>
     call<SaleDetail>(`${S}/${id}/${action}`, jsonInit('POST', data)),
   licenses: () => call<{ templates: LicenseTemplate[] }>(`${S}/licenses`),

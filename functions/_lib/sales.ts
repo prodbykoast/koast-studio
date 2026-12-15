@@ -415,7 +415,9 @@ export async function sendDelivery(env: Env, db: D1Database, saleId: string, ori
   // re-read: currentToken may have just made the link (new version), and the cover address is tied to it
   const live = (await getSale(db, sale.id)) ?? sale
   const covers = Object.fromEntries(Object.entries(await coversFor(env.DELIVERY_LINK_SECRET, live, items, files)).map(([k, v]) => [k, origin + v]))
-  const mail = deliveryEmail({ sale, items, url, origin, fileCount: files.filter(isDeliverable).length, covers })
+  const deliverable = files.filter(isDeliverable)
+  const fileCounts = Object.fromEntries(groupFiles(items, deliverable).map((g) => [g.item.id, g.files.length]))
+  const mail = deliveryEmail({ sale, items, url, origin, fileCount: deliverable.length, fileCounts, covers })
   const { error } = await sendResend(
     env.RESEND_API_KEY,
     {

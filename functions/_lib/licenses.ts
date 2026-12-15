@@ -130,3 +130,17 @@ export function fillTemplate(body: string, v: { customer: string; beat: string; 
   if (!v.amount) body = body.replace(/[ \t]*Fee: \{\{amount\}\}\.?/g, '')
   return body.replace(/\{\{(customer|beat|date|amount|order)\}\}/g, (_, k: keyof typeof v) => v[k])
 }
+
+/**
+ * Restate the fee sentence in a license copy: "Fee: <old>." -> "Fee: <new>.". With no old fee the sentence was left
+ * out (fillTemplate), so it goes back in after the beat line ("Beat: "Title"."); with no new fee it is dropped.
+ */
+export function restateFee(text: string, before: string, after: string): string {
+  if (before === after) return text
+  if (before) {
+    const old = new RegExp(`([ \t]*)Fee: ${before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\.`, 'g')
+    return text.replace(old, (_m, lead: string) => (after ? `${lead}Fee: ${after}.` : ''))
+  }
+  if (!after) return text
+  return text.replace(/^(Beat: "[^\n]*"\.)[ \t]*$/m, `$1 Fee: ${after}.`)
+}

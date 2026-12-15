@@ -1753,6 +1753,343 @@ describe('direct sales', () => {
     }
   })
 
+  test('license-only sales say "license only" on the download page and in the summary email, never "files"', async () => {
+    // all license-only: one beat, no files
+    const one = (await newSale({ customer_name: 'Lic Only', customer_email: 'liconly@example.com', beat_title: 'Paper Plane', license_type: 'unlimited', amount: '30', payment_method: 'zelle' })).data
+    assert.equal((await api(`/api/admin/sales/${one.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
+    const [m] = emailsTo('liconly@example.com')
+    assert.equal(m.body.subject, '"Paper Plane" · your license is ready')
+    assert.ok(m.body.text.includes('Item: Paper Plane · Unlimited · license only'), 'summary row')
+    assert.ok(m.body.text.includes('Paper Plane · Unlimited license · license only'), 'license block')
+    assert.ok(m.body.html.includes('Unlimited license · license only'))
+    assert.ok(m.body.text.includes('your license stays available at this link'))
+    assert.ok(!/your files|download your files/.test(m.body.text + m.body.html), 'nothing says files')
+    const url = linkFrom(m)
+    const page = (await fetchText(url)).text
+    assert.ok(page.includes('<h1>your license.</h1>'))
+    assert.ok(page.includes('<span class="tier">Unlimited license · license only</span>'))
+    assert.ok(page.includes('your license stays available here') && !/your files/.test(page))
+    assert.ok(!page.includes('class="fname"') && !/>download<\/a>/.test(page), 'no file rows or file buttons')
+    assert.ok(page.includes('download license (.pdf)') && page.includes('download license (.txt)'), 'the license buttons stay')
+
+    // mixed: beat 1 has an mp3, beat 2 goes out as its license only; only beat 2 is marked
+    const mixed = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'Half Files', customer_email: 'halffiles@example.com', items: [{ beat_title: 'With File', license_type: 'unlimited' }, { beat_title: 'Just Paper', license_type: 'unlimited' }], amount: '50', payment_method: 'zelle' } })
+    await upload(mixed.data.sale.id, 'with.mp3', mp3(), { item_id: mixed.data.items[0].id, slot: 'mp3' })
+    assert.equal((await api(`/api/admin/sales/${mixed.data.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
+    const [mm] = emailsTo('halffiles@example.com')
+    assert.equal(mm.body.subject, '"With File" + 1 more · your files are ready')
+    assert.ok(mm.body.text.includes('Beat: With File · Unlimited\n') && mm.body.text.includes('Beat: Just Paper · Unlimited · license only'))
+    assert.ok(!mm.body.text.includes('With File · Unlimited · license only'))
+    assert.ok(mm.body.text.includes('your files stay available'))
+    const mpage = (await fetchText(linkFrom(mm))).text
+    assert.ok(mpage.includes('<h2>With File</h2><span class="tier">Unlimited license</span>'))
+    assert.ok(mpage.includes('<h2>Just Paper</h2><span class="tier">Unlimited license · license only</span>'))
+    assert.ok(mpage.includes('<h1>your files.</h1>') && mpage.includes('class="fname"'))
+
+    // screenshots (QC only): the license-only page and its email, desktop and phone
+    const shotDir = process.env.SALES_SHOTS
+    if (!shotDir) return
+    const { chromium } = createRequire(import.meta.url)('playwright')
+    const browser = await chromium.launch()
+    try {
+      for (const [w, h, label] of [[1280, 900, 'desktop'], [390, 844, 'phone']]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2 })
+        const pg = await ctx.newPage()
+        await pg.goto(url)
+        await pg.screenshot({ path: join(shotDir, `license-only-page-${label}.png`), fullPage: true })
+        await pg.goto(linkFrom(mm))
+        await pg.screenshot({ path: join(shotDir, `mixed-page-${label}.png`), fullPage: true })
+        await pg.setContent(m.body.html, { waitUntil: 'load' })
+        await pg.screenshot({ path: join(shotDir, `license-only-email-${label}.png`), fullPage: true })
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('a draft sale\'s amount and method can be edited; the license fee follows; locked once a link or payment exists', async () => {
+    const c = (await newSale({ customer_name: 'Edit Me', customer_email: 'editme@example.com', beat_title: 'Draft Beat', license_type: 'unlimited', amount: '50', payment_method: 'zelle' })).data
+    const id = c.sale.id
+    const edit = (body) => api(`/api/admin/sales/${id}`, { method: 'PATCH', body })
+    const fee = (d) => d.items[0].license_terms.match(/Beat: "Draft Beat"\.( Fee: [^\n]*)?/)[0]
+    assert.equal(fee(c), 'Beat: "Draft Beat". Fee: $50.00.')
+
+    let r = await edit({ amount: '75' })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.sale.paid_text, '$75.00 · Zelle')
+    assert.equal(fee(r.data), 'Beat: "Draft Beat". Fee: $75.00.')
+    assert.equal(r.data.sale.license_terms, r.data.items[0].license_terms, 'the sale row mirrors beat 1')
+    assert.ok(r.data.events.some((e) => e.type === 'payment_edited' && e.detail === '$50.00 · Zelle -> $75.00 · Zelle'))
+
+    r = await edit({ amount: '0', payment_method: 'other', payment_label: 'Forearm Tattoo' })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.sale.paid_text, 'Forearm Tattoo')
+    assert.equal(r.data.sale.payment_label, 'Forearm Tattoo')
+    assert.equal(fee(r.data), 'Beat: "Draft Beat". Fee: Forearm Tattoo.')
+
+    r = await edit({ amount: '', payment_method: 'venmo' })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.sale.amount_omitted, true)
+    assert.equal(r.data.sale.paid_text, null)
+    assert.equal(r.data.sale.payment_label, '', 'the label goes with Other')
+    assert.equal(fee(r.data), 'Beat: "Draft Beat".', 'no amount: the fee sentence is dropped, never $0')
+
+    r = await edit({ amount: '40' })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.sale.amount_omitted, false)
+    assert.equal(fee(r.data), 'Beat: "Draft Beat". Fee: $40.00.', 'the fee sentence comes back')
+
+    // same rules as a new sale; a bad edit changes nothing
+    for (const [body, field] of [
+      [{ payment_method: 'stripe', amount: '' }, 'amount'],
+      [{ payment_method: 'stripe', amount: '0.25' }, 'amount'],
+      [{ payment_method: 'free', amount: '10' }, 'amount'],
+      [{ amount: '-5' }, 'amount'],
+      [{ amount: 'lots' }, 'amount'],
+      [{ payment_method: 'other', payment_label: '' }, 'payment_label'],
+      [{ payment_method: 'cash' }, 'payment_method'],
+    ]) {
+      const bad = await edit(body)
+      assert.equal(bad.status, 422, JSON.stringify(body))
+      assert.ok(bad.data.fields[field], `${JSON.stringify(body)} -> ${field}`)
+    }
+    const still = (await api(`/api/admin/sales/${id}`)).data
+    assert.equal(still.sale.paid_text, '$40.00 · Venmo')
+    // an unchanged edit logs nothing
+    const before = still.events.filter((e) => e.type === 'payment_edited').length
+    await edit({ amount: '40.00', payment_method: 'venmo' })
+    assert.equal((await api(`/api/admin/sales/${id}`)).data.events.filter((e) => e.type === 'payment_edited').length, before)
+
+    // to stripe, then the link: the stripe price uses the edited amount, and the amount locks
+    r = await edit({ amount: '60', payment_method: 'stripe' })
+    assert.equal(r.data.sale.paid_text, '$60.00 · Stripe')
+    const link = await api(`/api/admin/sales/${id}/stripe-link`, { method: 'POST', body: { no_files: true } })
+    assert.equal(link.status, 200)
+    assert.equal(mock.stripe.filter((x) => x.path === '/v1/prices' && x.params['metadata[sale_id]'] === id).at(-1).params.unit_amount, '6000')
+    const locked = await edit({ amount: '70' })
+    assert.equal(locked.status, 409)
+    assert.match(locked.data.error, /stripe link is already out/)
+
+    // a recorded (paid) sale is locked too, and its delivered license states the edited fee
+    const p = (await newSale({ customer_name: 'Edit Paid', customer_email: 'editpaid@example.com', beat_title: 'Paid Beat', license_type: 'unlimited', amount: '20', payment_method: 'zelle' })).data
+    await api(`/api/admin/sales/${p.sale.id}`, { method: 'PATCH', body: { amount: '35' } })
+    assert.equal((await api(`/api/admin/sales/${p.sale.id}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
+    assert.equal((await api(`/api/admin/sales/${p.sale.id}`, { method: 'PATCH', body: { amount: '1' } })).status, 409)
+    const txt = await (await fetch(`${linkFrom(emailsTo('editpaid@example.com')[0])}/license.txt`)).text()
+    assert.ok(txt.split('\n').includes('Fee        $35.00') && txt.includes('Fee: $35.00.') && !txt.includes('$20.00'))
+
+    // multi-beat: every beat's license states the new order total
+    const multi = await api('/api/admin/sales', { method: 'POST', body: { customer_name: 'Edit Multi', customer_email: 'editmulti@example.com', items: [{ beat_title: 'M1', license_type: 'unlimited' }, { beat_title: 'M2', license_type: 'unlimited' }], amount: '100', payment_method: 'zelle' } })
+    const em = await api(`/api/admin/sales/${multi.data.sale.id}`, { method: 'PATCH', body: { amount: '90' } })
+    assert.ok(em.data.items.every((it) => it.license_terms.includes('Fee: $90.00 order total.') && !it.license_terms.includes('$100.00')))
+  })
+
+  test('sales filters: draft / awaiting / paid / revoked / closed, with counts, combined with search', async () => {
+    const tag = `flt${Date.now().toString(36)}`
+    const mk = async (n, extra = {}) => (await newSale({ customer_name: `${tag} ${n}`, customer_email: `${tag}${n}@example.com`, beat_title: `${tag} beat`, license_type: 'unlimited', amount: '25', payment_method: 'zelle', ...extra })).data.sale.id
+    const ids = {
+      draft: await mk('draft'),
+      awaiting: await mk('awaiting', { payment_method: 'stripe' }),
+      paid: await mk('paid'),
+      revoked: await mk('revoked'),
+      closed: await mk('closed'),
+    }
+    assert.equal((await api(`/api/admin/sales/${ids.awaiting}/stripe-link`, { method: 'POST', body: { no_files: true } })).status, 200)
+    for (const k of ['paid', 'revoked']) assert.equal((await api(`/api/admin/sales/${ids[k]}/record-payment`, { method: 'POST', body: { method: 'zelle', no_files: true } })).status, 200)
+    assert.equal((await api(`/api/admin/sales/${ids.revoked}/revoke`, { method: 'POST', body: {} })).status, 200)
+    assert.equal((await api(`/api/admin/sales/${ids.closed}/cancel`, { method: 'POST', body: {} })).status, 200)
+
+    const rule = {
+      draft: (s) => s.status === 'draft',
+      awaiting: (s) => s.status === 'awaiting_payment',
+      paid: (s) => s.status === 'paid' && s.access === 'open',
+      revoked: (s) => s.status === 'paid' && s.access === 'revoked',
+      closed: (s) => ['cancelled', 'refunded', 'disputed'].includes(s.status),
+    }
+    const all = (await api('/api/admin/sales')).data
+    assert.equal(all.status, 'all')
+    assert.ok(all.sales.length < 200, 'the whole list fits, so counts can be checked against it')
+    assert.equal(all.counts.all, all.sales.length)
+    for (const [f, ok] of Object.entries(rule)) {
+      const r = await api(`/api/admin/sales?status=${f}`)
+      assert.equal(r.status, 200)
+      assert.equal(r.data.status, f)
+      assert.ok(r.data.sales.length > 0, `${f} has rows`)
+      assert.ok(r.data.sales.every(ok), `every ${f} row is ${f}`)
+      assert.ok(r.data.sales.every((s) => s.filter === f))
+      assert.deepEqual(r.data.sales.map((s) => s.id).sort(), all.sales.filter(ok).map((s) => s.id).sort(), `${f}: exactly the matching sales`)
+      assert.equal(r.data.counts[f], r.data.sales.length, `${f} count`)
+      assert.deepEqual(r.data.counts, all.counts, 'counts cover every filter, whatever is selected')
+      for (const [g, id] of Object.entries(ids)) assert.equal(r.data.sales.some((s) => s.id === id), g === f, `${tag} ${g} in ${f}?`)
+    }
+    assert.equal(Object.keys(rule).reduce((n, f) => n + all.counts[f], 0), all.counts.all)
+    // with a search: counts and rows are within the search
+    const q = await api(`/api/admin/sales?q=${tag}&status=paid`)
+    assert.deepEqual(q.data.sales.map((s) => s.id), [ids.paid])
+    assert.deepEqual(q.data.counts, { all: 5, draft: 1, awaiting: 1, paid: 1, revoked: 1, closed: 1 })
+    assert.equal((await api(`/api/admin/sales?q=${tag}&status=all`)).data.sales.length, 5)
+    const bad = await api('/api/admin/sales?status=pending')
+    assert.equal(bad.status, 400)
+    assert.match(bad.data.error, /unknown filter/)
+  })
+
+  test('admin in a real browser: stripe default, autosave restore and clear, draft edit, filters, small square cover art', async (t) => {
+    let chromium
+    try {
+      chromium = createRequire(import.meta.url)('playwright').chromium
+    } catch {
+      return t.skip('playwright not installed here')
+    }
+    const KEY = 'koast-sales-new:v1'
+    const art = join(ROOT, 'public', 'assets', 'koast.studio-logo.png') // 1056 x 332: wide, so the square crop shows
+    const name = cookie.slice(0, cookie.indexOf('='))
+    const value = cookie.slice(cookie.indexOf('=') + 1)
+    const shotDir = process.env.SALES_SHOTS
+    const shot = async (pg, file, full = true) => shotDir && pg.screenshot({ path: join(shotDir, file), fullPage: full })
+    const browser = await chromium.launch()
+    try {
+      for (const [w, h, label] of [[1280, 900, 'desktop'], [390, 844, 'phone']]) {
+        const who = `auto${label}${Date.now().toString(36)}`
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: shotDir ? 2 : 1 })
+        await ctx.addCookies([{ name, value, url: site.base }])
+        const pg = await ctx.newPage()
+        pg.on('dialog', (d) => d.accept())
+        const sales = pg.locator('#admin-sales')
+        const field = (l) => sales.getByLabel(l, { exact: true })
+        const saved = () => pg.evaluate((k) => localStorage.getItem(k), KEY)
+        const openNew = async () => {
+          await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+          await sales.getByRole('button', { name: 'new sale' }).click()
+          await field('name').waitFor()
+        }
+
+        // a fresh form: stripe is the method, nothing restored, nothing kept
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        await pg.evaluate((k) => localStorage.removeItem(k), KEY)
+        await openNew()
+        assert.equal(await field('method').inputValue(), 'stripe', 'stripe is the default method')
+        assert.equal(await sales.locator('[data-autosave]').count(), 0)
+        assert.equal(await saved(), null, 'an untouched form keeps nothing')
+
+        // fill it in, with cover art: a small square thumbnail, cropped (object-fit: cover), not stretched
+        await field('name').fill(`${who} Buyer`)
+        await field('email').fill(`${who}@example.com`)
+        await field('title').fill(`${who} beat`)
+        await field('amount (usd)').fill('80')
+        await sales.getByLabel('cover art file').setInputFiles(art)
+        const thumb = sales.locator('.sale-slot[data-slot="artwork"] .sale-thumb')
+        await thumb.locator('img').waitFor()
+        await pg.waitForFunction(() => document.querySelector('.sale-slot[data-slot="artwork"] .sale-thumb')?.getAttribute('data-state') === 'ok')
+        const box = await thumb.boundingBox()
+        assert.equal(Math.round(box.width), 48)
+        assert.equal(Math.round(box.height), 48)
+        const img = await thumb.locator('img').evaluate((el) => ({ fit: getComputedStyle(el).objectFit, w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height, nw: el.naturalWidth, nh: el.naturalHeight }))
+        assert.equal(img.fit, 'cover')
+        assert.equal(Math.round(img.w), 48)
+        assert.equal(Math.round(img.h), 48)
+        assert.ok(img.nw > img.nh * 2, 'a wide source, shown as a square crop')
+        await sales.locator('[data-autosave="saved"]').waitFor()
+        const kept = JSON.parse(await saved())
+        assert.equal(kept.v, 1)
+        assert.equal(kept.fields.customer_name, `${who} Buyer`)
+        assert.deepEqual(kept.items[0].files, ['koast.studio-logo.png'], 'file names only, never file data')
+        await shot(pg, `form-stripe-art-autosaved-${label}.png`)
+
+        // reload: the form comes back, says so, and nothing was created
+        await pg.reload()
+        await sales.getByRole('button', { name: 'new sale' }).click()
+        await sales.locator('[data-autosave="restored"]').waitFor()
+        assert.equal(await field('name').inputValue(), `${who} Buyer`)
+        assert.equal(await field('email').inputValue(), `${who}@example.com`)
+        assert.equal(await field('title').inputValue(), `${who} beat`)
+        assert.equal(await field('amount (usd)').inputValue(), '80')
+        assert.equal(await field('method').inputValue(), 'stripe')
+        assert.match(await sales.locator('[data-autosave="restored"]').innerText(), /files aren’t kept: add koast\.studio-logo\.png again/)
+        assert.equal((await api(`/api/admin/sales?q=${who}`)).data.sales.length, 0, 'restoring never creates a sale')
+        await shot(pg, `form-restored-${label}.png`)
+
+        // navigating away inside the admin and back keeps it too (saved on the way out)
+        await field('private').fill('left mid-typing')
+        await sales.getByRole('button', { name: 'all sales' }).click()
+        await sales.getByRole('button', { name: 'new sale' }).click()
+        assert.equal(await field('private').inputValue(), 'left mid-typing')
+
+        // create: the kept draft is cleared at once; a fresh form starts blank on stripe again
+        await sales.getByLabel('cover art file').setInputFiles(art)
+        await sales.getByRole('button', { name: 'create sale' }).click()
+        await sales.locator('.sale-title').waitFor()
+        assert.equal(await saved(), null, 'cleared after a successful create')
+        assert.equal((await api(`/api/admin/sales?q=${who}`)).data.sales.length, 1, 'exactly one sale')
+        // draft edit in the browser: amount + method
+        assert.equal(await sales.locator('[data-payment="view"] span').first().innerText(), '$80.00 · stripe')
+        await sales.getByRole('button', { name: 'edit amount / method' }).click()
+        await sales.locator('[data-payment="edit"]').getByLabel('method', { exact: true }).selectOption('zelle')
+        await sales.locator('[data-payment="edit"]').getByLabel('amount (usd)', { exact: true }).fill('65')
+        assert.equal(await sales.getByRole('button', { name: /^stripe link/ }).count(), 0, 'no link at the old amount while editing')
+        await shot(pg, `draft-edit-open-${label}.png`, false)
+        await sales.getByRole('button', { name: 'save amount / method' }).click()
+        await sales.locator('[data-payment="view"]').waitFor()
+        assert.equal(await sales.locator('[data-payment="view"] span').first().innerText(), '$65.00 · zelle')
+        assert.equal(await sales.locator('.sale-title + p').innerText(), '$65.00 · zelle')
+        assert.ok(await sales.getByRole('button', { name: 'paid · send files' }).isVisible(), 'now a manual sale: record the payment')
+        await shot(pg, `draft-edit-saved-${label}.png`, false)
+        await openNew()
+        assert.equal(await field('name').inputValue(), '')
+        assert.equal(await field('method').inputValue(), 'stripe')
+        assert.equal(await sales.locator('[data-autosave="restored"]').count(), 0)
+
+        // discard: the form starts over and nothing is kept
+        await field('name').fill('throw away')
+        await sales.locator('[data-autosave="saved"]').waitFor()
+        await sales.getByRole('button', { name: 'discard' }).click()
+        assert.equal(await field('name').inputValue(), '')
+        assert.equal(await saved(), null)
+
+        // stale (a week old) or foreign data is dropped, not restored
+        await pg.evaluate(([k, at]) => localStorage.setItem(k, JSON.stringify({ v: 1, at, fields: { customer_name: 'old', customer_email: '', amount: '', payment_method: 'zelle', payment_label: '', notes: '' }, items: [{ beat_title: 'old', beat_ref: '', license_type: 'lease', custom_terms: '', terms: false, files: [] }] })), [KEY, Date.now() - 8 * 24 * 3600 * 1000])
+        await openNew()
+        assert.equal(await field('name').inputValue(), '')
+        assert.equal(await saved(), null, 'stale draft removed')
+        await pg.evaluate((k) => localStorage.setItem(k, '{"v":9}'), KEY)
+        await openNew()
+        assert.equal(await field('method').inputValue(), 'stripe')
+        assert.equal(await saved(), null, 'unknown shape removed')
+
+        // the list: filters + small square cover art on rows
+        await pg.goto(`${site.base}/admin?v=${Date.now()}#sales`)
+        const chip = (n) => sales.getByRole('group', { name: 'filter sales by status' }).getByRole('button', { name: new RegExp(`^${n}\\b`) })
+        await chip('drafts').click()
+        await pg.waitForFunction(() => document.querySelector('[data-filter="draft"]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('ul[aria-label="sales"]'))
+        await sales.locator('ul[aria-label="sales"] li').first().waitFor()
+        const statuses = await sales.locator('ul[aria-label="sales"] .sale-row .text-right .t-small').allInnerTexts()
+        assert.ok(statuses.length > 0 && statuses.every((x) => x.startsWith('draft')), statuses.join(' | '))
+        const row = sales.getByRole('button', { name: new RegExp(`, ${who} Buyer$`) })
+        await row.locator('.sale-thumb[data-state="ok"] img').waitFor()
+        const rt = await row.locator('.sale-thumb').evaluate((el) => {
+          const i = el.querySelector('img')
+          const r = el.getBoundingClientRect()
+          return { w: r.width, h: r.height, fit: getComputedStyle(i).objectFit, alt: i.alt }
+        })
+        assert.deepEqual([Math.round(rt.w), Math.round(rt.h), rt.fit, rt.alt], [40, 40, 'cover', ''])
+        const blank = await sales.locator('.sale-thumb[data-state="none"]').first().boundingBox()
+        if (blank) assert.deepEqual([Math.round(blank.width), Math.round(blank.height)], [40, 40], 'rows without art keep the same square')
+        await shot(pg, `list-filter-drafts-${label}.png`, false)
+        await chip('paid').click()
+        await pg.waitForFunction(() => document.querySelector('[data-filter="paid"]')?.getAttribute('aria-pressed') === 'true')
+        await pg.waitForFunction(() => [...document.querySelectorAll('ul[aria-label="sales"] .sale-row .text-right .t-small')].every((e) => e.textContent.startsWith('paid')))
+        await shot(pg, `list-filter-paid-${label}.png`, false)
+        // kept for the session: back from a sale, or a reload, lands on the same filter
+        await pg.reload()
+        await pg.waitForFunction(() => document.querySelector('[data-filter="paid"]')?.getAttribute('aria-pressed') === 'true')
+        await chip('all').click()
+        await ctx.close()
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+
   test('older sales keep working: no beat rows, no slots, KS- order number', async () => {
     // a sale exactly as it was stored before migration 0005 (and before the K- prefix)
     const s = (await newSale({ customer_name: 'Old Timer', customer_email: 'old@example.com', beat_title: 'Vintage' })).data.sale

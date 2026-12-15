@@ -15,13 +15,27 @@ throwaway D1/R2 and mock Stripe / Resend (nothing real is called).
 5. **Short receipt email** (Cory's call): summary + button + next step + pointer to the full license; no license body.
 6. (rounds A to C) amount / $0 / Other label shown the same everywhere; cover art never a file; minimize per beat.
 
-## deferred, ranked
+## done in round F
 
-1. **Edit amount / method on a draft.** Today a wrong amount means cancel and recreate. Worth doing, but it touches the
-   Stripe link (must be voided and remade) and the stored license fee: a real change, not a polish item.
-2. **List filters** (draft / awaiting / paid / revoked). Search covers it for now; worth it once sales pile up.
-3. **New-sale default method** is Stripe. If most sales are manual (Zelle / Venmo / Other), default to the most used one.
-4. **Unsaved new-sale form is lost on reload.** A draft in sessionStorage would fix it; low risk but needs care with files.
-5. **Customer "save" button** is near-invisible while disabled (ghost style). Fine on purpose, could read "saved".
-6. **Stripe link id in the timeline** ("plink_..."): internal, harmless, could be hidden.
-7. **Phone tab strip** scrolls sideways with only a clipped pill as the hint. A fade on the right edge would say "more".
+1. **Edit amount / method on a draft** (was deferred #1): "edit amount / method" in the draft's get-paid block. Same
+   rules as a new sale; the license fee sentence is restated on every beat; logged as `payment_edited`. Draft only: once
+   a Stripe link exists (cancel + recreate) or the payment is recorded, it is locked (409).
+2. **List filters** (was #2): all / drafts / awaiting payment / paid / revoked / cancelled-refunded, with counts, server
+   side (`?status=`), combined with search, kept for the browser session.
+3. **Default method** (was #3): kept on Stripe on purpose (the usual way to get paid); now covered by a test, and an
+   autosaved form keeps whatever method was picked.
+4. **Unsaved new-sale form** (was #4): autosaved on this device (localStorage, 7 days), restored with a notice, cleared
+   the moment the sale is created or on discard. Files can't be kept: their names are, so the notice says what to re-add.
+5. **Cover art in the list**: each row shows the first beat's cover as a small square (40px, cropped, never stretched);
+   rows without art keep an empty square so the column lines up.
+6. **License-only wording**: the download page and the email mark beats with no files "license only", and the
+   retention line says license instead of files; the admin's share text follows.
+
+## still deferred, ranked
+
+1. **Customer "save" button** is near-invisible while disabled (ghost style). Fine on purpose, could read "saved".
+2. **Stripe link id in the timeline** ("plink_..."): internal, harmless, could be hidden.
+3. **Phone tab strip** scrolls sideways with only a clipped pill as the hint. A fade on the right edge would say "more"
+   (the new sales filter row already has one).
+4. **License copy on license-only sales**: the built-in templates list "Files: ... as delivered with this order"; on a
+   license-only sale that line is true but empty. It is license text, so it is left for Cory to word, not auto-edited.

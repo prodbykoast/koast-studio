@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
-import { ApiError, salesApi, type LicenseTemplate, type NewSale, type NewSaleItem, type SaleDetail, type SaleFile, type SaleItem, type SaleSummary, type SalesConfig, type SlotName } from './api.ts'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ApiError, salesApi, type LicenseTemplate, type NewSale, type NewSaleItem, type SaleDetail, type SaleFile, type SaleFilter, type SaleItem, type SaleList, type SalesConfig, type SlotName } from './api.ts'
 import { Field, labelClass, Pair, Problem, Select } from './ui.tsx'
 
 // admin > sales: direct sales / beat delivery. Several beats per sale, each with its own files (MP3, stems,
@@ -69,7 +69,7 @@ type ThumbSrc = { src: string; alt: string }
  * Fixed-size artwork thumbnail. The tile is always there while a thumbnail is wanted, so nothing moves: the image
  * fades in once loaded; while loading, or if it can't load, the tile stays empty (never a broken-image icon).
  */
-function Thumb({ src, alt }: ThumbSrc) {
+function Thumb({ src, alt, size = 48 }: ThumbSrc & { size?: 40 | 48 }) {
   // one Thumb per src (callers key it by src), so the state never carries over from another image
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
   // an image that finished before React saw it (cache, blob:) still counts
@@ -77,9 +77,9 @@ function Thumb({ src, alt }: ThumbSrc) {
     if (img?.complete) setState(img.naturalWidth > 0 ? 'ok' : 'error')
   }, [])
   return (
-    <span className="sale-thumb" data-state={state} aria-hidden={state === 'error' || undefined}>
+    <span className="sale-thumb" data-size={size} data-state={state} aria-hidden={state === 'error' || undefined}>
       {state !== 'error' && (
-        <img ref={seen} src={src} alt={alt} width={48} height={48} decoding="async" draggable={false} onLoad={() => setState('ok')} onError={() => setState('error')} />
+        <img ref={seen} src={src} alt={alt} width={size} height={size} decoding="async" draggable={false} onLoad={() => setState('ok')} onError={() => setState('error')} />
       )}
     </span>
   )
@@ -211,9 +211,38 @@ function Setup({ config }: { config: SalesConfig }) {
 
 /* ---- history + search ---- */
 
+const FILTERS: { value: SaleFilter; label: string; empty: string }[] = [
+  { value: 'all', label: 'all', empty: 'no sales yet.' },
+  { value: 'draft', label: 'drafts', empty: 'no drafts.' },
+  { value: 'awaiting', label: 'awaiting payment', empty: 'nothing awaiting payment.' },
+  { value: 'paid', label: 'paid', empty: 'no paid sales.' },
+  { value: 'revoked', label: 'revoked', empty: 'nothing revoked.' },
+  { value: 'closed', label: 'cancelled / refunded', empty: 'nothing cancelled or refunded.' },
+]
+const FILTER_KEY = 'koast-sales-filter'
+const readFilter = (): SaleFilter => {
+  try {
+    const v = sessionStorage.getItem(FILTER_KEY)
+    return FILTERS.some((f) => f.value === v) ? (v as SaleFilter) : 'all'
+  } catch {
+    return 'all'
+  }
+}
+
 function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
   const [q, setQ] = useState('')
-  const [data, setData] = useState<{ config: SalesConfig; sales: SaleSummary[] } | null>(null)
+  // the status filter, kept for this browser session (back from a sale lands on the same filter)
+  const [status, setStatusState] = useState<SaleFilter>(readFilter)
+  const setStatus = (f: SaleFilter) => {
+    setStatusState(f)
+    try {
+      if (f === 'all') sessionStorage.removeItem(FILTER_KEY)
+      else sessionStorage.setItem(FILTER_KEY, f)
+    } catch {
+      /* storage off: the filter still applies to this view */
+    }
+  }
+  const [data, setData] = useState<SaleList | null>(null)
   const [err, setErr] = useState('')
   const id = useId()
 
@@ -222,7 +251,7 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
     const t = window.setTimeout(
       () =>
         salesApi
-          .list(q.trim())
+          .list(q.trim(), status)
           .then((d) => live && (setData(d), setErr('')))
           .catch((e) => live && fail(e, setErr)),
       q ? 250 : 0,
@@ -231,8 +260,11 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
       live = false
       window.clearTimeout(t)
     }
-  }, [q, fail])
+  }, [q, status, fail])
 
+  // the rows on screen belong to the filter they were fetched for (no flash of the old filter's rows)
+  const shown = data && data.status === status ? data : null
+  const empty = FILTERS.find((f) => f.value === status)?.empty ?? 'no sales.'
   return (
     <div>
       {data && <Setup config={data.config} />}
@@ -240,19 +272,34 @@ function SalesList({ fail, open }: { fail: Fail; open: (id: string) => void }) {
         search
       </label>
       <input id={id} type="search" value={q} placeholder="name, email, beat or order" autoComplete="off" spellCheck={false} onChange={(e) => setQ(e.target.value)} className="field max-w-xl" />
+      <div className="sale-filters mt-6" role="group" aria-label="filter sales by status">
+        {FILTERS.map((f) => {
+          const n = data?.counts[f.value]
+          return (
+            <button key={f.value} type="button" className="sale-chip" data-filter={f.value} aria-pressed={status === f.value} onClick={() => setStatus(f.value)}>
+              <span>{f.label}</span>
+              {n !== undefined && <span className="sale-chip-n tabular-nums">{n}</span>}
+            </button>
+          )
+        })}
+      </div>
       {err && <Problem>{err}</Problem>}
-      {!data && !err && <p className="mt-6 text-mute lowercase">loading…</p>}
-      {data && data.sales.length === 0 && <p className="mt-8 text-mute lowercase">{q ? 'nothing matches.' : 'no sales yet.'}</p>}
-      {data && data.sales.length > 0 && (
-        <ul className="mt-8 border-t border-line" aria-label="sales">
-          {data.sales.map((s) => (
-            <li key={s.id} className="border-b border-line">
+      {!shown && !err && <p className="mt-6 text-mute lowercase">loading…</p>}
+      {shown && shown.sales.length === 0 && <p className="mt-8 text-mute lowercase">{q ? 'nothing matches.' : empty}</p>}
+      {shown && shown.sales.length > 0 && (
+        <ul className="mt-6 border-t border-line" aria-label="sales">
+          {shown.sales.map((s) => (
+            <li key={s.id} className="border-b border-line" data-sale={s.order}>
               <button type="button" className="sale-row" onClick={() => open(s.id)} aria-label={`open ${s.order}, ${s.customer_name}`}>
-                <span className="min-w-0">
-                  <span className="block truncate font-semibold text-bone">{s.customer_name}</span>
-                  <span className="t-small block truncate text-mute">
-                    {s.beat_title}
-                    {s.beats > 1 ? ` + ${s.beats - 1} more` : ` · ${s.license_name.toLowerCase()}`}
+                <span className="flex min-w-0 items-center gap-3">
+                  {/* the first beat's cover art, display only: a small fixed square, cropped to fit, never stretched */}
+                  {s.cover_url ? <Thumb key={s.cover_url} src={s.cover_url} alt="" size={40} /> : <span className="sale-thumb" data-size={40} data-state="none" aria-hidden="true" />}
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-bone">{s.customer_name}</span>
+                    <span className="t-small block truncate text-mute">
+                      {s.beat_title}
+                      {s.beats > 1 ? ` + ${s.beats - 1} more` : ` · ${s.license_name.toLowerCase()}`}
+                    </span>
                   </span>
                 </span>
                 <span className="text-right">
@@ -413,10 +460,134 @@ function Slot({
 type Draft = NewSaleItem & { key: number; files: Partial<Record<SlotName, File>>; terms: boolean }
 let draftKey = 0
 const blankItem = (): Draft => ({ key: ++draftKey, beat_title: '', beat_ref: '', license_type: 'lease', custom_terms: '', files: {}, terms: false })
+// a new sale starts on a stripe link (the usual way to get paid); the other methods are one pick away
+const BLANK = { customer_name: '', customer_email: '', amount: '', payment_method: 'stripe', payment_label: '', notes: '' }
+type Fields = typeof BLANK
+
+/* ---- autosave: the unsaved new-sale form, kept on this device until the sale is created or discarded ---- */
+
+// v1: bump if the shape changes (an older shape is dropped, not half-restored)
+export const AUTOSAVE_KEY = 'koast-sales-new:v1'
+const AUTOSAVE_TTL = 7 * 24 * 3600 * 1000
+type Saved = {
+  v: 1
+  at: number
+  fields: Fields
+  items: { beat_title: string; beat_ref: string; license_type: string; custom_terms: string; terms: boolean; files: string[] }[]
+}
+
+/** Nothing worth keeping: the blank form (files alone count: their names are kept to say what to add again). */
+const isBlank = (fields: Fields, items: Draft[]) =>
+  (Object.keys(BLANK) as (keyof Fields)[]).every((k) => fields[k].trim() === BLANK[k]) &&
+  items.length === 1 &&
+  !items[0].beat_title.trim() &&
+  !items[0].beat_ref.trim() &&
+  items[0].license_type === 'lease' &&
+  !items[0].custom_terms.trim() &&
+  !Object.values(items[0].files).some(Boolean)
+
+function readSaved(): Saved | null {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw) as Saved
+    const ok =
+      d?.v === 1 &&
+      typeof d.at === 'number' &&
+      Date.now() - d.at < AUTOSAVE_TTL &&
+      d.fields &&
+      (Object.keys(BLANK) as (keyof Fields)[]).every((k) => typeof d.fields[k] === 'string') &&
+      Array.isArray(d.items) &&
+      d.items.length >= 1 &&
+      d.items.length <= 10 &&
+      d.items.every((it) => it && typeof it.beat_title === 'string' && typeof it.license_type === 'string' && LICENSES.some((l) => l.value === it.license_type))
+    if (!ok || !METHODS.some((m) => m.value === d.fields.payment_method)) {
+      localStorage.removeItem(AUTOSAVE_KEY) // stale (too old) or not ours: drop it rather than restore half a form
+      return null
+    }
+    return d
+  } catch {
+    return null
+  }
+}
+const clearSaved = () => {
+  try {
+    localStorage.removeItem(AUTOSAVE_KEY)
+  } catch {
+    /* storage off: nothing was kept */
+  }
+}
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60000)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`
+}
 
 function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flash: string[]) => void }) {
-  const [v, setV] = useState({ customer_name: '', customer_email: '', amount: '', payment_method: 'stripe', payment_label: '', notes: '' })
-  const [items, setItems] = useState<Draft[]>(() => [blankItem()])
+  // a form left unsaved (reload, another tab, all sales and back) comes back as it was; files can't be kept
+  const [saved] = useState(readSaved)
+  const [v, setV] = useState<Fields>(() => (saved ? { ...BLANK, ...saved.fields } : BLANK))
+  const [items, setItems] = useState<Draft[]>(() =>
+    saved
+      ? saved.items.map((it) => ({ ...blankItem(), beat_title: it.beat_title, beat_ref: it.beat_ref ?? '', license_type: it.license_type, custom_terms: it.custom_terms ?? '', terms: !!it.terms }))
+      : [blankItem()],
+  )
+  const lostFiles = saved ? saved.items.flatMap((it) => (Array.isArray(it.files) ? it.files : [])) : []
+  const [restored, setRestored] = useState<{ at: number; files: string[] } | null>(saved ? { at: saved.at, files: lostFiles } : null)
+  const [savedAt, setSavedAt] = useState<number | null>(saved?.at ?? null)
+  // once the sale is created the draft is gone for good: no late save may bring it back
+  const done = useRef(false)
+  const latest = useRef({ v, items })
+  latest.current = { v, items }
+  const persist = useCallback(() => {
+    if (done.current) return
+    const { v, items } = latest.current
+    if (isBlank(v, items)) {
+      clearSaved()
+      setSavedAt(null)
+      return
+    }
+    const d: Saved = {
+      v: 1,
+      at: Date.now(),
+      fields: v,
+      items: items.map((it) => ({
+        beat_title: it.beat_title,
+        beat_ref: it.beat_ref,
+        license_type: it.license_type,
+        custom_terms: it.custom_terms,
+        terms: it.terms,
+        files: Object.values(it.files)
+          .filter((f): f is File => !!f)
+          .map((f) => f.name),
+      })),
+    }
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(d))
+      setSavedAt(d.at)
+    } catch {
+      /* storage full or off: the form still works, it just isn't kept */
+    }
+  }, [])
+  // save shortly after each change, and right away when the page is hidden / reloaded or the form goes away
+  useEffect(() => {
+    const t = window.setTimeout(persist, 400)
+    return () => window.clearTimeout(t)
+  }, [v, items, persist])
+  useEffect(() => {
+    window.addEventListener('pagehide', persist)
+    return () => {
+      window.removeEventListener('pagehide', persist)
+      persist()
+    }
+  }, [persist])
+  const discard = () => {
+    if (!window.confirm('discard this unsaved sale? the form starts over.')) return
+    clearSaved()
+    setV(BLANK)
+    setItems([blankItem()])
+    setRestored(null)
+    setSavedAt(null)
+  }
   // beats minimized in this form (the inputs stay mounted while minimized, so nothing is lost)
   const [mins, setMins] = useState<Set<number>>(() => new Set())
   const toggleMin = (k: number) => setMins((m) => (m.has(k) ? new Set([...m].filter((x) => x !== k)) : new Set([...m, k])))
@@ -438,6 +609,9 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
     let d: SaleDetail
     try {
       d = await salesApi.create(payload)
+      // the sale exists: the autosaved form is spent (a reload must not offer to create it twice)
+      done.current = true
+      clearSaved()
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
         setErr('check the marked fields.')
@@ -476,6 +650,20 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
         if (!busy) submit()
       }}
     >
+      {restored && (
+        <div className="sale-restored" role="status" data-autosave="restored">
+          <p className="t-small text-bone lowercase">restored your unsaved sale from {ago(restored.at)}. nothing has been created yet.</p>
+          {restored.files.length > 0 && <p className="t-small mt-1 text-dim lowercase">files aren’t kept: add {restored.files.join(', ')} again.</p>}
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+            <button type="button" className="sale-link" onClick={() => setRestored(null)}>
+              ok
+            </button>
+            <button type="button" className="sale-x" onClick={discard}>
+              discard and start over
+            </button>
+          </div>
+        </div>
+      )}
       <Block label="customer">
         <Pair>
           <Field label="name" value={v.customer_name} onChange={set('customer_name')} problem={fields.customer_name} />
@@ -564,6 +752,16 @@ function NewSaleForm({ fail, created }: { fail: Fail; created: (id: string, flas
           {busy || 'create sale'}
         </button>
         {err && <span className="t-small text-bone lowercase">{err}</span>}
+        {!busy && savedAt !== null && (
+          <span className="t-small ml-auto flex items-center gap-4 text-dim lowercase" data-autosave="saved">
+            draft kept on this device
+            {!restored && (
+              <button type="button" className="sale-x" onClick={discard}>
+                discard
+              </button>
+            )}
+          </span>
+        )}
       </div>
     </form>
   )
@@ -698,6 +896,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const [busy, setBusy] = useState('')
   const [notes, setNotes] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
+  const [editingPay, setEditingPay] = useState(false)
 
   const load = useCallback(() => {
     salesApi
@@ -730,6 +929,9 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
   const bare = items.filter((it) => !it.files.some((f) => f.status === 'ready' && f.kind !== 'artwork')).map((it) => it.beat_title)
   const emptyNote = bare.length === 0 ? '' : items.length > 1 && bare.length < items.length ? `no files on ${bare.map((t) => `“${t}”`).join(', ')}: those beats go out as license only.` : 'no files uploaded: the customer gets the license only.'
   const what = items.length > 1 ? `${items.length} beats` : `“${items[0]?.beat_title ?? sale.beat_title}”`
+  // every beat without files: the customer gets the license only, so the messages say license, not files
+  const licOnly = bare.length === items.length
+  const theirs = licOnly ? (items.length > 1 ? 'licenses' : 'license') : 'files'
   const paidWith = paidWithText(sale)
 
   return (
@@ -761,7 +963,9 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
 
       {sale.status === 'draft' && (
         <Block label="get paid">
-          {sale.payment_method === 'stripe' ? (
+          <EditPayment sale={sale} count={items.length} busy={busy} setBusy={setBusy} done={(x) => (setD(x), setNote([]))} fail={fail} onEditing={setEditingPay} />
+          {/* while the amount / method is being edited, nothing can be sent or linked at the old one */}
+          {editingPay ? null : sale.payment_method === 'stripe' ? (
             <button
               type="button"
               className="btn-solid"
@@ -771,7 +975,8 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
               {busy === 'stripe' ? 'making link…' : `stripe link · ${sale.amount}`}
             </button>
           ) : (
-            <RecordPayment sale={sale} busy={busy} emptyNote={emptyNote} act={act} />
+            // keyed by the payment, so an edit above resets the "paid with" pick to the new method
+            <RecordPayment key={`${sale.payment_method}:${sale.payment_label ?? ''}:${sale.amount_cents}`} sale={sale} busy={busy} emptyNote={emptyNote} act={act} />
           )}
           {emptyNote && (
             <div className="mt-3">
@@ -785,7 +990,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
         <Block label="waiting for payment">
           <div className="grid gap-8">
             {sale.payment_url && (
-              <LinkBox label="payment link" url={sale.payment_url} message={`hey ${first}, here's the payment link for ${what} (${sale.amount}). once it clears, your files hit your email:`} />
+              <LinkBox label="payment link" url={sale.payment_url} message={`hey ${first}, here's the payment link for ${what} (${sale.amount}). once it clears, your ${theirs} hit${theirs === 'license' ? 's' : ''} your email:`} />
             )}
             <details className="sale-more">
               <summary>paid another way</summary>
@@ -800,7 +1005,7 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
       {sale.status === 'paid' && (
         <Block label="delivery" aside={<span className="t-small text-dim">{sale.email_count ? `emailed ${sale.email_count}× · ${when(sale.email_sent_at)}` : 'not emailed'}</span>}>
           <div className="grid gap-5">
-            {sale.download_url ? <LinkBox label="download link" url={sale.download_url} message={`hey ${first}, your files for ${what} are ready:`} /> : <Note>{sale.access === 'revoked' ? 'access revoked.' : 'no working link.'}</Note>}
+            {sale.download_url ? <LinkBox label="download link" url={sale.download_url} message={`hey ${first}, your ${theirs} for ${what} ${theirs === 'license' ? 'is' : 'are'} ready:`} /> : <Note>{sale.access === 'revoked' ? 'access revoked.' : 'no working link.'}</Note>}
             {sale.email_error && <Problem>last email error: {sale.email_error}</Problem>}
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn-line admin-mini" disabled={!!busy || sale.access !== 'open'} onClick={() => act('resend', () => salesApi.action(sale.id, 'resend'))}>
@@ -886,6 +1091,67 @@ function SaleView({ id, flash, fail }: { id: string; flash?: string[]; fail: Fai
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * A draft's amount, method and Other label, editable until a stripe link is made or the payment is recorded. The
+ * server restates the license fee to match (and logs the change). Same rules as a new sale.
+ */
+function EditPayment({ sale, count, busy, setBusy, done, fail, onEditing }: { sale: SaleDetail['sale']; count: number; busy: string; setBusy: (b: string) => void; done: (d: SaleDetail) => void; fail: Fail; onEditing: (on: boolean) => void }) {
+  const start = () => ({ amount: sale.amount_omitted ? '' : sale.amount.replace(/^\$/, '').replace(/,/g, ''), payment_method: sale.payment_method, payment_label: sale.payment_label ?? '' })
+  const [edit, setEditState] = useState<ReturnType<typeof start> | null>(null)
+  const setEdit = (x: ReturnType<typeof start> | null) => {
+    setEditState(x)
+    onEditing(x !== null)
+  }
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [err, setErr] = useState('')
+  if (!edit)
+    return (
+      <div className="mb-6 flex flex-wrap items-baseline gap-x-5 gap-y-2" data-payment="view">
+        <span className="text-bone">{paidWithText(sale)}</span>
+        <button type="button" className="sale-link" disabled={!!busy} onClick={() => (setEdit(start()), setFields({}), setErr(''))}>
+          edit amount / method
+        </button>
+      </div>
+    )
+  const set = (k: keyof typeof edit) => (x: string) => setEditState((o) => o && { ...o, [k]: k === 'payment_label' ? x.slice(0, LABEL_MAX) : x, ...(k === 'payment_method' && x === 'free' ? { amount: '0' } : {}) })
+  const save = async () => {
+    setBusy('payment')
+    setErr('')
+    setFields({})
+    try {
+      const x = await salesApi.patch(sale.id, { amount: edit.amount, payment_method: edit.payment_method, payment_label: edit.payment_method === 'other' ? edit.payment_label : '' })
+      setEdit(null)
+      done(x)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 422) {
+        setErr('check the marked fields.')
+        setFields(e.fields)
+      } else fail(e, setErr)
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <div className="mb-8 grid gap-5" data-payment="edit">
+      <div className="grid gap-6 sm:grid-cols-3">
+        <Select label="method" value={edit.payment_method} options={METHODS} onChange={set('payment_method')} />
+        <Field label={count > 1 ? 'order total (usd)' : 'amount (usd)'} inputMode="decimal" value={edit.amount} onChange={set('amount')} problem={fields.amount} placeholder={edit.payment_method === 'stripe' ? '50' : 'optional'} />
+        {edit.payment_method === 'other' && <Field label="paid as" value={edit.payment_label} onChange={set('payment_label')} problem={fields.payment_label} placeholder="e.g. forearm tattoo" />}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn-solid admin-mini" disabled={!!busy} onClick={save}>
+          {busy === 'payment' ? 'saving…' : 'save amount / method'}
+        </button>
+        <button type="button" className="btn-line admin-mini" disabled={!!busy} onClick={() => setEdit(null)}>
+          cancel
+        </button>
+        {err && <span className="t-small text-bone lowercase">{err}</span>}
+      </div>
+      <Note>the license fee updates to match. once a stripe link is made or the payment is recorded, this locks.</Note>
     </div>
   )
 }

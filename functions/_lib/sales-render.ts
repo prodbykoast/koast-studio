@@ -24,6 +24,15 @@ export const CUSTOM_NOTE = 'these add to the license above. where they differ, t
 export const CUSTOM_NOTE_DOC = 'These add to the license above. Where they differ, these apply.'
 
 export const RETENTION_NOTE = 'your files stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
+/** The retention note for what was actually sent: files, or (license-only) the license(s). */
+export function retentionNote(licOnly: boolean, many: boolean): string {
+  if (!licOnly) return RETENTION_NOTE
+  return many
+    ? 'your licenses stay available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send them.'
+    : 'your license stays available at this link for 1 year from purchase. after that, reply to this email and we’ll re-send it.'
+}
+/** Marks a beat that went out with no files (cover art doesn't count): the same words on the page and in the email. */
+export const LICENSE_ONLY = 'license only'
 
 export function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -202,7 +211,8 @@ function shortTerms(raw: string): string {
 }
 
 /** fileCount: deliverable files (artwork excluded). covers: beat id -> absolute cover image address (scoped, image only). */
-export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {} }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; covers?: Record<string, string> }) {
+/** fileCounts: beat id -> its deliverable file count (marks the beats that go out as their license only). */
+export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts, covers = {} }: { sale: SaleRow; items: ItemRow[]; url: string; origin: string; fileCount?: number; fileCounts?: Record<string, number>; covers?: Record<string, string> }) {
   const order = orderFor(sale)
   const many = items.length > 1
   // "BEAT" · your files are ready   /   "BEAT" + 2 more · your files are ready (no order number: it's in the body)
@@ -210,6 +220,10 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
   const date = longDate(sale.paid_at ?? sale.created_at)
   // license only (no files; cover art doesn't count): say what they actually get
   const licOnly = fileCount === 0
+  // a beat with no files of its own (license-only sale, or one beat of a mixed sale) says so wherever it is listed
+  const bare = (it: ItemRow) => licOnly || (fileCounts ? (fileCounts[it.id] ?? 0) === 0 : false)
+  const tag = (it: ItemRow) => (bare(it) ? ` · ${LICENSE_ONLY}` : '')
+  const retention = retentionNote(licOnly, many)
   const ready = licOnly ? (many ? 'your licenses are ready' : 'your license is ready') : 'your files are ready'
   const subject = `"${items[0].beat_title}"${many ? ` + ${items.length - 1} more` : ''} · ${ready}`
   // short and scannable: what they got, the button, the next step. The full license lives on the download page
@@ -227,7 +241,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
 
   const summary: [string, string][] = [
     ['Order', order],
-    ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}`]),
+    ...items.map((it): [string, string] => [many ? 'Beat' : 'Item', `${it.beat_title} · ${it.license_name}${tag(it)}`]),
     ...paidRow(sale, 1),
     ['Date', date],
   ]
@@ -267,7 +281,7 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, covers = {}
   // so with images blocked the row keeps its shape and still reads (the title is real text, not part of the image).
   // The image sits outside the Gmail blend layers (ink), which would otherwise invert the picture.
   const titleText = (it: ItemRow) => `<p class="tx" style="margin:0;${t(15, BONE, 'line-height:22px;font-weight:600;')}">${esc(it.beat_title)}</p>
-<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license</p>`
+<p class="mu" style="margin:2px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(it.license_name)} license${esc(tag(it))}</p>`
   const heading = (it: ItemRow) => {
     const cover = covers[it.id]
     if (!cover) return `<div style="margin:10px 0 0;">${ink(titleText(it))}</div>`
@@ -329,7 +343,7 @@ u + .body .gd{background:${BLACK};mix-blend-mode:difference}
 <p class="mu" style="margin:10px 0 0;${t(14, MUTE, 'line-height:22px;')}">${esc(intro)}</p>`)}
 ${emailButton(url, cta)}
 ${ink(`<p class="mu" style="margin:16px 0 0;${t(13, MUTE, 'line-height:20px;')}">${esc(next)}</p>
-<p class="dm" style="margin:8px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(RETENTION_NOTE)} keep this link private.</p>`)}</td></tr>
+<p class="dm" style="margin:8px 0 0;${t(12, DIM, 'line-height:18px;')}">${esc(retention)} keep this link private.</p>`)}</td></tr>
 ${rule}
 <tr><td ${cell('28px 0 32px')}><table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}">${rows}</table></td></tr>
 ${licenses}
@@ -350,7 +364,7 @@ ${rule}
     '',
     `${cta}: ${url}`,
     next,
-    `${RETENTION_NOTE} keep this link private.`,
+    `${retention} keep this link private.`,
     '',
     '---',
     '',
@@ -360,7 +374,7 @@ ${rule}
       '---',
       '',
       many ? `LICENSE ${i + 1} OF ${items.length}` : 'LICENSE',
-      `${it.beat_title} · ${it.license_name} license`,
+      `${it.beat_title} · ${it.license_name} license${tag(it)}`,
       ...(shortTerms(it.custom_terms) ? ['', 'CUSTOM TERMS', `(${CUSTOM_NOTE_DOC})`, shortTerms(it.custom_terms)] : []),
       '',
       `full license: ${url}/${licensePath(i, 'txt')} (.txt) · ${url}/${licensePath(i, 'pdf')} (.pdf) (also on your download page)`,
@@ -449,6 +463,8 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
   const beats = items
     .map((it, i) => {
       const mine = files.filter((f) => (f.item_id && ids.has(f.item_id) ? f.item_id === it.id : i === 0))
+      // no files for this beat: its license is what they get, and the heading says so (same words as the email)
+      const tier = `${esc(it.license_name)} license${mine.length ? '' : ` · ${LICENSE_ONLY}`}`
       const list = mine.length
         ? `<ul>${mine
             .map(
@@ -467,7 +483,7 @@ export function downloadPage(sale: SaleRow, items: ItemRow[], files: FileRow[], 
       const dl = (ext: 'txt' | 'pdf') =>
         `<a class="btn" href="/d/${token}/${licensePath(i, ext)}" download aria-label="download the ${esc(it.beat_title)} license (.${ext})">download license (.${ext})</a>`
       return `<section class="beat" aria-label="${esc(it.beat_title)}">
-${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${esc(it.license_name)} license</span></div>`}
+${thumb ? `<div class="beat-head has-cover">${thumb}<div class="beat-name"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div></div>` : `<div class="beat-head"><h2>${esc(it.beat_title)}</h2><span class="tier">${tier}</span></div>`}
 ${list}
 <div class="license"><p class="label">license</p><div class="terms">${esc(it.license_terms)}</div>${custom}
 <div class="lic-dl">${dl('pdf')}${dl('txt')}</div></div>
@@ -480,7 +496,7 @@ ${list}
 <h1>${files.length ? 'your files.' : items.length > 1 ? 'your licenses.' : 'your license.'}</h1>
 <p class="meta">${[paidLine(sale), longDate(sale.paid_at ?? sale.created_at)].filter(Boolean).map((x) => esc(x as string)).join(' · ')}</p>
 ${beats}
-<p class="note">${esc(RETENTION_NOTE.replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,
+<p class="note">${esc(retentionNote(!files.length, items.length > 1).replace('at this link', 'here').replace('reply to this email', 'reply to your receipt email'))} keep this link private.</p>`,
   )
 }
 

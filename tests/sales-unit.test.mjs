@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail } from './functions/_lib/sales-render'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, downloadPage, retentionNote, LICENSE_ONLY } from './functions/_lib/sales-render'; export { restateFee, fillTemplate } from './functions/_lib/licenses'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -138,4 +138,48 @@ test('amount display: one rule for every combination of method, amount and Other
   }
   assert.equal(lib.feeText(s('venmo', 9000), 2), '$90.00 order total')
   assert.equal(lib.feeText(s('other', 0, { payment_label: 'Trade' }), 2), 'Trade', 'no "order total" without an amount')
+})
+
+test('restateFee: swaps, adds and drops the license fee sentence (draft amount / method edits)', () => {
+  const base = 'Order KST-100, dated May 1, 2026.\nLicensor: Koast. Licensee: Ann.\nBeat: "Gold". Fee: {{amount}}.\n\nKoast grants Ann...'
+  const filled = (amount) => lib.fillTemplate(base, { customer: 'Ann', beat: 'Gold', date: 'May 1, 2026', amount, order: 'KST-100' })
+  // swap: $50 -> $75
+  assert.equal(lib.restateFee(filled('$50.00'), '$50.00', '$75.00'), filled('$75.00'))
+  // to a label, and to one with parentheses and $ (regex-special characters stay literal)
+  assert.equal(lib.restateFee(filled('$50.00'), '$50.00', 'Forearm Tattoo'), filled('Forearm Tattoo'))
+  assert.equal(lib.restateFee(filled('$120.00 order total (Service)'), '$120.00 order total (Service)', '$0.00'), filled('$0.00'))
+  // blank amount (no fee sentence) -> an amount: the sentence comes back on the beat line
+  assert.equal(filled(''), 'Order KST-100, dated May 1, 2026.\nLicensor: Koast. Licensee: Ann.\nBeat: "Gold".\n\nKoast grants Ann...')
+  assert.equal(lib.restateFee(filled(''), '', '$40.00'), filled('$40.00'))
+  // an amount -> blank: the sentence goes (never "Fee: ." or an invented $0)
+  assert.equal(lib.restateFee(filled('$40.00'), '$40.00', ''), filled(''))
+  // nothing to do
+  assert.equal(lib.restateFee(filled('$40.00'), '$40.00', '$40.00'), filled('$40.00'))
+  assert.equal(lib.restateFee(filled(''), '', ''), filled(''))
+})
+
+test('license only: the page and the email mark the same beats with the same words', () => {
+  const sale = { id: 's_' + '1'.repeat(24), order_no: 'KST-321', customer_name: 'Ann Lee', customer_email: 'ann@example.com', created_at: '2026-05-01T10:00:00Z', paid_at: '2026-05-01T10:00:00Z', payment_method: 'zelle', payment_label: '', amount_cents: 5000, amount_omitted: 0, currency: 'usd', license_terms: 'x', beat_title: 'One' }
+  const item = (id, t) => ({ id, beat_title: t, beat_ref: null, license_name: 'Lease', license_type: 'lease', license_version: 1, license_terms: 'terms', custom_terms: '' })
+  const a = item('i_a', 'One'), b = item('i_b', 'Two')
+  const file = { id: 'f_' + 'a'.repeat(24), item_id: 'i_a', filename: 'one.mp3', kind: 'mp3', size: 2048 }
+  assert.equal(lib.LICENSE_ONLY, 'license only')
+  // mixed: beat Two has no files
+  const page = lib.downloadPage(sale, [a, b], [file], 'TOKEN')
+  assert.ok(page.includes('<h2>One</h2><span class="tier">Lease license</span>'))
+  assert.ok(page.includes('<h2>Two</h2><span class="tier">Lease license · license only</span>'))
+  assert.ok(page.includes('your files stay available here'))
+  const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_a: 1, i_b: 0 } })
+  assert.ok(mail.text.includes('Beat: One · Lease\n') && mail.text.includes('Beat: Two · Lease · license only'))
+  assert.ok(mail.text.includes('Two · Lease license · license only') && !mail.text.includes('One · Lease license · license only'))
+  assert.ok(mail.html.includes('Lease license · license only'))
+  assert.ok(mail.text.includes('your files stay available'))
+  // all license-only: every beat marked, nothing says "files"
+  const only = lib.downloadPage(sale, [a, b], [], 'TOKEN')
+  assert.ok(only.includes('<h1>your licenses.</h1>') && (only.match(/· license only<\/span>/g) ?? []).length === 2)
+  assert.ok(only.includes('your licenses stay available here') && !/your files/.test(only))
+  const m2 = lib.deliveryEmail({ sale, items: [a], url: 'https://x/d/T', origin: 'https://x', fileCount: 0, fileCounts: { i_a: 0 } })
+  assert.equal(m2.subject, '"One" · your license is ready')
+  assert.ok(m2.text.includes('Item: One · Lease · license only') && m2.text.includes('download your license: https://x/d/T'))
+  assert.ok(m2.text.includes(lib.retentionNote(true, false)) && !/your files/.test(m2.text + m2.html))
 })

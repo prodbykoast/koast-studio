@@ -1010,6 +1010,92 @@ textarea.field-line {
 .sale-thumb[data-state='ok'] > img {
   opacity: 1;
 }
+/* small square cover art: a fixed tile, the image cropped to fill it (object-fit: cover), never stretched */
+.sale-thumb {
+  aspect-ratio: 1;
+}
+.sale-thumb[data-size='40'] {
+  width: 40px;
+  height: 40px;
+  border-radius: 5px;
+}
+/* a row with no cover art keeps the same column, as a quieter empty tile */
+.sale-thumb[data-state='none'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+/* status filters: one row of pills; on a phone the row scrolls sideways instead of wrapping into a wall */
+.sale-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+@media (max-width: 639px) {
+  .sale-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -1.25rem;
+    padding-inline: 1.25rem;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  }
+  .sale-filters::-webkit-scrollbar {
+    display: none;
+  }
+}
+.sale-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 40px;
+  padding: 0 0.95rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  color: var(--color-mute);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-transform: lowercase;
+  white-space: nowrap;
+  transition:
+    color var(--dur-hover) var(--ease-hover),
+    border-color var(--dur-hover) var(--ease-hover),
+    background-color var(--dur-hover) var(--ease-hover);
+}
+.sale-chip-n {
+  color: var(--color-dim);
+  font-size: 0.8125rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sale-chip:hover {
+    border-color: var(--color-mute);
+    color: var(--color-bone);
+  }
+}
+.sale-chip[aria-pressed='true'] {
+  background: var(--color-bone);
+  border-color: var(--color-bone);
+  color: var(--color-ink);
+}
+.sale-chip[aria-pressed='true'] .sale-chip-n {
+  color: var(--color-ink);
+  opacity: 0.6;
+}
+.sale-chip:focus-visible {
+  outline: 2px solid var(--color-bone);
+  outline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .sale-chip {
+    min-height: 44px;
+  }
+}
+/* the autosaved new-sale form came back: say so, once, at the top */
+.sale-restored {
+  padding: 0.25rem 0 0.25rem 0.875rem;
+  border-left: 2px solid var(--color-bone);
+}
 .sale-bar {
   display: block;
   height: 2px;
@@ -1048,6 +1134,7 @@ textarea.field-line {
 }
 @media (prefers-reduced-motion: reduce) {
   .sale-thumb > img,
+  .sale-chip,
   .sale-slot,
   .sale-row,
   .sale-link,

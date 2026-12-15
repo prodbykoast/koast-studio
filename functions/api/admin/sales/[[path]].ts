@@ -1,6 +1,7 @@
 // /api/admin/sales/* (auth: ../_middleware.ts, like every /api/admin route). One router for the sales tab:
 //
-// GET    /api/admin/sales?q=                      list (search by customer name / email / beat) + what's configured
+// GET    /api/admin/sales?q=&status=             list (search by customer name / email / beat / order; status filter:
+//                                                  all | draft | awaiting | paid | revoked | closed) + counts per filter
 // POST   /api/admin/sales                         create a draft sale: {customer, items: [{beat_title, beat_ref,
 //                                                  license_type, custom_terms}], amount, payment_method, payment_label}
 //                                                  (or the older single-beat fields). License text copied in now.
@@ -22,7 +23,7 @@
 // POST   /api/admin/sales/<id>/revoke             stop all downloads for this sale
 // POST   /api/admin/sales/<id>/cancel             close the sale (deactivates a pending Stripe link first)
 import { json, type Env } from '../../../_lib/env'
-import { DEFAULT_TEMPLATES, fillTemplate, isLicenseType, readTemplate, readTemplates } from '../../../_lib/licenses'
+import { DEFAULT_TEMPLATES, fillTemplate, isLicenseType, readTemplate, readTemplates, restateFee } from '../../../_lib/licenses'
 import {
   accessOf,
   beatKey,
@@ -57,6 +58,7 @@ import {
   withOrderNumber,
   orderQuery,
   PART_BYTES,
+  PREVIEW_MAX,
   PAYMENT_LABEL_MAX,
   readyFiles,
   isDeliverable,
@@ -69,6 +71,7 @@ import {
   StripeError,
   tokenFor,
   type FileRow,
+  type Method,
   type ItemRow,
   type SaleRow,
 } from '../../../_lib/sales'
@@ -169,35 +172,81 @@ async function detail(env: Env, db: D1Database, id: string, origin: string, extr
 
 /* ---- handlers ---- */
 
+/** The list's status filters. "paid" is a paid sale whose downloads are on; "revoked" a paid one switched off. */
+export const FILTERS = {
+  draft: "status = 'draft'",
+  awaiting: "status = 'awaiting_payment'",
+  paid: "status = 'paid' AND access_revoked_at IS NULL",
+  revoked: "status = 'paid' AND access_revoked_at IS NOT NULL",
+  closed: "status IN ('cancelled','refunded','disputed')",
+} as const
+type Filter = keyof typeof FILTERS
+const isFilter = (v: string): v is Filter => Object.hasOwn(FILTERS, v)
+
+function filterOf(row: { status: string; rv: number }): Filter {
+  if (row.status === 'draft') return 'draft'
+  if (row.status === 'awaiting_payment') return 'awaiting'
+  if (row.status === 'paid') return row.rv ? 'revoked' : 'paid'
+  return 'closed'
+}
+
 async function list(env: Env, db: D1Database, url: URL) {
   const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100)
+  const rawStatus = (url.searchParams.get('status') ?? '').trim()
+  if (rawStatus && rawStatus !== 'all' && !isFilter(rawStatus)) return bad(`unknown filter. use one of: all, ${Object.keys(FILTERS).join(', ')}.`, 400)
+  const status: Filter | null = isFilter(rawStatus) ? rawStatus : null
   const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
   // an order number finds its sale: KST-123 by its stored number, an older K- / KS-XXXXXXXX by the sale id
   const oq = orderQuery(q)
   const kst = oq && 'kst' in oq ? oq.kst : '-'
   const code = oq && 'code' in oq ? `s_${oq.code}%` : '-'
-  const where = "customer_name LIKE ?1 ESCAPE '\\' OR customer_email LIKE ?1 ESCAPE '\\' OR beat_title LIKE ?1 ESCAPE '\\' OR id LIKE ?2"
-  const items = '(SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = sales.id) AS item_count'
+  const base = "customer_name LIKE ?1 ESCAPE '\\' OR customer_email LIKE ?1 ESCAPE '\\' OR beat_title LIKE ?1 ESCAPE '\\' OR id LIKE ?2"
   const more = "OR id IN (SELECT sale_id FROM sale_items WHERE beat_title LIKE ?1 ESCAPE '\\')"
+  const items = '(SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = sales.id) AS item_count'
+  // the first beat's cover art (display only): a ready jpg / png the admin preview route can show
+  const art = `f.sale_id = sales.id AND f.kind = 'artwork' AND f.status = 'ready' AND f.content_type IN ('image/jpeg','image/png') AND f.size > 0 AND f.size <= ${PREVIEW_MAX}`
+  const coverNew = `(SELECT f.id FROM sale_files f LEFT JOIN sale_items i ON i.id = f.item_id WHERE ${art} ORDER BY COALESCE(i.position, 1), f.created_at DESC LIMIT 1) AS cover_id`
+  const coverOld = `(SELECT f.id FROM sale_files f WHERE ${art} ORDER BY f.created_at DESC LIMIT 1) AS cover_id`
   // newest schema first; a database without migration 0006 (order_no) or 0005 (sale_items) falls back a step
-  const tries = [
-    q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} OR order_no = ?3 ORDER BY created_at DESC LIMIT 200` : `SELECT *, ${items} FROM sales ORDER BY created_at DESC LIMIT 200`,
-    q ? `SELECT *, ${items} FROM sales WHERE ${where} ${more} ORDER BY created_at DESC LIMIT 200` : null,
-    q ? `SELECT * FROM sales WHERE ${where} ORDER BY created_at DESC LIMIT 200` : 'SELECT * FROM sales ORDER BY created_at DESC LIMIT 200',
-  ].filter((x): x is string => !!x)
-  let results: (SaleRow & { item_count?: number })[] | undefined
-  for (const sql of tries) {
-    try {
+  const tiers = [
+    { where: q ? `${base} ${more} OR order_no = ?3` : '', cols: `${items}, ${coverNew}` },
+    { where: q ? `${base} ${more}` : '', cols: `${items}, ${coverNew}` },
+    { where: q ? base : '', cols: coverOld },
+  ]
+  const filter = status ? FILTERS[status] : ''
+  const whereOf = (w: string, f: string) => [w && `(${w})`, f && `(${f})`].filter(Boolean).join(' AND ') || '1 = 1'
+  type Row = SaleRow & { item_count?: number; cover_id?: string | null }
+  let results: Row[] = []
+  let counts: { status: string; rv: number; n: number }[] = []
+  for (const [n, t] of tiers.entries()) {
+    const binds = q ? [like, code, ...(t.where.includes('?3') ? [kst] : [])] : []
+    const run = <T,>(sql: string) => {
       const stmt = db.prepare(sql)
-      results = (await (q ? stmt.bind(like, code, ...(sql.includes('?3') ? [kst] : [])) : stmt).all<SaleRow & { item_count?: number }>()).results
+      return (binds.length ? stmt.bind(...binds) : stmt).all<T>()
+    }
+    try {
+      ;[results, counts] = await Promise.all([
+        run<Row>(`SELECT *, ${t.cols} FROM sales WHERE ${whereOf(t.where, filter)} ORDER BY created_at DESC LIMIT 200`).then((r) => r.results ?? []),
+        run<{ status: string; rv: number; n: number }>(
+          `SELECT status, (access_revoked_at IS NOT NULL) AS rv, COUNT(*) AS n FROM sales WHERE ${whereOf(t.where, '')} GROUP BY status, rv`,
+        ).then((r) => r.results ?? []),
+      ])
       break
     } catch (e) {
-      if (!isMissingSchema(e) || sql === tries[tries.length - 1]) throw e
+      if (!isMissingSchema(e) || n === tiers.length - 1) throw e
     }
+  }
+  // how many sales each filter holds (within the search, if any), so the filter row can show it
+  const totals: Record<Filter | 'all', number> = { all: 0, draft: 0, awaiting: 0, paid: 0, revoked: 0, closed: 0 }
+  for (const c of counts) {
+    totals[filterOf(c)] += Number(c.n)
+    totals.all += Number(c.n)
   }
   return json({
     config: salesConfig(env),
-    sales: (results ?? []).map((s) => ({
+    status: status ?? 'all',
+    counts: totals,
+    sales: results.map((s) => ({
       id: s.id,
       order: orderFor(s),
       created_at: s.created_at,
@@ -211,6 +260,8 @@ async function list(env: Env, db: D1Database, url: URL) {
       method_label: methodLabel(s),
       status: s.status,
       access: accessOf(s),
+      filter: filterOf({ status: s.status, rv: s.access_revoked_at ? 1 : 0 }),
+      cover_url: s.cover_id ? `/api/admin/sales/${s.id}/files/${s.cover_id}/preview` : null,
     })),
   })
 }
@@ -226,19 +277,40 @@ function paymentLabel(method: unknown, raw: unknown): { label: string; error?: s
 
 type ItemInput = { title: string; ref: string; type: string; custom: string }
 
+type Money = { method: Method; cents: number; omitted: boolean; label: string }
+
+/**
+ * Amount + method + Other label, one rule for a new sale and for editing a draft. The amount is optional: blank = no
+ * amount stated (stored as 0 + amount_omitted); "0" = an explicit $0. Stripe needs at least $0.50; free is 0.
+ */
+function readMoney(b: Record<string, unknown>, errors: Record<string, string>): Money | null {
+  const method = b.payment_method
+  const rawAmount = typeof b.amount === 'number' ? String(b.amount) : typeof b.amount === 'string' ? b.amount.trim() : ''
+  const omitted = rawAmount === '' && b.amount !== 0
+  const cents = omitted ? 0 : toCents(rawAmount)
+  const label = paymentLabel(method, b.payment_label)
+  if (!isMethod(method)) errors.payment_method = 'pick a payment method.'
+  if (label.error) errors.payment_label = label.error
+  if (/^-/.test(rawAmount)) errors.amount = "the amount can't be negative."
+  else if (cents === null || cents > 100_000_00) errors.amount = 'enter an amount like 50 or 49.99, or leave it blank.'
+  else if (method === 'free' && cents !== 0) errors.amount = 'a free sale is 0 (or leave the amount blank).'
+  else if (method === 'stripe' && (omitted || cents < 50)) errors.amount = 'stripe needs an amount of at least $0.50. for a $0 or unpriced sale, pick another method (other, zelle, venmo, apple pay).'
+  if (!isMethod(method) || cents === null || errors.amount || errors.payment_label) return null
+  return { method, cents, omitted: omitted && method !== 'free', label: label.label }
+}
+
+/** A blank amount needs migration 0007 (amount_omitted); without it, say so instead of failing on the column. */
+async function omittedUnsupported(db: D1Database): Promise<boolean> {
+  return db.prepare('SELECT amount_omitted FROM sales LIMIT 0').all().then(() => false, (e) => isMissingSchema(e))
+}
+
 async function create(env: Env, db: D1Database, request: Request, origin: string) {
   const b = await body(request)
   if (b instanceof Response) return b
   const errors: Record<string, string> = {}
   const name = str(b.customer_name, 120).replace(/[\r\n]+/g, ' ')
   const email = str(b.customer_email, 254)
-  const method = b.payment_method
   const notes = typeof b.notes === 'string' ? b.notes.replace(/\r\n/g, '\n') : ''
-  // the amount is optional: blank = no amount stated (stored as 0 + amount_omitted); "0" = an explicit $0
-  const rawAmount = typeof b.amount === 'number' ? String(b.amount) : typeof b.amount === 'string' ? b.amount.trim() : ''
-  const omitted = rawAmount === '' && b.amount !== 0
-  const cents = omitted ? 0 : toCents(rawAmount)
-  const label = paymentLabel(method, b.payment_label)
 
   // several beats ({items: [...]}) or the older single-beat fields
   const multi = Array.isArray(b.items)
@@ -261,25 +333,18 @@ async function create(env: Env, db: D1Database, request: Request, origin: string
 
   if (!name || name.length > 120) errors.customer_name = 'name is required (max 120).'
   if (!email || email.length > 254 || !EMAIL_RE.test(email) || /[\r\n,;<>]/.test(email)) errors.customer_email = 'enter a valid email.'
-  if (!isMethod(method)) errors.payment_method = 'pick a payment method.'
-  if (label.error) errors.payment_label = label.error
   if (notes.length > 5000) errors.notes = 'max 5,000 characters.'
-  if (/^-/.test(rawAmount)) errors.amount = "the amount can't be negative."
-  else if (cents === null || cents > 100_000_00) errors.amount = 'enter an amount like 50 or 49.99, or leave it blank.'
-  else if (method === 'free' && cents !== 0) errors.amount = 'a free sale is 0 (or leave the amount blank).'
-  else if (method === 'stripe' && (omitted || cents < 50)) errors.amount = 'stripe needs an amount of at least $0.50. for a $0 or unpriced sale, pick another method (other, zelle, venmo, apple pay).'
-  if (Object.keys(errors).length || !isMethod(method) || cents === null) return bad('invalid', 422, { fields: errors })
-  if (omitted && method !== 'free') {
-    const missing = await db.prepare('SELECT amount_omitted FROM sales LIMIT 0').all().then(() => false, (e) => isMissingSchema(e))
-    if (missing) return bad('apply migrations/0007_optional_amount.sql to leave the amount blank (or enter one).', 503)
-  }
+  const money_ = readMoney(b, errors)
+  if (Object.keys(errors).length || !money_) return bad('invalid', 422, { fields: errors })
+  const { method, cents, omitted, label } = money_
+  if (omitted && (await omittedUnsupported(db))) return bad('apply migrations/0007_optional_amount.sql to leave the amount blank (or enter one).', 503)
 
   const id = newId('s_')
   const at = nowIso()
   // a KST- number no sale has yet (see withOrderNumber: unique index + retry on collision)
   const r = await withOrderNumber(
     async () => ((await db.prepare('SELECT order_no FROM sales WHERE order_no IS NOT NULL').all<{ order_no: string }>()).results ?? []).map((x) => x.order_no),
-    (order) => insertSale(env, db, origin, { id, at, order, name, email, method, cents, omitted: omitted && method !== 'free', label: label.label, notes, items }),
+    (order) => insertSale(env, db, origin, { id, at, order, name, email, method, cents, omitted, label, notes, items }),
   )
   if ('exhausted' in r) return bad('every order number (KST-100 to KST-999) is used: the order number format needs more digits.', 503)
   return r.value
@@ -377,6 +442,10 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
     const err = await saveCustomTerms(db, sale, b.custom_terms)
     if (err) return err
   }
+  if ('amount' in b || 'payment_method' in b || 'payment_label' in b) {
+    const err = await savePayment(db, sale, b)
+    if (err) return err
+  }
   if (sets.length) {
     sets.push('updated_at = ?')
     vals.push(nowIso(), sale.id)
@@ -384,6 +453,56 @@ async function patch(env: Env, db: D1Database, request: Request, sale: SaleRow, 
   }
   return detail(env, db, sale.id, origin)
 }
+
+/**
+ * Edit a draft's amount, payment method and Other label: {amount, payment_method, payment_label} (all three are read
+ * together, with the same rules as a new sale; a missing one keeps the sale's own). Draft only: once a Stripe link
+ * exists the customer may be paying it, and once paid the receipt and license are out. The license copy states the
+ * fee, so each beat's "Fee: X." sentence is restated to match (added when an amount appears, dropped when it goes).
+ */
+async function savePayment(db: D1Database, sale: SaleRow, b: Record<string, unknown>): Promise<Response | null> {
+  if (sale.status !== 'draft')
+    return bad(
+      sale.status === 'awaiting_payment'
+        ? 'the stripe link is already out: cancel this sale and make a new one to change the amount or method.'
+        : `the amount and method are locked (this sale is ${sale.status.replace('_', ' ')}).`,
+      409,
+    )
+  const cur = {
+    amount: sale.amount_omitted ? '' : (sale.amount_cents / 100).toFixed(2),
+    payment_method: sale.payment_method,
+    payment_label: sale.payment_label ?? '',
+  }
+  const errors: Record<string, string> = {}
+  const next = readMoney({ ...cur, ...pick(b, ['amount', 'payment_method', 'payment_label']) }, errors)
+  if (!next) return bad('invalid', 422, { fields: errors })
+  if (next.omitted && (await omittedUnsupported(db))) return bad('apply migrations/0007_optional_amount.sql to leave the amount blank (or enter one).', 503)
+  const withLabel = 'payment_label' in sale
+  if (!withLabel && next.label) return bad('apply migrations/0005_sale_items.sql to name an "other" payment.', 503)
+  const before = { payment_method: sale.payment_method, payment_label: sale.payment_label ?? '', amount_cents: sale.amount_cents, amount_omitted: sale.amount_omitted ? 1 : 0 }
+  const after = { payment_method: next.method, payment_label: next.label, amount_cents: next.cents, amount_omitted: next.omitted ? 1 : 0 }
+  if (JSON.stringify(before) === JSON.stringify(after)) return null
+
+  const items = await storedItems(db, sale.id)
+  const count = Math.max(1, items.length)
+  const restate = (t: string) => restateFee(t, feeText(before, count), feeText(after, count))
+  const at = nowIso()
+  const cols = ['payment_method = ?1', 'amount_cents = ?2', 'license_terms = ?3', 'updated_at = ?4', ...(withLabel ? ['payment_label = ?6'] : []), ...('amount_omitted' in sale ? ['amount_omitted = ?7'] : [])]
+  await db.batch([
+    db
+      .prepare(`UPDATE sales SET ${cols.join(', ')} WHERE id = ?5 AND status = 'draft'`)
+      .bind(next.method, next.cents, restate(sale.license_terms), at, sale.id, next.label, after.amount_omitted),
+    ...items.map((it) => db.prepare('UPDATE sale_items SET license_terms = ?1 WHERE id = ?2').bind(restate(it.license_terms), it.id)),
+  ])
+  const shown = (m: typeof before) => {
+    const p = paidText(m)
+    return p === 'Free' ? 'free' : (p ?? `no amount · ${methodLabel(m)}`)
+  }
+  await logEvent(db, sale.id, 'payment_edited', `${shown(before)} -> ${shown(after)}`)
+  return null
+}
+
+const pick = (b: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter((k) => k in b).map((k) => [k, b[k]]))
 
 /**
  * Edit or clear a beat's custom terms: {<item id>: text}. Only before the customer has the license (draft or
