@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(mkdtempSync(join(tmpdir(), 'koast-unit-')), 'lib.cjs')
-buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_BLEND_CSS, TEXT_CREAM_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
+buildSync({ stdin: { contents: "export * from './functions/_lib/sales'; export { emailButton, deliveryEmail, contentsLine, downloadPage, retentionNote, NO_FILES, RETENTION_NOTE, formatPath, licenseTable, licenseText, licensePdf, licenseCopy, BUTTON_TEXT_CSS, TEXT_WHITE_CSS } from './functions/_lib/sales-render'; export { restateFee, fillTemplate, DEFAULT_TEMPLATES } from './functions/_lib/licenses'; export { landingSocials } from './functions/_lib/socials'; export { DEFAULTS } from './src/content/defaults'", resolveDir: ROOT, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent' })
 const lib = createRequire(import.meta.url)(out)
 
 const all = Array.from({ length: 900 }, (_, i) => `KST-${100 + i}`)
@@ -98,7 +98,7 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.match(css, /--font-sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif/)
 
   const html = lib.emailButton('https://koast.studio/d/abc', 'download')
-  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)"><span class="bm"><span class="bdf"><span class="bt">download<\/span><\/span><\/span><\/a>/)?.[1]
+  const a = html.match(/<a class="btn" href="https:\/\/koast\.studio\/d\/abc" style="([^"]+)"><span class="bl">download<\/span><\/a>/)?.[1]
   assert.ok(a, html)
   const style = Object.fromEntries(a.split(';').filter(Boolean).map((d) => d.split(/:(.*)/s).slice(0, 2).map((x) => x.trim())))
   assert.equal(style['background-color'], '#ffffff !important')
@@ -112,6 +112,7 @@ test('email button is the site .btn-solid: white pill, black text, Inter Tight 6
   assert.equal(style['letter-spacing'], 'normal')
   assert.equal(style['text-transform'], 'lowercase')
   assert.equal(style.padding, '16px 24px 17px', '0 1.5rem sides; 16 + 15 + 17 = 48px tall')
+  assert.equal(style['-webkit-tap-highlight-color'], 'transparent', 'no tap highlight')
   assert.ok(html.startsWith('<table role="presentation"'), 'table-based')
   // bulletproof: the white and the radius live on the link alone; the cell and table behind it are the card's black
   assert.match(html, /<td class="btn-cell" bgcolor="#000000" style="padding:0;background-color:#000000 !important;background-image:linear-gradient\(#000000,#000000\) !important;">/)
@@ -288,17 +289,20 @@ test('download page: each license is a collapsed summary with licensor/licensee,
   assert.ok(!LABEL.test(visible), 'no version label on the page')
 })
 
-test('email button reads "Download your files", full width, and carries the Gmail dark-mode lock (gradient + blend)', () => {
+test('email button reads "Download your files", full width, and carries the Gmail dark-mode lock (gradient fill, clipped dark label, no highlight)', () => {
   const item = realItem('lease')
   const mail = lib.deliveryEmail({ sale: realSale, items: [item], url: 'https://x/d/T', origin: 'https://x', fileCount: 1, fileCounts: { i_1: 1 } })
   const main = mail.html.match(/<a class="btn" href="https:\/\/x\/d\/T" style="([^"]+)">([\s\S]*?)<\/a>/)
   assert.ok(main, 'main button')
   assert.ok(main[1].includes('background-image:linear-gradient(#ffffff,#ffffff) !important'), 'gradient-locked white')
   assert.ok(main[1].startsWith('display:block;text-align:center;') && main[1].includes('text-transform:none;'), 'full width, the label as written')
-  assert.equal(main[2], '<span class="bm"><span class="bdf"><span class="bt">Download your files</span></span></span>')
+  assert.equal(main[2], '<span class="bl">Download your files</span>')
   assert.equal((mail.html.match(/<a class="btn"/g) ?? []).length, 1, 'the only button')
-  for (const rule of ['u + .body .bm{background:#ffffff;mix-blend-mode:multiply}', 'u + .body .bdf{background:#000000;mix-blend-mode:difference}', 'u + .body .bt{color:#f9f9f9!important}']) assert.ok(mail.html.includes(rule), rule)
-  assert.ok(mail.html.includes(lib.BUTTON_BLEND_CSS))
+  assert.equal(lib.BUTTON_TEXT_CSS, 'u + .body .bl{color:#060606!important;background-image:linear-gradient(#060606,#060606)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}')
+  // the highlight is gone: no blend layers, no span backgrounds behind the label, no hover/active/focus effects
+  assert.ok(!/mix-blend-mode|class="b(m|df|t)"|\.b(m|df|t)\{/.test(mail.html), 'no blend highlight spans')
+  assert.ok(!/\.btn:(hover|active|focus)|a:hover/.test(mail.html), 'no hover / press highlight')
+  assert.ok(mail.html.includes(lib.BUTTON_TEXT_CSS))
   assert.ok(mail.text.includes('\nDownload your files: https://x/d/T\n'), 'the plain text carries the link')
   // the other pills keep the site's lowercase button style
   assert.match(lib.emailButton('https://x', 'download'), /text-transform:lowercase;/)
@@ -379,8 +383,18 @@ test('email button stays a white pill with dark "download" text under simulated 
     assert.ok(g.light > 0.6, `mostly white ${JSON.stringify(g)}`)
     assert.ok(g.dark > 0.03, `with dark text on it ${JSON.stringify(g)}`)
     // and the text pixels are the dark ones: no light-on-white (the text would vanish)
-    const blend = await page.evaluate(() => getComputedStyle(document.querySelector('a.btn .bdf')).mixBlendMode)
-    assert.equal(blend, 'difference', 'the Gmail-only blend applied in the simulation')
+    const fill = await page.evaluate(() => getComputedStyle(document.querySelector('a.btn .bl')).webkitTextFillColor)
+    assert.equal(fill, 'rgba(0, 0, 0, 0)', 'the Gmail-only clip lock applied in the simulation')
+    // no highlight box: the label's own box (where the old blend spans painted) is the pill's white outside the glyphs
+    const lb = await page.evaluate(() => { const r = document.querySelector('a.btn .bl').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
+    const ring = await page.evaluate(async ({ b64, b }) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+      const px = (x, y) => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3))
+      return [px(b.x - 4, b.y + b.h / 2), px(b.x + b.w + 4, b.y + b.h / 2), px(b.x + 1, b.y + 1), px(b.x + b.w - 2, b.y + b.h - 2)]
+    }, { b64: (await page.screenshot()).toString('base64'), b: lb })
+    assert.ok(ring.every((p) => p.every((v) => v === 255)), `no box around the label ${JSON.stringify(ring)}`)
     // no grey / white box around the pill: just outside it (3px off each side) and in its square corners (outside the
     // round ends) the pixels are the card's black, normal and simulated Gmail dark
     const halo = async (html) => {
@@ -576,7 +590,7 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
   }
   // a zero value is still a stated value; commas for thousands
   assert.ok(lib.deliveryEmail(args([{ ...a, value_cents: 125000 }])).text.includes('$1,250.00 value, $0 / trade'))
-  // the rest of the email keeps its rules: cream only, no order line, lowercase name, no licence words
+  // the rest of the email keeps its rules: white text only, no order line, lowercase name, no licence words
   assert.ok(!m.html.includes('KST-480') && m.text.includes('thanks jordan.') && !/#a9a397|#858075/.test(m.html))
   // the download page shows no value price
   const page = lib.downloadPage(trade, [a, b], [], 'T', {}, [])
@@ -585,17 +599,17 @@ test('value price: on a $0 receipt a traded beat shows its value crossed out, th
   assert.ok(!lib.licenseText(trade, a, [a, b]).includes('250.00') && !lib.licenseText(trade, a, [a, b]).includes('trade'))
 })
 
-test('email text: every heading and line sits in the Gmail cream lock (gradient clipped to the text) with an inline cream fallback, and reads cream under a simulated Gmail inversion', async () => {
+test('email text: every heading and line sits in the Gmail white lock (gradient clipped to the text) with an inline white fallback, and reads white under a simulated Gmail inversion', async () => {
   const { chromium } = createRequire(import.meta.url)('playwright')
-  const CREAM = [0xef, 0xe7, 0xd6]
+  const CREAM = [0xff, 0xff, 0xff] // the email text colour: white
   const a = { ...realItem('lease'), id: 'i_a', beat_title: 'Traded One', value_cents: 25000 }
   const b = { ...realItem('lease'), id: 'i_b', beat_title: 'Plain Two', value_cents: null }
   const sale = { ...realSale, payment_method: 'other', payment_label: 'Forearm Tattoo', amount_cents: 0 }
   const SOC = lib.landingSocials({})
   const mail = lib.deliveryEmail({ sale, items: [a, b], url: 'https://x/d/T', origin: 'https://x', fileCount: 2, fileCounts: { i_a: 1, i_b: 1 }, contents: { i_a: ['mp3'], i_b: ['wav'] }, socials: SOC })
-  // markup: the Gmail rule (clip + transparent fill together, one rule), no leftover blend layers, inline cream everywhere
-  assert.ok(mail.html.includes(lib.TEXT_CREAM_CSS))
-  assert.match(lib.TEXT_CREAM_CSS, /^u \+ \.body \.tc\{color:#efe7d6!important;background-image:linear-gradient\(#efe7d6,#efe7d6\)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important\}/)
+  // markup: the Gmail rule (clip + transparent fill together, one rule), no leftover blend layers, inline white everywhere
+  assert.ok(mail.html.includes(lib.TEXT_WHITE_CSS))
+  assert.match(lib.TEXT_WHITE_CSS, /^u \+ \.body \.tc\{color:#ffffff!important;background-image:linear-gradient\(#ffffff,#ffffff\)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important\}/)
   assert.ok(!/class="g[sd]"|\.gs\{|\.gd\{/.test(mail.html), 'the old blend layers are gone')
   const inline = mail.html.replace(/<style[\s\S]*?<\/style>/, '').replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '')
   assert.ok(!/-webkit-text-fill-color|background-clip/.test(inline), 'never transparent inline: the fill and clip live only in the Gmail rule')
@@ -625,14 +639,14 @@ test('email text: every heading and line sits in the Gmail cream lock (gradient 
       }
       return out
     })
-    assert.deepEqual(loose, [], 'text outside the cream lock')
+    assert.deepEqual(loose, [], 'text outside the white lock')
     const texts = await page.evaluate(() => [...document.querySelectorAll('.tc')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()))
     for (const t of ['Order confirmed.', 'thanks jordan.', 'Your order', 'Traded One', '$250.00', '$0 / trade', 'Payment', 'Paid with', 'Forearm Tattoo', 'Need help?', 'the link works for 1 year', 'koast.studio']) assert.ok(texts.some((x) => x.includes(t)), t)
-    // every element with text inside .tc keeps an inline cream color (the fallback)
+    // every element with text inside .tc keeps an inline white color (the fallback)
     const colors = await page.evaluate(() => [...new Set([...document.querySelectorAll('.tc *')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).color))])
-    assert.deepEqual(colors, ['rgb(239, 231, 214)'], 'fallback colour is cream')
+    assert.deepEqual(colors, ['rgb(255, 255, 255)'], 'fallback colour is white')
 
-    // brightest pixel of an element's text: cream, not blue
+    // brightest pixel of an element's text: white, not blue
     const ink = async (sel) => {
       const el = page.locator(sel).first()
       const png = await el.screenshot()
@@ -652,21 +666,21 @@ test('email text: every heading and line sits in the Gmail cream lock (gradient 
     }
     const near = (px) => px.every((v, i) => Math.abs(v - CREAM[i]) <= 6)
     const targets = ['h1', 'p:has-text("thanks jordan")', 'p:has-text("Your order")', 'p:has-text("Traded One")', 's', 'td:has-text("Forearm Tattoo") >> nth=-1', 'p:has-text("reply to this email")', 'a:has-text("koast.studio")']
-    // normal render: inline cream
+    // normal render: inline white
     for (const t of targets) assert.ok(near(await ink(t)), `normal ${t}: ${await ink(t)}`)
-    // simulated Gmail: inline colours inverted (cream -> navy), stylesheet left alone, body after <u>
+    // simulated Gmail: inline colours inverted (white -> black), stylesheet left alone, body after <u>
     await page.setContent(gmail(mail.html))
     for (const t of targets) {
       const px = await ink(t)
-      assert.ok(near(px), `gmail ${t}: ${px} is not cream`)
+      assert.ok(near(px), `gmail ${t}: ${px} is not white`)
     }
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.tc')).webkitTextFillColor), 'rgba(0, 0, 0, 0)', 'the clip is what paints it')
-    // the same simulation without the lock shows the bug it fixes: inverted cream is navy-blue
-    await page.setContent(gmail(mail.html.replace(lib.TEXT_CREAM_CSS, '')))
+    // the same simulation without the lock shows the bug it fixes: inverted white goes dark (invisible on black)
+    await page.setContent(gmail(mail.html.replace(lib.TEXT_WHITE_CSS, '')))
     const bug = await ink('h1')
-    assert.ok(bug[2] > bug[0] && !near(bug), `control: inverted cream reads blue ${bug}`)
+    assert.ok(Math.max(...bug) < 40, `control: inverted white text goes dark ${bug}`)
     // fallback: a client that drops the rule (or can't clip) never gets transparent text, it shows the inline colour
-    await page.setContent(mail.html.replace(/<link[^>]+>/, '').replace(lib.TEXT_CREAM_CSS, ''))
+    await page.setContent(mail.html.replace(/<link[^>]+>/, '').replace(lib.TEXT_WHITE_CSS, ''))
     assert.ok(near(await ink('h1')) && near(await ink('s')))
     if (process.env.SALES_SHOTS) {
       await page.setContent(gmail(mail.html))

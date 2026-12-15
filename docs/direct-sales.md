@@ -55,16 +55,16 @@ receipt and the license by email. Separate from the rest of the site: its own ad
     has). Uploaded artwork is private (its `/cover/...` address works only for a paid sale) and is never sent to Stripe; with no
     catalog match the product has no image.
 - **Delivery**: one email per order (from `koast <deliveries@koast.studio>`, reply-to the contact-form address, i.e. management):
-  subject always **"Your files are ready"** (no beat title, no order number). A black card (`max-width:600px`, 1px `#1f1f22`
-  border, 16px radius) on the site's ink-3 page (`#0d0d0e`). **All text is the site cream** (`#efe7d6`, no grey): hierarchy
-  comes from size and weight only. The button keeps its dark label on white. Inter Tight.
+  subject always **"Your files are ready"** (no beat title, no order number). A black card (`max-width:600px`, no
+  border, 16px radius) on the site's ink-3 page (`#0d0d0e`). **All text is white** (`#ffffff`, no cream, no grey): hierarchy
+  comes from size and weight only. (The download page keeps the site cream.) The button keeps its dark label on white. Inter Tight.
   Top to bottom, same order in the HTML and the plain text:
   1. the Koast logo (opaque `email-logo.png`);
   2. **"Order confirmed."**, the date, and one line ("thanks ann. your files are ready to download." / no files at all:
      "thanks ann. everything for your order is on your download page."). The buyer's first name is shown lowercase (display
      only; the stored name is unchanged). **No order number in the email** (not in the body, preheader or text version);
      it stays on the sale, the download page and the license files;
-  3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail blend layers), "Beat", the title, what it
+  3. "Your order": per beat a 104px cover (alt "cover art: <beat>", outside the Gmail text lock), "Beat", the title, what it
      carries ("WAV + MP3 + Stems", from the delivered files; "no files" only on a bare beat in a mixed sale) and its price
      line: on a **$0 receipt** (free, an explicit $0, a $0 + Other label, or no amount) a beat with a **value price** shows
      it crossed out, then "$0 / trade" (~~$250.00~~ $0 / trade; plain text: `$250.00 value, $0 / trade`). On a paid
@@ -111,7 +111,7 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   Home does (admin-saved content over the defaults, only entries with an address, in order), so an admin edit changes all three.
   The page draws the same SVG marks as the site (`src/components/social-marks.ts`, now the one source for
   `src/components/SocialIcons.tsx` too; Home's markup is byte-identical to before). The email uses hosted PNGs
-  (`public/assets/email-{instagram,tiktok,youtube}.png`, bone on opaque black so dark-mode inversion can't flip them, 48px
+  (`public/assets/email-{instagram,tiktok,youtube}.png`, white on opaque black so dark-mode inversion can't flip them, 48px
   drawn at 24px, alt text = the network name), generated from the same marks by `scripts/make-email-icons.mjs` (rerun if a
   mark changes); the plain text lists `instagram: <url>` etc.
 - **Tap / selection highlight (fixed).** The download page is standalone HTML, not the React site, and never set
@@ -140,23 +140,25 @@ receipt and the license by email. Separate from the rest of the site: its own ad
   `deliveryEmail`): `dark only` color-scheme metas, bgcolor everywhere, inline `!important` colors, a black gradient behind
   every black ground (inverters leave background images alone), and a logo with its black background baked in
   (`public/assets/email-logo.png`, opaque).
-- **Cream text in Gmail** (`TEXT_CREAM_CSS`): Gmail inverts inline colours, so inline cream `#efe7d6` came out navy
-  `#101829`, which read as blue (the old black blend layers could not undo that). Every heading and line now sits in a
-  `<div class="tc">`; a Gmail-only rule (`u + .body .tc`) paints the text with a cream `linear-gradient` clipped to the
-  glyphs (`background-clip:text`, transparent fill). Gmail recolours colours, not images, so the cream survives. The rule
-  also sets `color:#efe7d6!important` and cream strike/underline colours. Fallbacks: clients without the rule (Outlook,
-  Apple Mail, anything that drops `<style>`) show the inline cream; the transparent fill never appears inline, so text can't
-  vanish. White was allowed as a last resort but is not used: a white inline fallback would be inverted the same way cream
-  is, so it does not help. Known gap: a Gmail client that strips the whole `<style>` block (Gmail app with a non-Google
-  account) only has the inline cream and may still invert it; nothing CSS-based can run there.
+- **White text in Gmail** (`TEXT_WHITE_CSS`): Gmail inverts inline colours (cream `#efe7d6` came out navy, white goes
+  dark), so a plain white colour is not enough. Every heading and line sits in a `<div class="tc">`; a Gmail-only rule
+  (`u + .body .tc`) paints the text with a white `linear-gradient` clipped to the glyphs (`background-clip:text`,
+  transparent fill). Gmail recolours colours, not images, so the white survives. The rule also sets
+  `color:#ffffff!important` and white strike/underline colours. Fallbacks: clients without the rule (Outlook, Apple Mail,
+  anything that drops `<style>`) show the inline white on the black card; the transparent fill and the clip only exist
+  together inside that one rule, never inline, so text can't go invisible. Known gap: a Gmail client that strips the whole
+  `<style>` block (Gmail app with a non-Google account) only has the inline white and may still invert it; nothing
+  CSS-based can run there.
 - **No frame**: the card has no border (`border:0`), outline or shadow in any client; the only lines left are the
   content dividers (total row, footer). The card is still black on the site's ink-3 page, so a faint tone step shows at
   its edge; that is the background, not a border.
 - **Buttons** stay a white pill with dark text in Gmail: the white fill is also a `linear-gradient` image, and the label is
-  wrapped in `.bm > .bdf > .bt` spans that only Gmail styles: light text, blended dark by a black `difference` layer, laid on
-  the white by a white `multiply` layer. Outlook gets a VML `roundrect` (no stroke).
+  one `<span class="bl">` that the same Gmail-only clip lock paints dark (`BUTTON_TEXT_CSS`, `#060606`). **No highlight**:
+  the old blend spans (`.bm`/`.bdf`/`.bt`, white `multiply` + black `difference` backgrounds) painted a box behind the label
+  and are gone, there are no hover/press styles in the email, and the link sets `-webkit-tap-highlight-color:transparent`.
+  Outlook gets a VML `roundrect` (no stroke).
 - **Checks**: tests render the email under a simulated Gmail inversion (inline colours and bgcolor inverted, images and the
-  style block left alone) and read the pixels: text cream, no line on the card edge, button white. Previews of that
+  style block left alone) and read the pixels: text white, no line on the card edge, button white with a dark label and no box behind it. Previews of that
   simulation: `docs/previews/email/trade-gmail-sim-600.png` / `-375.png`. It is a simulation, not Gmail itself.
 - **Older sales** (made before `0005`) have no beat rows: they show as one beat, read from the sale itself, and work as before.
   Access, revoke, refund and cancel always apply to the whole order.

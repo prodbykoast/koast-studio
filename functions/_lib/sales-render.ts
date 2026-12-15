@@ -1,5 +1,5 @@
 // HTML + plain text for the delivery email, the customer download page (/d/<token>) and the license files
-// (/d/<token>/license[-n].txt|pdf). Koast look: true black, cream type, small tracked labels, hairlines, lots of
+// (/d/<token>/license[-n].txt|pdf). Koast look: true black, cream type (the email: white), small tracked labels, hairlines, lots of
 // air. No cards or panels. A sale can carry several beats; each one shows its own license.
 import { textPdf, type PdfImage, type PdfLine } from './pdf'
 import { LOGO } from './license-logo'
@@ -223,18 +223,17 @@ export function licensePdf(sale: SaleRow, item: ItemRow, items: ItemRow[]): Uint
  * Dark mode, the link:
  *  - the white fill is a background-image gradient as well as a colour; Gmail's inversion rewrites colours but never
  *    images, so the pill stays white (the "gradient lock");
- *  - the label sits in three spans (.bm > .bdf > .bt). Only in Gmail (`u + .body`, see BUTTON_BLEND_CSS) the label is
- *    set light (#f9f9f9, from the stylesheet, which Gmail leaves alone), then blended: .bdf (black, difference) turns
- *    the light text dark and its black ground white, and .bm (white, multiply) lays that onto the white pill
- *    unchanged. Result: dark text on white, inverted or not. Everywhere else the spans carry no style and the label
- *    is the link's own #060606.
+ *  - the label is one span (.bl). Only in Gmail (`u + .body`, see BUTTON_TEXT_CSS) it is painted the same way: a dark
+ *    gradient clipped to the glyphs with a transparent fill, so it stays dark on the white pill. No blend layers and no
+ *    span backgrounds, so there is no box or highlight behind the label. Everywhere else the span carries no style and
+ *    the label is the link's own #060606. No tap highlight either (-webkit-tap-highlight-color: transparent).
  */
 export function emailButton(href: string, text: string, opt: { keepCase?: boolean; margin?: string; full?: boolean; width?: number } = {}): string {
   const white = `background-color:${WHITE} !important;background-image:linear-gradient(${WHITE},${WHITE}) !important;`
   const black = `background-color:${BLACK} !important;background-image:linear-gradient(${BLACK},${BLACK}) !important;`
   const label = opt.keepCase ? text : text.toLowerCase()
   const display = opt.full ? 'display:block;text-align:center;' : 'display:inline-block;'
-  const link = `<a class="btn" href="${esc(href)}" style="${display}${white}border-radius:999px;padding:16px 24px 17px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:${opt.keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">${esc(text)}</span></span></span></a>`
+  const link = `<a class="btn" href="${esc(href)}" style="${display}${white}border-radius:999px;padding:16px 24px 17px;font-family:${SITE_FONT};font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:${opt.keepCase ? 'none' : 'lowercase'};white-space:nowrap;color:${INK} !important;text-decoration:none;-webkit-tap-highlight-color:transparent;"><span class="bl">${esc(text)}</span></a>`
   const vmlWidth = opt.width ?? (opt.full ? 520 : Math.round(label.length * 9 + 48))
   const vml = `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${esc(href)}" style="height:48px;v-text-anchor:middle;width:${vmlWidth}px;" arcsize="50%" stroke="f" fillcolor="${WHITE}"><w:anchorlock/><center style="color:${INK};font-family:Arial,sans-serif;font-size:15px;font-weight:bold;">${esc(label)}</center></v:roundrect><![endif]-->`
   return `<table role="presentation" ${opt.full ? 'width="100%" ' : ''}bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${opt.margin ?? '28px 0 0'};${black}"><tr>
@@ -243,17 +242,15 @@ export function emailButton(href: string, text: string, opt: { keepCase?: boolea
 }
 
 /**
- * Gmail-only CSS that keeps all email text the site cream (see deliveryEmail, layer 5): .tc paints its text with a
- * cream gradient clipped to the glyphs. The fill is transparent only here, next to the clip, so a client that drops
- * this rule shows the inline cream color instead. Lines (strike-through, Gmail's own auto-link underlines) get cream too.
+ * Gmail-only CSS that keeps all email text white (see deliveryEmail, layer 5): .tc paints its text with a white
+ * gradient clipped to the glyphs. The fill is transparent only here, next to the clip, so a client that drops this
+ * rule shows the inline white color instead. Lines (strike-through, Gmail's own auto-link underlines) get white too.
  */
-export const TEXT_CREAM_CSS = `u + .body .tc{color:${BONE}!important;background-image:linear-gradient(${BONE},${BONE})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}
-u + .body .tc s,u + .body .tc a{text-decoration-color:${BONE}!important}`
+export const TEXT_WHITE_CSS = `u + .body .tc{color:${WHITE}!important;background-image:linear-gradient(${WHITE},${WHITE})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}
+u + .body .tc s,u + .body .tc a{text-decoration-color:${WHITE}!important}`
 
-/** Gmail-only CSS for the pill labels (see emailButton): light text blended to dark on a white ground. */
-export const BUTTON_BLEND_CSS = `u + .body .bm{background:${WHITE};mix-blend-mode:multiply}
-u + .body .bdf{background:${BLACK};mix-blend-mode:difference}
-u + .body .bt{color:#f9f9f9!important}`
+/** Gmail-only CSS for the pill label (see emailButton): the same clip lock, in the button's dark ink. */
+export const BUTTON_TEXT_CSS = `u + .body .bl{color:${INK}!important;background-image:linear-gradient(${INK},${INK})!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}`
 
 /** What each kind of delivered file is called on the item line ("MP3 + Stems"). */
 export function contentsLine(kinds: string[]): string {
@@ -315,8 +312,8 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   const valueOf = (it: ItemRow) => (zeroTotal && typeof it.value_cents === 'number' && it.value_cents >= 0 ? money(it.value_cents, sale.currency) : null)
   const priceHtml = (it: ItemRow) => {
     const v = valueOf(it)
-    if (v) return `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}"><s style="text-decoration:line-through;">${esc(v)}</s>&nbsp;&nbsp;${esc(TRADE)}</p>`
-    return itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''
+    if (v) return `<p class="mu" style="margin:4px 0 0;${t(14, WHITE, 'line-height:20px;')}"><s style="text-decoration:line-through;">${esc(v)}</s>&nbsp;&nbsp;${esc(TRADE)}</p>`
+    return itemPrice ? `<p class="mu" style="margin:4px 0 0;${t(14, WHITE, 'line-height:20px;')}">${esc(itemPrice)}</p>` : ''
   }
   const priceText = (it: ItemRow) => {
     const v = valueOf(it)
@@ -331,23 +328,24 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
   //  3. inline color / background-color with !important on every element (head styles get stripped in places).
   //  4. a linear-gradient background-image next to each solid ground: inverting clients flip flat colors but leave
   //     background images, so the grounds stay dark. The solid color is the fallback where gradients are dropped.
-  //  5. Gmail rewrites text colors (cream #efe7d6 came out blue: its inversion flips the inline color to navy and leaves
-  //     the stylesheet alone, so the old screen / difference blend layers, black in the stylesheet, changed nothing).
-  //     Every piece of text now sits in a .tc wrapper. In Gmail (selector "u + .body", Gmail only) .tc paints its text
-  //     with a cream linear-gradient clipped to the glyphs (background-clip: text, text-fill transparent, inherited by
-  //     everything inside): an image, which Gmail never recolors, so the text stays the exact cream however Gmail
-  //     treats colors. Underlines and strike-throughs get the cream from the same stylesheet. The inline cream color
-  //     stays on every element as the fallback (no style block, no clip support: plain cream, never transparent, since
-  //     the transparent fill only exists inside the same rule as the clip). All text sits on the black card.
-  //  6. the logo and social icons have their black background baked in (opaque PNGs).
-  //  7. the button (emailButton) is a gradient-locked white link with Gmail blend spans for its label, on a black cell.
+  //  5. Gmail rewrites text colors (its inversion flips the inline color, e.g. cream came out navy-blue, white would go
+  //     dark, and leaves the stylesheet alone). Every piece of text sits in a .tc wrapper. In Gmail (selector
+  //     "u + .body", Gmail only) .tc paints its text with a white linear-gradient clipped to the glyphs
+  //     (background-clip: text, text-fill transparent, inherited by everything inside): an image, which Gmail never
+  //     recolors, so the text stays white however Gmail treats colors. Underlines and strike-throughs get white from the
+  //     same stylesheet. The inline white color stays on every element as the fallback (no style block, no clip
+  //     support: plain white, never transparent, since the transparent fill only exists inside the same rule as the
+  //     clip). All text sits on the black card.
+  //  6. the logo and social icons are white with their black background baked in (opaque PNGs).
+  //  7. the button (emailButton) is a gradient-locked white link on a black cell; its label uses the same clip lock in
+  //     dark ink (BUTTON_TEXT_CSS), with no blend layers or span backgrounds, so nothing highlights behind it.
   const lock = (c: string) => `background-color:${c} !important;background-image:linear-gradient(${c},${c}) !important;`
   const cell = (pad: string, extra = '') => `bgcolor="${BLACK}" style="padding:${pad};${lock(BLACK)}${extra}"`
   const t = (size: number, color: string, extra = '') => `font-family:${FONT};font-size:${size}px;color:${color} !important;${extra}`
   const ink = (s: string) => `<div class="tc">${s}</div>`
   const table = (inner: string, extra = '') => `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="${lock(BLACK)}${extra}">${inner}</table>`
   const rule = (c = LINE) => `<tr><td height="1" bgcolor="${c}" style="height:1px;font-size:1px;line-height:1px;${lock(c)}">&nbsp;</td></tr>`
-  const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, BONE, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
+  const eyebrow = (s: string, extra = '') => `<p class="dm" style="margin:0;${t(11, WHITE, `line-height:16px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;${extra}`)}">${esc(s)}</p>`
   const section = (pad: string, body: string, cls = 'cpad') => `<tr><td class="${cls}" ${cell(pad)}>${body}</td></tr>`
   // email-logo.png carries its own black margin (27px of 240, so 13.5px at 120 wide, 10.8px at 96): its row is padded
   // that much less so the letters line up with the text edge (.lg1 / .lg2 do the same at phone width)
@@ -357,10 +355,10 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
         .map(([k, v], i) => {
           const strong = strongLast && i === rows.length - 1 && rows.length > 1
           const top = i ? (strong ? 14 : 10) : 0
-          const border = strong ? `border-top:1px solid ${BONE};` : ''
+          const border = strong ? `border-top:1px solid ${WHITE};` : ''
           return `<tr>
-<td valign="top" class="${strong ? 'tx' : 'mu'}" bgcolor="${BLACK}" style="padding:${top}px 16px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, BONE, `line-height:22px;white-space:nowrap;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(k))}</td>
-<td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${top}px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, BONE, `line-height:22px;text-align:right;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(v))}</td>
+<td valign="top" class="${strong ? 'tx' : 'mu'}" bgcolor="${BLACK}" style="padding:${top}px 16px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, WHITE, `line-height:22px;white-space:nowrap;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(k))}</td>
+<td valign="top" align="right" class="tx" bgcolor="${BLACK}" style="padding:${top}px 0 0;${border}${lock(BLACK)}${t(strong ? 15 : 14, WHITE, `line-height:22px;text-align:right;${strong ? 'font-weight:700;' : ''}`)}">${ink(esc(v))}</td>
 </tr>`
         })
         .join(''),
@@ -372,11 +370,11 @@ export function deliveryEmail({ sale, items, url, origin, fileCount, fileCounts,
     const cover = covers[it.id]
     const sub = what(it)
     const words = ink(`${eyebrow('Beat')}
-<p class="tx" style="margin:6px 0 0;${t(20, BONE, 'line-height:26px;font-weight:700;letter-spacing:-0.01em;')}">${esc(it.beat_title)}</p>
-${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, BONE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
+<p class="tx" style="margin:6px 0 0;${t(20, WHITE, 'line-height:26px;font-weight:700;letter-spacing:-0.01em;')}">${esc(it.beat_title)}</p>
+${sub ? `<p class="mu" style="margin:4px 0 0;${t(14, WHITE, 'line-height:20px;')}">${esc(sub)}</p>` : ''}
 ${priceHtml(it)}`)
     const art = cover
-      ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, BONE, 'line-height:14px;')}"></td>
+      ? `<td width="104" valign="middle" bgcolor="${LINE}" style="width:104px;height:104px;padding:0;border-radius:10px;${lock(LINE)}"><img src="${esc(cover)}" width="104" height="104" alt="cover art: ${esc(it.beat_title)}" style="display:block;width:104px;height:104px;border:0;border-radius:10px;object-fit:cover;${t(10, WHITE, 'line-height:14px;')}"></td>
 <td valign="middle" bgcolor="${BLACK}" style="padding:0 0 0 20px;${lock(BLACK)}">${words}</td>`
       : `<td valign="middle" bgcolor="${BLACK}" style="padding:0;${lock(BLACK)}">${words}</td>`
     return `<table role="presentation" class="bg" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:${i ? 20 : 16}px 0 0;${lock(BLACK)}"><tr>
@@ -389,15 +387,15 @@ ${art}
     ? `<table role="presentation" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;${lock(BLACK)}"><tr>${socials
         .map(
           (sc, i) =>
-            `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, BONE, 'line-height:24px;')}"></a></td>`,
+            `<td bgcolor="${BLACK}" style="padding:0 ${i === socials.length - 1 ? 0 : 18}px 0 0;${lock(BLACK)}"><a class="social" href="${esc(sc.href)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-${esc(sc.label)}.png" width="24" height="24" alt="${esc(sc.label)}" style="display:block;width:24px;height:24px;border:0;${lock(BLACK)}${t(11, WHITE, 'line-height:24px;')}"></a></td>`,
         )
         .join('')}</tr></table>`
     : ''
   const logoImg = (w: number, h: number) =>
-    `<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="${w}" height="${h}" alt="koast" style="display:block;width:${w}px;height:${h}px;border:0;${lock(BLACK)}${t(18, BONE, 'font-weight:800;')}"></a>`
+    `<a href="${esc(origin)}" style="text-decoration:none;"><img src="${esc(origin)}/assets/email-logo.png" width="${w}" height="${h}" alt="koast" style="display:block;width:${w}px;height:${h}px;border:0;${lock(BLACK)}${t(18, WHITE, 'font-weight:800;')}"></a>`
 
   const PAGE = INK3
-  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}.tx{color:${BONE}!important}.mu{color:${BONE}!important}.dm{color:${BONE}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
+  const reassert = `.bg,body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}.pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}.tx{color:${WHITE}!important}.mu{color:${WHITE}!important}.dm{color:${WHITE}!important}.btn{background-color:${WHITE}!important;color:${INK}!important}`
   const html = `<!DOCTYPE html>
 <html lang="en" bgcolor="${PAGE}" style="color-scheme:dark only;${lock(PAGE)}">
 <head>
@@ -412,35 +410,35 @@ ${art}
 ${reassert}
 @media (prefers-color-scheme:dark){${reassert}}
 [data-ogsc] .btn{color:${INK}!important}[data-ogsb] .btn{background-color:${WHITE}!important}
-[data-ogsc] .tx{color:${BONE}!important}[data-ogsc] .mu{color:${BONE}!important}[data-ogsc] .dm{color:${BONE}!important}
+[data-ogsc] .tx{color:${WHITE}!important}[data-ogsc] .mu{color:${WHITE}!important}[data-ogsc] .dm{color:${WHITE}!important}
 [data-ogsb] .bg,[data-ogsb] body{background-color:${BLACK}!important;background-image:linear-gradient(${BLACK},${BLACK})!important}
 [data-ogsb] .pg{background-color:${PAGE}!important;background-image:linear-gradient(${PAGE},${PAGE})!important}
-${TEXT_CREAM_CSS}
-${BUTTON_BLEND_CSS}
+${TEXT_WHITE_CSS}
+${BUTTON_TEXT_CSS}
 @media (max-width:480px){.outer{padding:16px 10px!important}.cpad{padding-left:22px!important;padding-right:22px!important}.lg1{padding-left:9px!important;padding-right:22px!important}.lg2{padding-left:11px!important;padding-right:22px!important}.h1{font-size:30px!important;line-height:34px!important}}
 </style>
 </head>
-<body class="body pg" bgcolor="${PAGE}" style="margin:0;padding:0;${lock(PAGE)}color:${BONE} !important;-webkit-text-size-adjust:100%;">
+<body class="body pg" bgcolor="${PAGE}" style="margin:0;padding:0;${lock(PAGE)}color:${WHITE} !important;-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(`Order confirmed. ${intro}`)}</div>
 <table role="presentation" class="pg" width="100%" bgcolor="${PAGE}" cellpadding="0" cellspacing="0" border="0" style="${lock(PAGE)}">
 <tr><td align="center" class="pg outer" bgcolor="${PAGE}" style="padding:40px 16px;${lock(PAGE)}">
 <table role="presentation" class="bg card" width="100%" bgcolor="${BLACK}" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border:0;border-radius:16px;${lock(BLACK)}">
 ${section('40px 40px 0 27px', logoImg(120, 52), 'lg1')}
-${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, BONE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
-<p class="dm" style="margin:10px 0 0;${t(13, BONE, 'line-height:18px;')}">${esc(date)}</p>
-<p class="mu" style="margin:20px 0 0;${t(16, BONE, 'line-height:24px;')}">${esc(intro)}</p>`))}
+${section('40px 40px 0', ink(`<h1 class="tx h1" style="margin:0;${t(36, WHITE, 'line-height:40px;font-weight:800;letter-spacing:-0.03em;')}">Order confirmed.</h1>
+<p class="dm" style="margin:10px 0 0;${t(13, WHITE, 'line-height:18px;')}">${esc(date)}</p>
+<p class="mu" style="margin:20px 0 0;${t(16, WHITE, 'line-height:24px;')}">${esc(intro)}</p>`))}
 ${section('36px 40px 0', `${ink(eyebrow('Your order'))}
 ${items.map(itemRow).join('\n')}`)}
 ${section('32px 40px 0', `${emailButton(url, cta, { keepCase: true, margin: '0', full: true })}
-${ink(`<p class="dm" style="margin:14px 0 0;${t(12, BONE, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
+${ink(`<p class="dm" style="margin:14px 0 0;${t(12, WHITE, 'line-height:18px;')}">${esc(retention)}</p>`)}`)}
 ${section('40px 40px 0', `${ink(eyebrow('Payment'))}
 <div style="margin:16px 0 0;">${kv(payment, priced)}</div>`)}
 ${section('40px 40px 0', ink(`${eyebrow('Need help?')}
-<p class="mu" style="margin:12px 0 0;${t(15, BONE, 'line-height:23px;')}">reply to this email and we’ll sort it out.</p>`))}
+<p class="mu" style="margin:12px 0 0;${t(15, WHITE, 'line-height:23px;')}">reply to this email and we’ll sort it out.</p>`))}
 <tr><td class="cpad" ${cell('40px 40px 0')}>${table(rule())}</td></tr>
 ${section('32px 40px 0 29px', logoImg(96, 42), 'lg2')}
 ${section('0 40px 40px', `${icons}
-${ink(`<p class="dm" style="margin:16px 0 0;${t(12, BONE, 'line-height:18px;')}">koast · <a class="dm" href="${esc(origin)}" style="color:${BONE} !important;text-decoration:none;">koast.studio</a></p>`)}`)}
+${ink(`<p class="dm" style="margin:16px 0 0;${t(12, WHITE, 'line-height:18px;')}">koast · <a class="dm" href="${esc(origin)}" style="color:${WHITE} !important;text-decoration:none;">koast.studio</a></p>`)}`)}
 </table>
 </td></tr>
 </table>

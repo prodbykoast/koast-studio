@@ -1,5 +1,5 @@
 // Renders the social marks (src/components/social-marks.ts, the same data the site draws) as email-safe PNGs:
-// bone on an opaque black square, 2x for a 24px slot, so inverting mail clients can't wash them out.
+// white on an opaque black square, 2x for a 24px slot, so inverting mail clients can't wash them out.
 // Writes public/assets/email-<label>.png. Rerun after changing the marks: node scripts/make-email-icons.mjs
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
@@ -21,7 +21,7 @@ for (const label of Object.keys(MARKS)) {
   const m = MARKS[label]
   // fit the mark's own size inside the 24px square, centred
   const scale = Math.min(1, SIZE / Math.max(m.width, m.height))
-  await page.setContent(`<html><body style="margin:0;background:#000000"><div style="width:${SIZE}px;height:${SIZE}px;display:grid;place-items:center;color:#efe7d6;background:#000000"><div style="transform:scale(${scale});line-height:0">${markSvg(label)}</div></div></body></html>`)
+  await page.setContent(`<html><body style="margin:0;background:#000000"><div style="width:${SIZE}px;height:${SIZE}px;display:grid;place-items:center;color:#ffffff;background:#000000"><div style="transform:scale(${scale});line-height:0">${markSvg(label)}</div></div></body></html>`)
   await page.screenshot({ path: join(ROOT, 'public', 'assets', `email-${label}.png`), omitBackground: false })
   console.log('wrote', `public/assets/email-${label}.png`)
 }

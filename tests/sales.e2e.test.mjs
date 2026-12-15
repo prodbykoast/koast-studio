@@ -314,7 +314,7 @@ describe('direct sales', () => {
     assert.equal(m.body.reply_to, 'koastmgmt@gmail.com')
     assert.match(m.headers['idempotency-key'], new RegExp(`^koast-sale-${freeSale.id}-email-1$`))
     assert.equal(m.body.subject, 'Your files are ready')
-    assert.ok(m.body.html.includes('your files are ready to download.') && m.body.html.includes('<span class="bt">Download your files</span>'))
+    assert.ok(m.body.html.includes('your files are ready to download.') && m.body.html.includes('<span class="bl">Download your files</span>'))
     assert.ok(m.body.text.includes('1 year'))
     freeLink = linkFrom(m)
     assert.equal(freeLink, paid.data.sale.download_url)
@@ -990,11 +990,11 @@ describe('direct sales', () => {
     const first = freeSale.customer_name.split(/\s+/)[0]
     assert.ok(/[A-Z]/.test(first), 'fixture name has capitals')
     for (const x of [html, text]) assert.ok(x.includes(`thanks ${first.toLowerCase()}.`) && !x.includes(`thanks ${first}`), 'name lowercase')
-    // cream text only: no grey text colours anywhere in the email
+    // white text only: no cream or grey text colours anywhere in the email
     assert.ok(!/#a9a397|#858075/i.test(html), 'no muted / dim greys')
     const colors = new Set([...html.matchAll(/(?:^|[;"\s{])color:\s*(#[0-9a-f]{6})/gi)].map((x) => x[1].toLowerCase()))
-    assert.deepEqual([...colors].filter((c) => !['#efe7d6', '#060606', '#f9f9f9'].includes(c)), [], 'text colours: cream, plus the button label (dark, and its Gmail blend light)')
-    assert.ok(colors.has('#efe7d6') && colors.has('#060606'))
+    assert.deepEqual([...colors].filter((c) => !['#ffffff', '#060606'].includes(c)), [], 'text colours: white, plus the dark button label')
+    assert.ok(colors.has('#ffffff') && colors.has('#060606') && !/#efe7d6/i.test(html), 'no cream left in the email')
     assert.match(freeSale.order, /^KST-\d{3}$/)
     noLicenseMail(m)
 
@@ -1003,7 +1003,7 @@ describe('direct sales', () => {
     assert.ok(html.includes('<meta name="supported-color-schemes" content="dark only">'))
     assert.ok(html.includes(':root{color-scheme:dark only;'))
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*background-color:#000000!important/)
-    assert.match(html, /\[data-ogsc\] \.tx\{color:#efe7d6!important\}/)
+    assert.match(html, /\[data-ogsc\] \.tx\{color:#ffffff!important\}/)
     assert.match(html, /\[data-ogsb\] \.bg/)
     // layer 2: bgcolor on html, body and every table / cell: the page (site ink-3), the black card, the divider, the cover well, the button ring
     assert.match(html, /<html [^>]*bgcolor="#0d0d0e"/)
@@ -1013,7 +1013,7 @@ describe('direct sales', () => {
     assert.match(html, /<table [^>]*class="bg card" width="100%" bgcolor="#000000"[^>]*style="max-width:600px;border:0;border-radius:16px;/, 'the dark card, no frame')
     // no frame anywhere: the only border is the 1px divider above the total row; VML shapes have no stroke
     const borders = (html.replace(/<style[\s\S]*?<\/style>/g, '').match(/border(-[a-z]+)?:[^;"]+/g) || []).filter((b) => !/^border:0$/.test(b) && !/^border-radius:/.test(b))
-    assert.ok(borders.every((b) => b === 'border-top:1px solid #efe7d6'), `only the total divider may draw a line: ${borders.join(', ')}`)
+    assert.ok(borders.every((b) => b === 'border-top:1px solid #ffffff'), `only the total divider may draw a line: ${borders.join(', ')}`)
     assert.doesNotMatch(html, /outline:|box-shadow:/, 'no outline or shadow frame')
     for (const v of html.match(/<v:[a-z]+[^>]*>/g) || []) assert.match(v, /stroke="f"/, 'VML has no stroke')
     const cells = html.match(/<td\b[^>]*>/g)
@@ -1028,10 +1028,13 @@ describe('direct sales', () => {
     assert.ok(/<body [^>]*style="[^"]*background-image:linear-gradient\(#0d0d0e,#0d0d0e\) !important/.test(html))
     assert.ok(tables.filter((x) => x.includes(grad)).length >= 2, 'card + inner tables')
     assert.match(html, new RegExp(`<td class="lg1" bgcolor="#000000" style="padding:40px 40px 0 27px;${grad.replace(/[()]/g, '\\$&')}"><a [^>]*><img `), 'logo cell is locked')
-    // layer 5: all text in the Gmail cream lock (a cream gradient clipped to the text; inline cream as the fallback)
-    assert.ok(html.includes('u + .body .tc{color:#efe7d6!important;background-image:linear-gradient(#efe7d6,#efe7d6)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}'))
-    assert.ok(html.includes('u + .body .tc s,u + .body .tc a{text-decoration-color:#efe7d6!important}'))
-    assert.ok(!/class="g[sd]"|mix-blend-mode:screen/.test(html), 'no old text blend layers')
+    // layer 5: all text in the Gmail white lock (a white gradient clipped to the text; inline white as the fallback)
+    assert.ok(html.includes('u + .body .tc{color:#ffffff!important;background-image:linear-gradient(#ffffff,#ffffff)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}'))
+    assert.ok(html.includes('u + .body .tc s,u + .body .tc a{text-decoration-color:#ffffff!important}'))
+    assert.ok(!/class="g[sd]"|class="b(m|df|t)"|mix-blend-mode/.test(html), 'no blend layers (text or button highlight)')
+    assert.ok(html.includes('u + .body .bl{color:#060606!important;background-image:linear-gradient(#060606,#060606)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}'), 'the button label: same clip lock, dark')
+    // the transparent fill never appears inline anywhere (only next to its clip, in the Gmail rules)
+    assert.ok(!/text-fill-color|background-clip/.test(html.replace(/<style[\s\S]*?<\/style>/, '')), 'no inline transparent text')
     // every heading / text element sits in a .tc lock: strip the locked blocks, the button, the hidden preheader, the
     // style block and the Outlook VML, and no visible text is left
     let rest = html.replace(/<style[\s\S]*?<\/style>/, '').replace(/<title>[^<]*<\/title>/, '').replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, '').replace(/<div style="display:none;[^"]*">[^<]*<\/div>/, '').replace(/<a class="btn"[\s\S]*?<\/a>/, '')
@@ -1039,11 +1042,11 @@ describe('direct sales', () => {
       prev = rest
       rest = rest.replace(/<div class="tc">(?:(?!<div class="tc">)[\s\S])*?<\/div>/, '')
     }
-    assert.equal(rest.replace(/<[^>]+>/g, '').replace(/&nbsp;|\s/g, ''), '', 'no heading or body text outside the cream lock')
+    assert.equal(rest.replace(/<[^>]+>/g, '').replace(/&nbsp;|\s/g, ''), '', 'no heading or body text outside the white lock')
     for (const tag of ['h1', 'p', 's', 'td']) {
       for (const [el] of html.replace(/<style[\s\S]*?<\/style>/, '').matchAll(new RegExp(`<${tag}\\b[^>]*style="[^"]*"[^>]*>`, 'g'))) {
         const c = el.match(/(?:^|[;"\s])color:\s*(#[0-9a-f]{6})/i)?.[1]
-        if (c) assert.equal(c.toLowerCase(), '#efe7d6', `inline fallback colour on ${el.slice(0, 60)}`)
+        if (c) assert.equal(c.toLowerCase(), '#ffffff', `inline fallback colour on ${el.slice(0, 60)}`)
       }
     }
     // the beat's cover art: a scoped image address, fixed size, alt text, outside the blend layers
@@ -1068,7 +1071,7 @@ describe('direct sales', () => {
     assert.equal((html.match(/999px/g) ?? []).length, 1, 'only the link itself is a pill')
     assert.ok(!html.includes('btn-ring') && !/bgcolor="#ffffff"/.test(html), 'no white ring cell behind the pill (the grey box in Gmail)')
     assert.ok(html.includes(`<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${url}" style="height:48px;v-text-anchor:middle;width:520px;" arcsize="50%" stroke="f" fillcolor="#ffffff"><w:anchorlock/>`) && html.includes('>Download your files</center></v:roundrect><![endif]-->'), 'Outlook VML fallback to the same link')
-    assert.match(html, /<td class="btn-cell" bgcolor="#000000" style="padding:0;background-color:#000000 !important;background-image:linear-gradient\(#000000,#000000\) !important;"><!--\[if mso\]>[\s\S]*?<!\[endif\]--><!--\[if !mso\]><!--><a class="btn" href="([^"]+)" style="display:block;text-align:center;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:16px 24px 17px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:none;white-space:nowrap;color:#060606 !important;text-decoration:none;"><span class="bm"><span class="bdf"><span class="bt">Download your files<\/span><\/span><\/span><\/a><!--<!\[endif\]--><\/td>/)
+    assert.match(html, /<td class="btn-cell" bgcolor="#000000" style="padding:0;background-color:#000000 !important;background-image:linear-gradient\(#000000,#000000\) !important;"><!--\[if mso\]>[\s\S]*?<!\[endif\]--><!--\[if !mso\]><!--><a class="btn" href="([^"]+)" style="display:block;text-align:center;background-color:#ffffff !important;background-image:linear-gradient\(#ffffff,#ffffff\) !important;border-radius:999px;padding:16px 24px 17px;font-family:'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;font-size:15px;font-weight:600;line-height:15px;letter-spacing:normal;text-transform:none;white-space:nowrap;color:#060606 !important;text-decoration:none;-webkit-tap-highlight-color:transparent;"><span class="bl">Download your files<\/span><\/a><!--<!\[endif\]--><\/td>/)
     assert.equal(html.match(/<a class="btn" href="([^"]+)"/)[1], url, 'the button links to the download page')
     // the button keeps white / black where clients force their own dark mode, and Inter Tight is loaded where fonts load
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^\n]*\.btn\{background-color:#ffffff!important;color:#060606!important\}\}\n/)
@@ -1331,7 +1334,7 @@ describe('direct sales', () => {
     const mp3Only = await send('mp3only', [['mp3', 'only.mp3', mp3()]])
     assert.ok(mp3Only.page.text.includes('only.mp3'))
     assert.equal((mp3Only.page.text.match(/class="fname"/g) ?? []).length, 1)
-    assert.ok(mp3Only.mail.body.html.includes('>Download your files</span></span></span></a>') && mp3Only.mail.body.text.includes('\nDownload your files: ') && mp3Only.mail.body.text.includes('\nMP3\n'))
+    assert.ok(mp3Only.mail.body.html.includes('>Download your files</span></a>') && mp3Only.mail.body.text.includes('\nDownload your files: ') && mp3Only.mail.body.text.includes('\nMP3\n'))
     // each slot works alone
     const stemsOnly = await send('stemsonly', [['stems', 'only stems.zip', zip(1500)]])
     assert.ok(stemsOnly.page.text.includes('only stems.zip'))
@@ -1345,7 +1348,7 @@ describe('direct sales', () => {
     assert.equal((await api(`/api/admin/sales/${artOnly.sale.id}/record-payment`, { method: 'POST', body: { method: 'free', no_files: true } })).status, 200)
     const [artMail] = emailsTo('artonly@example.com')
     assert.equal(artMail.body.subject, 'Your files are ready')
-    assert.ok(artMail.body.html.includes('>Download your files</span></span></span></a>') && artMail.body.text.includes('\nDownload your files: ') && artMail.body.html.includes('everything for your order is on your download page.'))
+    assert.ok(artMail.body.html.includes('>Download your files</span></a>') && artMail.body.text.includes('\nDownload your files: ') && artMail.body.html.includes('everything for your order is on your download page.'))
     assert.ok(artMail.body.html.includes('alt="cover art: Art Only"'), 'cover still shown in the email')
     const artPage = await fetchText(linkFrom(artMail))
     assert.ok(!artPage.text.includes('class="fname"') && !artPage.text.includes('only art.png'), 'no file rows')
@@ -1363,7 +1366,7 @@ describe('direct sales', () => {
     assert.equal(emailsTo('nofiles@example.com').length, 1)
     // the email's one button opens the page that holds the license downloads
     assert.equal(m.body.subject, 'Your files are ready')
-    assert.ok(m.body.html.includes('>Download your files</span></span></span></a>'))
+    assert.ok(m.body.html.includes('>Download your files</span></a>'))
     const url = linkFrom(m)
     assert.ok(m.body.text.includes(`\nDownload your files: ${url}\n`) && m.body.text.includes('everything for your order is on your download page.') && !/no files/.test(m.body.text))
     const page = await fetchText(url)
